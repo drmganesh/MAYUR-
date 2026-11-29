@@ -40,6 +40,7 @@ import domain.video.SystemPipPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ui.splash.SonoraSplashScreen
 
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
         registerPipControlReceiver()
         observePipParameters()
         handleNotificationVideoIntent(intent)
+        handlePlaylistImportIntent(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
             viewModel.videoController.onPictureInPictureModeChanged(true)
         }
@@ -103,8 +105,11 @@ class MainActivity : ComponentActivity() {
             var showSplashOverlay by rememberSaveable { mutableStateOf(!alreadyPlayedInSession) }
             var isHomeContentMounted by rememberSaveable { mutableStateOf(alreadyPlayedInSession) }
             val reduceAnimations by viewModel.reduceAnimations.collectAsState()
-            val videoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
-            val isSystemPipVideoOnly = SystemPipPolicy.shouldRenderVideoOnlyPipUi(videoPlayerState)
+            val isSystemPipVideoOnly by androidx.compose.runtime.remember(viewModel) {
+                viewModel.videoController.playerState
+                    .map { SystemPipPolicy.shouldRenderVideoOnlyPipUi(it) }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = false)
 
             Box(modifier = Modifier.fillMaxSize()) {
                 if (isHomeContentMounted || isSystemPipVideoOnly) {
@@ -125,7 +130,6 @@ class MainActivity : ComponentActivity() {
                         },
                         onTransitionToHome = {
                             isHomeContentMounted = true
-                            viewModel.onStartupIntroCompleted()
                         },
                         onAnimationFinished = {
                             isHomeContentMounted = true
@@ -143,6 +147,27 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleNotificationVideoIntent(intent)
+        handlePlaylistImportIntent(intent)
+    }
+
+    private fun handlePlaylistImportIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("text/", ignoreCase = true) == true) {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (viewModel.playlistImportController.handleSharedPlaylistText(sharedText)) {
+                        intent.removeExtra(Intent.EXTRA_TEXT)
+                    }
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val dataUri = intent.data
+                if (viewModel.playlistImportController.handleSpotifyOAuthCallback(dataUri)) {
+                    intent.data = null
+                }
+            }
+        }
     }
 
     private fun handleNotificationVideoIntent(intent: Intent?) {

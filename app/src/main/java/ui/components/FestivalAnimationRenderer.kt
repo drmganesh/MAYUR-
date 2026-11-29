@@ -839,26 +839,29 @@ private fun DrawScope.drawHoliGulalAtmosphere(
     baseAlpha: Float,
     t: Float
 ) {
-    // Soft drifting translucent gulal clouds
+    // Soft drifting translucent gulal clouds (concentric soft circles avoid per-particle shader allocations)
+    val speckRadiusPx = 2.dp.toPx()
     for (i in 0 until count) {
         val px = pool.x[i] * w
         val py = pool.y[i] * h
+        val center = Offset(px, py)
         val baseColor = HOLI_COLORS[pool.colorSlot[i] % HOLI_COLORS.size]
         val radius = pool.size[i].dp.toPx() * (0.9f + 0.12f * sin(t * 0.9f + pool.phase[i]))
         val cloudAlpha = (baseAlpha * pool.alpha[i] * 1.45f).coerceIn(0.05f, 0.28f)
         drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(baseColor.copy(alpha = cloudAlpha), Color.Transparent),
-                center = Offset(px, py),
-                radius = radius
-            ),
+            color = baseColor.copy(alpha = cloudAlpha * 0.34f),
             radius = radius,
-            center = Offset(px, py)
+            center = center
+        )
+        drawCircle(
+            color = baseColor.copy(alpha = cloudAlpha * 0.62f),
+            radius = radius * 0.56f,
+            center = center
         )
         // Small gentle powder speck at center
         drawCircle(
             color = baseColor.copy(alpha = (baseAlpha * 0.55f).coerceAtMost(0.45f)),
-            radius = 2.dp.toPx(),
+            radius = speckRadiusPx,
             center = Offset(px + radius * 0.2f, py - radius * 0.15f)
         )
     }
@@ -1154,20 +1157,24 @@ private fun DrawScope.drawPongalAtmosphere(
     drawLine(caneColor, Offset(w * 0.08f, h * 0.96f), Offset(w * 0.12f, h * 0.74f), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
     drawLine(caneColor, Offset(w * 0.92f, h * 0.96f), Offset(w * 0.88f, h * 0.74f), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
 
-    // Slow curling warm harvest steam wisps
+    // Slow curling warm harvest steam wisps (concentric soft circles avoid per-particle shader allocations)
     val steamColor = if (isDark) Color(0xFFFFF3E0) else Color(0xFFFFB74D)
+    val swayAmpPx = 8.dp.toPx()
     for (i in 0 until count) {
-        val px = pool.x[i] * w + sin(t * 1.1f + pool.phase[i]) * 8.dp.toPx()
+        val px = pool.x[i] * w + sin(t * 1.1f + pool.phase[i]) * swayAmpPx
         val py = pool.y[i] * h
+        val center = Offset(px, py)
         val r = pool.size[i].dp.toPx()
+        val wispAlpha = (baseAlpha * pool.alpha[i] * 0.95f).coerceIn(0f, 0.35f)
         drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(steamColor.copy(alpha = baseAlpha * pool.alpha[i] * 0.95f), Color.Transparent),
-                center = Offset(px, py),
-                radius = r
-            ),
+            color = steamColor.copy(alpha = wispAlpha * 0.36f),
             radius = r,
-            center = Offset(px, py)
+            center = center
+        )
+        drawCircle(
+            color = steamColor.copy(alpha = wispAlpha * 0.60f),
+            radius = r * 0.54f,
+            center = center
         )
     }
 }

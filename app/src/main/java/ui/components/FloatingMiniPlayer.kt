@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -146,8 +147,9 @@ fun FloatingMiniPlayer(
         )
     }
 
-    val dragOffsetX = remember { Animatable(0f) }
-    val dragOffsetY = remember { Animatable(0f) }
+    var liveDragX by remember { mutableFloatStateOf(0f) }
+    var liveDragY by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val horizontalThresholdPx = with(density) { 52.dp.toPx() }
     val verticalUpThresholdPx = with(density) { 32.dp.toPx() }
     val verticalDownThresholdPx = with(density) { 36.dp.toPx() }
@@ -229,8 +231,8 @@ fun FloatingMiniPlayer(
             .then(if (isCompactFloatingStyle) Modifier else Modifier.fillMaxWidth())
             .padding(horizontal = adaptiveHorizontalPad)
             .graphicsLayer {
-                val tx = dragOffsetX.value
-                val ty = dragOffsetY.value
+                val tx = liveDragX
+                val ty = liveDragY
                 translationX = tx
                 translationY = ty
                 val verticalDownFrac = (ty / maxVerticalDragPx).coerceIn(0f, 1f)
@@ -280,6 +282,9 @@ fun FloatingMiniPlayer(
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // Immediately interrupt any settle spring cleanly without jumping
+                    settleJob?.cancel()
+                    settleJob = null
                     val startedOnSeekbar = latestIsSeekbarScrubbing
 
                     var totalDx = 0f
@@ -328,12 +333,13 @@ fun FloatingMiniPlayer(
                         if (axisLock != GestureAxisLock.NONE) {
                             change.consume()
                             velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            // Synchronous state write: zero per-move coroutine dispatch lag
                             if (axisLock == GestureAxisLock.HORIZONTAL) {
-                                val dampedX = MiniPlayerGestureMath.dampedOffset(totalDx, maxHorizontalDragPx)
-                                scope.launch { dragOffsetX.snapTo(dampedX) }
+                                liveDragX = MiniPlayerGestureMath.dampedOffset(totalDx, maxHorizontalDragPx)
+                                if (liveDragY != 0f) liveDragY = 0f
                             } else {
-                                val dampedY = MiniPlayerGestureMath.dampedOffset(totalDy, maxVerticalDragPx)
-                                scope.launch { dragOffsetY.snapTo(dampedY) }
+                                liveDragY = MiniPlayerGestureMath.dampedOffset(totalDy, maxVerticalDragPx)
+                                if (liveDragX != 0f) liveDragX = 0f
                             }
                         }
                     }
@@ -364,65 +370,69 @@ fun FloatingMiniPlayer(
                         lastTriggerUptimeMs = lastUptimeMs
                     }
 
+                    fun settleToRest(initialVelX: Float = 0f, initialVelY: Float = 0f) {
+                        val startX = liveDragX
+                        val startY = liveDragY
+                        if (startX == 0f && startY == 0f) return
+                        if (!latestMotionState.animationsEnabled) {
+                            liveDragX = 0f
+                            liveDragY = 0f
+                            return
+                        }
+                        settleJob?.cancel()
+                        settleJob = scope.launch {
+                            if (startX != 0f) {
+                                launch {
+                                    androidx.compose.animation.core.animate(
+                                        initialValue = startX,
+                                        targetValue = 0f,
+                                        initialVelocity = initialVelX.coerceIn(-900f, 900f),
+                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+                                    ) { value, _ ->
+                                        liveDragX = value
+                                    }
+                                }
+                            }
+                            if (startY != 0f) {
+                                launch {
+                                    androidx.compose.animation.core.animate(
+                                        initialValue = startY,
+                                        targetValue = 0f,
+                                        initialVelocity = initialVelY.coerceIn(-900f, 900f),
+                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+                                    ) { value, _ ->
+                                        liveDragY = value
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     when (decision) {
                         MiniPlayerGestureAction.SKIP_NEXT -> {
                             performHaptic(HapticFeedbackType.TextHandleMove)
                             latestOnPlayNext()
-                            scope.launch {
-                                if (latestMotionState.animationsEnabled) {
-                                    dragOffsetX.animateTo(
-                                        0f,
-                                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                    )
-                                } else {
-                                    dragOffsetX.snapTo(0f)
-                                }
-                            }
+                            settleToRest(initialVelX = velocity.x * 0.25f)
                         }
                         MiniPlayerGestureAction.SKIP_PREVIOUS -> {
                             performHaptic(HapticFeedbackType.TextHandleMove)
                             latestOnPlayPrevious()
-                            scope.launch {
-                                if (latestMotionState.animationsEnabled) {
-                                    dragOffsetX.animateTo(
-                                        0f,
-                                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                    )
-                                } else {
-                                    dragOffsetX.snapTo(0f)
-                                }
-                            }
+                            settleToRest(initialVelX = velocity.x * 0.25f)
                         }
                         MiniPlayerGestureAction.EXPAND_FULL_PLAYER -> {
                             performHaptic(HapticFeedbackType.TextHandleMove)
-                            scope.launch { dragOffsetY.snapTo(0f) }
+                            liveDragX = 0f
+                            liveDragY = 0f
                             latestOnSwipeUpExpand()
                         }
                         MiniPlayerGestureAction.COLLAPSE_OR_DISMISS -> {
                             performHaptic(HapticFeedbackType.TextHandleMove)
-                            scope.launch { dragOffsetY.snapTo(0f) }
+                            liveDragX = 0f
+                            liveDragY = 0f
                             latestOnSwipeDownAction?.invoke()
                         }
                         MiniPlayerGestureAction.NONE -> {
-                            scope.launch {
-                                if (latestMotionState.animationsEnabled) {
-                                    launch {
-                                        dragOffsetX.animateTo(
-                                            0f,
-                                            spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
-                                        )
-                                    }
-                                    launch {
-                                        dragOffsetY.animateTo(
-                                            0f,
-                                            spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
-                                        )
-                                    }
-                                } else {
-                                    dragOffsetX.snapTo(0f)
-                                    dragOffsetY.snapTo(0f)
-                                }
-                            }
+                            settleToRest(initialVelX = velocity.x * 0.2f, initialVelY = velocity.y * 0.2f)
                         }
                     }
                 }
@@ -447,49 +457,16 @@ fun FloatingMiniPlayer(
                     testTagName = "mini_player_weather_atmosphere_overlay"
                 )
             }
-            // Subtle directional visual cue while dragging horizontally or vertically
-            val activeDragX = dragOffsetX.value
-            val activeDragY = dragOffsetY.value
-            if (abs(activeDragX) > 12f) {
-                val cueAlpha = (abs(activeDragX) / horizontalThresholdPx).coerceIn(0.15f, 0.9f)
-                val isNextCue = activeDragX < 0f
-                Box(
-                    modifier = Modifier
-                        .align(if (isNextCue) Alignment.CenterEnd else Alignment.CenterStart)
-                        .padding(horizontal = 10.dp)
-                        .size(28.dp)
-                        .graphicsLayer { alpha = cueAlpha }
-                        .clip(CircleShape)
-                        .background(colors.accentStrong.copy(alpha = 0.22f))
-                        .testTag("mini_player_swipe_direction_cue"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isNextCue) Icons.Rounded.SkipNext else Icons.Rounded.SkipPrevious,
-                        contentDescription = null,
-                        tint = colors.accentStrong,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            } else if (abs(activeDragY) > 10f) {
-                val cueAlpha = (abs(activeDragY) / verticalUpThresholdPx).coerceIn(0.15f, 0.85f)
-                val isUpCue = activeDragY < 0f
-                Box(
-                    modifier = Modifier
-                        .align(if (isUpCue) Alignment.TopCenter else Alignment.BottomCenter)
-                        .padding(vertical = 2.dp)
-                        .graphicsLayer { alpha = cueAlpha }
-                        .testTag("mini_player_vertical_cue"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isUpCue) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = colors.accentStrong,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            // Isolated directional cue overlay: reads live drag state inside its own tiny scope
+            // so dragging never recomposes the main mini-player hierarchy, artwork, or seekbar.
+            MiniPlayerDragCueOverlay(
+                dragXProvider = { liveDragX },
+                dragYProvider = { liveDragY },
+                horizontalThresholdPx = horizontalThresholdPx,
+                verticalUpThresholdPx = verticalUpThresholdPx,
+                accentColor = colors.accentStrong,
+                modifier = Modifier.matchParentSize()
+            )
             CompositionLocalProvider(LocalMiniSeekController provides miniSeekController) {
         when (miniPlayerStyle) {
             MiniPlayerStyle.COMPACT_BAR -> {
@@ -1114,3 +1091,65 @@ private fun MiniPlayerSourceBadge(
         )
     }
 }
+
+/**
+ * Isolated leaf composable for directional drag cues so reading live horizontal/vertical drag
+ * offsets only recomposes this tiny overlay rather than the full mini-player card and artwork.
+ */
+@Composable
+private fun MiniPlayerDragCueOverlay(
+    dragXProvider: () -> Float,
+    dragYProvider: () -> Float,
+    horizontalThresholdPx: Float,
+    verticalUpThresholdPx: Float,
+    accentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    val activeDragX = dragXProvider()
+    val activeDragY = dragYProvider()
+    if (abs(activeDragX) <= 12f && abs(activeDragY) <= 10f) return
+
+    Box(modifier = modifier) {
+        if (abs(activeDragX) > 12f) {
+            val cueAlpha = (abs(activeDragX) / horizontalThresholdPx.coerceAtLeast(1f)).coerceIn(0.15f, 0.9f)
+            val isNextCue = activeDragX < 0f
+            Box(
+                modifier = Modifier
+                    .align(if (isNextCue) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 10.dp)
+                    .size(28.dp)
+                    .graphicsLayer { alpha = cueAlpha }
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.22f))
+                    .testTag("mini_player_swipe_direction_cue"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isNextCue) Icons.Rounded.SkipNext else Icons.Rounded.SkipPrevious,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        } else if (abs(activeDragY) > 10f) {
+            val cueAlpha = (abs(activeDragY) / verticalUpThresholdPx.coerceAtLeast(1f)).coerceIn(0.15f, 0.85f)
+            val isUpCue = activeDragY < 0f
+            Box(
+                modifier = Modifier
+                    .align(if (isUpCue) Alignment.TopCenter else Alignment.BottomCenter)
+                    .padding(vertical = 2.dp)
+                    .graphicsLayer { alpha = cueAlpha }
+                    .testTag("mini_player_vertical_cue"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isUpCue) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+

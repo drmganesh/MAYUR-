@@ -169,6 +169,9 @@ fun FloatingVideoMiniPlayer(
     }
     var normalizedX by rememberSaveable { mutableFloatStateOf(initialNormalizedX.coerceIn(0f, 1f)) }
     var normalizedY by rememberSaveable { mutableFloatStateOf(initialNormalizedY.coerceIn(0f, 1f)) }
+    // Live drag delta read strictly inside .offset {} so 1-finger drag causes 0 recompositions
+    var liveDragDeltaX by remember { mutableFloatStateOf(0f) }
+    var liveDragDeltaY by remember { mutableFloatStateOf(0f) }
     var isPinching by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
 
@@ -266,8 +269,8 @@ fun FloatingVideoMiniPlayer(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = resolvedOffsetX.roundToInt(),
-                            y = resolvedOffsetY.roundToInt()
+                            x = (resolvedOffsetX + liveDragDeltaX).roundToInt(),
+                            y = (resolvedOffsetY + liveDragDeltaY).roundToInt()
                         )
                     }
                     .size(width = pipWidthDp, height = pipHeightDp)
@@ -341,6 +344,10 @@ fun FloatingVideoMiniPlayer(
                                 if (activeChanges.size >= 2) {
                                     // Two-finger pinch-to-resize ALWAYS takes precedence over 1-finger drag/tap
                                     if (mode != 2) {
+                                        if (mode == 1 && (liveDragDeltaX != 0f || liveDragDeltaY != 0f)) {
+                                            liveDragDeltaX = 0f
+                                            liveDragDeltaY = 0f
+                                        }
                                         mode = 2
                                         isDragging = false
                                         isPinching = true
@@ -437,27 +444,31 @@ fun FloatingVideoMiniPlayer(
                                         )
                                         workingX = clampedX
                                         workingY = clampedY
-
-                                        if (latestHasBoundedHeight) {
-                                            val (nx, ny) = FloatingPipLayoutMath.toNormalizedPosition(
-                                                x = workingX,
-                                                y = workingY,
-                                                widthPx = workingW,
-                                                heightPx = workingH,
-                                                viewportWidthPx = latestViewportW,
-                                                viewportHeightPx = latestViewportH,
-                                                edgeMarginPx = latestEdgeMargin,
-                                                topMarginPx = latestTopMargin,
-                                                bottomMarginPx = latestBottomMargin
-                                            )
-                                            normalizedX = nx
-                                            normalizedY = ny
-                                        }
+                                        // Update placement-only delta so 1-finger drag runs at display refresh rate with 0 recompositions
+                                        liveDragDeltaX = workingX - latestOffsetX
+                                        liveDragDeltaY = workingY - latestOffsetY
                                     }
                                 }
                             }
 
                             val finishedMode = mode
+                            if (finishedMode == 1 && latestHasBoundedHeight) {
+                                val (nx, ny) = FloatingPipLayoutMath.toNormalizedPosition(
+                                    x = workingX,
+                                    y = workingY,
+                                    widthPx = workingW,
+                                    heightPx = workingH,
+                                    viewportWidthPx = latestViewportW,
+                                    viewportHeightPx = latestViewportH,
+                                    edgeMarginPx = latestEdgeMargin,
+                                    topMarginPx = latestTopMargin,
+                                    bottomMarginPx = latestBottomMargin
+                                )
+                                normalizedX = nx
+                                normalizedY = ny
+                            }
+                            liveDragDeltaX = 0f
+                            liveDragDeltaY = 0f
                             isPinching = false
                             isDragging = false
 

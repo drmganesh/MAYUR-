@@ -50,7 +50,7 @@ object EqualizerPresets {
             id = "bright",
             name = "Bright",
             description = "Crisp upper treble brilliance and airy acoustic shimmer",
-            tilt = 0.60f,
+            tilt = 0.55f,
             contour = 0.0f,
             macroProfile = MacroProfile.BROAD
         ),
@@ -67,7 +67,7 @@ object EqualizerPresets {
             name = "Focused",
             description = "Controlled midrange definition with heightened musical precision",
             tilt = 0.0f,
-            contour = 0.65f,
+            contour = 0.60f,
             macroProfile = MacroProfile.FOCUSED
         ),
         SoundProfile(
@@ -83,7 +83,7 @@ object EqualizerPresets {
             name = "Natural",
             description = "Gentle acoustic compensation for authentic, fatigue-free audiophile listening",
             tilt = -0.15f,
-            contour = -0.10f,
+            contour = -0.12f,
             macroProfile = MacroProfile.BROAD
         )
     )

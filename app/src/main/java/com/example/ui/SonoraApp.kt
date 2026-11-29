@@ -158,6 +158,7 @@ fun SonoraApp(
     var showEqualizerScreen by remember { mutableStateOf(false) }
     var showAudioStudioScreen by remember { mutableStateOf(false) }
     var showPlaylistsScreen by remember { mutableStateOf(false) }
+    var showPlaylistImportScreen by remember { mutableStateOf(false) }
     var showQueueScreen by remember { mutableStateOf(false) }
     var showFolderManagementScreen by remember { mutableStateOf(false) }
     var showDynamicThemeScreen by remember { mutableStateOf(false) }
@@ -166,6 +167,8 @@ fun SonoraApp(
     var showLyricsScreen by remember { mutableStateOf(false) }
     var showMusicAnalyticsScreen by remember { mutableStateOf(false) }
     var showMusicTasteScreen by remember { mutableStateOf(false) }
+    var showAchievementsScreen by remember { mutableStateOf(false) }
+    var showPetWardrobeScreen by remember { mutableStateOf(false) }
     var musicTasteEditMode by remember { mutableStateOf<domain.onboarding.MusicTasteEditLaunchMode?>(null) }
     var openLibraryDownloadsTrigger by remember { mutableIntStateOf(0) }
 
@@ -205,6 +208,7 @@ fun SonoraApp(
     val downloadLocationConfig by viewModel.downloadLocationConfig.collectAsState()
     val appUpdateDialogState by viewModel.appUpdateDialogState.collectAsState()
     val postUpdateReminder by viewModel.postUpdateReminder.collectAsState()
+    val pendingAchievementNotifications by viewModel.pendingAchievementNotifications.collectAsStateWithLifecycle()
     val appScope = rememberCoroutineScope()
 
     val videoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
@@ -248,6 +252,14 @@ fun SonoraApp(
         if (videoFeedbackMessage != null) {
             delay(3600L)
             viewModel.videoController.clearFeedback()
+        }
+    }
+
+    val playlistImportState by viewModel.playlistImportController.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(playlistImportState.pendingOpenImportScreen) {
+        if (playlistImportState.pendingOpenImportScreen) {
+            showPlaylistImportScreen = true
+            viewModel.playlistImportController.consumePendingOpenImportScreen()
         }
     }
 
@@ -448,47 +460,57 @@ fun SonoraApp(
             BackHandler(enabled = isChannelDetailOpen && !isVideoPlayerExpanded) {
                 viewModel.videoController.dismissChannelProfile()
             }
+            val isRewardsOverlayOpen = showAchievementsScreen || showPetWardrobeScreen
             val isMusicTasteOverlayOpen = showMusicTasteScreen || musicTasteEditMode != null
-            BackHandler(enabled = showMusicTasteScreen && musicTasteEditMode == null && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showPetWardrobeScreen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+                showPetWardrobeScreen = false
+            }
+            BackHandler(enabled = showAchievementsScreen && !showPetWardrobeScreen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+                showAchievementsScreen = false
+            }
+            BackHandler(enabled = showMusicTasteScreen && musicTasteEditMode == null && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showMusicTasteScreen = false
             }
-            BackHandler(enabled = showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showMusicAnalyticsScreen = false
             }
-            BackHandler(enabled = showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showLyricsScreen = false
             }
-            BackHandler(enabled = showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showDownloadManagerScreen = false
             }
-            BackHandler(enabled = showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showMusicPlayerHubScreen = false
             }
-            BackHandler(enabled = showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showDynamicThemeScreen = false
             }
-            BackHandler(enabled = showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showQueueScreen = false
             }
-            BackHandler(enabled = showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showFolderManagementScreen = false
             }
-            BackHandler(enabled = showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showAudioStudioScreen = false
             }
-            BackHandler(enabled = showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showEqualizerScreen = false
             }
-            BackHandler(enabled = isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 isNowPlayingExpanded = false
             }
-            BackHandler(enabled = showPlaylistsScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+                showPlaylistImportScreen = false
+            }
+            BackHandler(enabled = showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showPlaylistsScreen = false
             }
-            BackHandler(enabled = showSettingsScreen && !showPlaylistsScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showSettingsScreen = false
             }
-            BackHandler(enabled = currentTab != 0 && !showSettingsScreen && !showPlaylistsScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = currentTab != 0 && !showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 currentTab = 0
             }
 
@@ -497,10 +519,13 @@ fun SonoraApp(
                 !showLyricsScreen &&
                 !showMusicAnalyticsScreen &&
                 !showMusicTasteScreen &&
+                !showAchievementsScreen &&
+                !showPetWardrobeScreen &&
                 musicTasteEditMode == null &&
                 !showEqualizerScreen &&
                 !showAudioStudioScreen &&
                 !showPlaylistsScreen &&
+                !showPlaylistImportScreen &&
                 !showQueueScreen &&
                 !showFolderManagementScreen &&
                 !showDynamicThemeScreen &&
@@ -542,6 +567,8 @@ fun SonoraApp(
                                 onNavigateToSearch = { navDebounce.tryNavigate { currentTab = 1 } },
                                 onOpenMusicAnalytics = { navDebounce.tryNavigate { showMusicAnalyticsScreen = true } },
                                 onOpenMusicTaste = { navDebounce.tryNavigate { showMusicTasteScreen = true } },
+                                onOpenAchievements = { navDebounce.tryNavigate { showAchievementsScreen = true } },
+                                onOpenPetWardrobe = { navDebounce.tryNavigate { showPetWardrobeScreen = true } },
                                 onNavigateToLibrary = { navDebounce.tryNavigate { currentTab = 2 } },
                                 onOpenOnlineMusic = { navDebounce.tryNavigate { currentTab = 3 } },
                                 onOpenNowPlaying = { navDebounce.tryNavigate { isNowPlayingExpanded = true } },
@@ -575,6 +602,7 @@ fun SonoraApp(
                                     viewModel.setHomeMusicMode(HomeMusicMode.ONLINE_VIDEO)
                                     currentTab = 0
                                 },
+                                onOpenPlaylistImport = { navDebounce.tryNavigate { showPlaylistImportScreen = true } },
                                 openDownloadsTrigger = openLibraryDownloadsTrigger
                             )
                             3 -> OnlineMusicScreen(
@@ -765,6 +793,7 @@ fun SonoraApp(
                             showSettingsScreen = false
                             currentTab = 2
                         },
+                        onOpenPetWardrobe = { navDebounce.tryNavigate { showPetWardrobeScreen = true } },
                         onBack = { showSettingsScreen = false }
                     )
                 }
@@ -777,7 +806,27 @@ fun SonoraApp(
                 ) {
                     PlaylistsScreen(
                         viewModel = viewModel,
-                        onBack = { showPlaylistsScreen = false }
+                        onBack = { showPlaylistsScreen = false },
+                        onOpenPlaylistImport = { navDebounce.tryNavigate { showPlaylistImportScreen = true } }
+                    )
+                }
+
+                // 4b. Playlist Import Overlay (Spotify, YouTube Music, YouTube, Exported Files)
+                AnimatedVisibility(
+                    visible = showPlaylistImportScreen,
+                    enter = pushEnter,
+                    exit = pushExit
+                ) {
+                    ui.playlistimport.PlaylistImportScreen(
+                        controller = viewModel.playlistImportController,
+                        onBack = { showPlaylistImportScreen = false },
+                        onOpenImportedPlaylist = { playlistId ->
+                            showPlaylistImportScreen = false
+                            showPlaylistsScreen = false
+                            viewModel.setLibrarySectionMode(domain.library.LibrarySectionMode.ONLINE)
+                            viewModel.requestOpenOnlinePlaylist(playlistId)
+                            currentTab = 2
+                        }
                     )
                 }
 
@@ -952,6 +1001,61 @@ fun SonoraApp(
                         onRemoveLikedTrack = { viewModel.removeLikedTasteDiscoveryTrack(it) },
                         onRemovePassedTrack = { viewModel.removePassedTasteDiscoveryTrack(it) },
                         onResetMusicTaste = { viewModel.resetMusicTastePreferences() }
+                    )
+                }
+
+                // 12b-achievements. Profile Achievements & Badges Dashboard Overlay
+                AnimatedVisibility(
+                    visible = showAchievementsScreen,
+                    enter = pushEnter,
+                    exit = pushExit
+                ) {
+                    val dashboardState by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
+                    ui.achievements.AchievementsScreen(
+                        state = dashboardState,
+                        reduceAnimations = effectiveReduceAnimations,
+                        onToggleFeaturedBadge = { badgeId -> viewModel.toggleFeaturedProfileBadge(badgeId) },
+                        onEquipCosmetic = { cosmeticId -> viewModel.equipPetCosmetic(cosmeticId) },
+                        onOpenPetWardrobe = { showPetWardrobeScreen = true },
+                        onBack = { showAchievementsScreen = false }
+                    )
+                }
+
+                // 12b-wardrobe. Dedicated 3D Virtual Pet Mayur Wardrobe Overlay
+                AnimatedVisibility(
+                    visible = showPetWardrobeScreen,
+                    enter = pushEnter,
+                    exit = pushExit
+                ) {
+                    val dashboardState by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
+                    val petSettings by viewModel.virtualPetSettings.collectAsStateWithLifecycle()
+                    val playbackSummary by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+                    val wardrobeWeatherSettings by viewModel.weatherAmbientSettings.collectAsStateWithLifecycle()
+                    val wardrobeWeatherFetch by viewModel.weatherFetchState.collectAsStateWithLifecycle()
+                    val wardrobeFestival by viewModel.activeFestivalResolution.collectAsStateWithLifecycle()
+                    val wardrobeWeatherPlan = remember(wardrobeWeatherSettings, wardrobeWeatherFetch.latestSnapshot) {
+                        domain.weather.WeatherAtmosphereEngine.resolvePlan(
+                            settings = wardrobeWeatherSettings,
+                            snapshot = wardrobeWeatherFetch.latestSnapshot,
+                            surfaceRole = domain.weather.WeatherSurfaceRole.SettingsPreview
+                        )
+                    }
+                    ui.achievements.PetWardrobeScreen(
+                        dashboardState = dashboardState,
+                        petSettings = petSettings,
+                        currentSong = currentSong,
+                        isPlaying = playbackSummary.isPlaying,
+                        visualizerFrequenciesFlow = viewModel.visualizerFrequencies,
+                        waveformSamplesFlow = viewModel.waveformSamples,
+                        weatherPlan = wardrobeWeatherPlan,
+                        weatherSnapshot = wardrobeWeatherFetch.latestSnapshot,
+                        activeFestival = wardrobeFestival,
+                        reduceAnimations = effectiveReduceAnimations,
+                        onEquipCosmetic = { cosmeticId -> viewModel.equipPetCosmetic(cosmeticId) },
+                        onUnequipSlot = { slot -> viewModel.unequipPetCosmeticSlot(slot) },
+                        onResetToDefault = { viewModel.resetPetWardrobeToDefault() },
+                        onPetInteracted = { viewModel.recordPetInteraction() },
+                        onBack = { showPetWardrobeScreen = false }
                     )
                 }
 
@@ -1574,6 +1678,13 @@ fun SonoraApp(
                     onDismiss = { viewModel.dismissPostUpdateReminder() }
                 )
             }
+
+            // Lightweight non-intrusive Achievement & Reward Unlock Celebration Banner
+            ui.achievements.AchievementUnlockOverlay(
+                notification = pendingAchievementNotifications.firstOrNull(),
+                onEquipCosmetic = { cosmeticId -> viewModel.equipPetCosmetic(cosmeticId) },
+                onDismiss = { eventId -> viewModel.dismissAchievementNotification(eventId) }
+            )
         }
     }
 }

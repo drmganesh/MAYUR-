@@ -241,7 +241,8 @@ class SonoraAudioEngine(private val context: Context) {
     }
 
     private fun pushDspSnapshot(eqSettings: AdaptiveEqualizerSettings = adaptiveEqualizer.settings.value) {
-        val totalBoostDb = (eqSettings.volumeBoostDb + (loudnessGainMb.coerceAtLeast(0) / 100f * 0.35f))
+        val eqBoostDb = if (eqSettings.isEnabled) eqSettings.volumeBoostDb else 0f
+        val totalBoostDb = (eqBoostDb + (loudnessGainMb.coerceAtLeast(0) / 100f * 0.35f))
             .coerceIn(0f, 10f)
 
         dspProcessor.updateSnapshot(
@@ -488,8 +489,8 @@ class SonoraAudioEngine(private val context: Context) {
                 val sid = onlinePlaybackHandler.audioSessionId
                 if (sid != 0) {
                     currentSessionId = sid
-                    adaptiveEqualizer.attachToAudioSession(sid, softwareDspHandled = true)
                 }
+                adaptiveEqualizer.attachToAudioSession(sid, softwareDspHandled = true)
                 onPrepared(cachedDurationMs)
             },
             onCompletion = {
@@ -522,8 +523,8 @@ class SonoraAudioEngine(private val context: Context) {
                 val sid = onlinePlaybackHandler.audioSessionId
                 if (sid != 0) {
                     currentSessionId = sid
-                    adaptiveEqualizer.attachToAudioSession(sid, softwareDspHandled = true)
                 }
+                adaptiveEqualizer.attachToAudioSession(sid, softwareDspHandled = true)
                 onAutoTransitionToNext?.invoke(mediaId)
             }
         )

@@ -118,4 +118,13 @@
     <string name="music_taste_reset_description">Clears your selected artists, genres, and discovery ratings. Your music library, playlists, downloads, and playback history stay untouched.</string>
     <string name="music_taste_reset_confirm_title">Reset Music Taste?</string>
     <string name="music_taste_reset_confirm_message">This clears your favorite artists, favorite genres, and discovery song ratings. Your music library, playlists, downloads, and playback history will not be affected.</string>
+    <string name="playlist_import_title">Import Playlist</string>
+    <string name="playlist_import_subtitle">Spotify, YouTube Music, YouTube &amp; Exported Files</string>
+    <string name="playlist_import_back_desc">Back from Import Playlist</string>
+    <string name="playlist_import_paste_header">Paste Playlist Link</string>
+    <string name="playlist_import_url_hint">https://open.spotify.com/playlist/... or youtube.com/playlist?list=...</string>
+    <string name="playlist_import_preview_cta">Preview Playlist</string>
+    <string name="playlist_import_supported_hint">Supports Spotify, YouTube Music, YouTube playlist links, share links, and exported CSV, JSON, or M3U files.</string>
+    <string name="playlist_import_disconnect_spotify">Disconnect Spotify account</string>
+    <string name="playlist_import_action_label">Import</string>
 </resources>

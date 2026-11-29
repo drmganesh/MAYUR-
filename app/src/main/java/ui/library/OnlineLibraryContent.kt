@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
@@ -133,6 +134,7 @@ fun OnlineLibraryContent(
     onUnfollowArtist: (FollowedOnlineArtist) -> Unit,
     onClearHistory: () -> Unit,
     onExploreOnlineMusic: () -> Unit,
+    onImportPlaylist: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(OnlineLibraryTab.OVERVIEW) }
@@ -334,6 +336,7 @@ fun OnlineLibraryContent(
                     colors = colors,
                     onJumpToTab = { selectedTab = it },
                     onCreatePlaylist = onCreateOnlinePlaylist,
+                    onImportPlaylist = onImportPlaylist,
                     onOpenPlaylist = onOpenOnlinePlaylist,
                     onPlaySongs = onPlaySongs,
                     onToggleSaveTrack = onToggleSaveTrack,
@@ -347,6 +350,7 @@ fun OnlineLibraryContent(
                     playlists = searchResults.playlists,
                     colors = colors,
                     onCreatePlaylist = onCreateOnlinePlaylist,
+                    onImportPlaylist = onImportPlaylist,
                     onOpenPlaylist = onOpenOnlinePlaylist,
                     onPlayPlaylist = { pl ->
                         if (pl.tracks.isNotEmpty()) onPlaySongs(pl.tracks, pl.tracks.first(), false)
@@ -551,6 +555,7 @@ private fun OnlineOverviewHub(
     colors: EditorialColors,
     onJumpToTab: (OnlineLibraryTab) -> Unit,
     onCreatePlaylist: () -> Unit,
+    onImportPlaylist: (() -> Unit)? = null,
     onOpenPlaylist: (OnlinePlaylist) -> Unit,
     onPlaySongs: (List<Song>, Song?, Boolean) -> Unit,
     onToggleSaveTrack: (Song) -> Unit,
@@ -568,13 +573,13 @@ private fun OnlineOverviewHub(
             subtitle = if (results.query.isNotBlank()) {
                 "Nothing in your saved online songs, albums, artists, or playlists matched \"${results.query}\"."
             } else {
-                "Save songs, follow artists, bookmark albums, or build cross-provider playlists from YouTube Music, YouTube, SoundCloud, and Bandcamp."
+                "Save songs, import playlists from Spotify, YouTube Music, or YouTube, and build cross-provider mixes."
             },
-            primaryActionLabel = "Explore Online Music",
-            secondaryActionLabel = "New Online Playlist",
+            primaryActionLabel = if (onImportPlaylist != null && results.query.isBlank()) "Import Playlist" else "Explore Online Music",
+            secondaryActionLabel = if (onImportPlaylist != null && results.query.isBlank()) "Explore Online Music" else "New Online Playlist",
             colors = colors,
-            onPrimaryAction = onExploreOnlineMusic,
-            onSecondaryAction = onCreatePlaylist
+            onPrimaryAction = if (onImportPlaylist != null && results.query.isBlank()) onImportPlaylist else onExploreOnlineMusic,
+            onSecondaryAction = if (onImportPlaylist != null && results.query.isBlank()) onExploreOnlineMusic else onCreatePlaylist
         )
         return
     }
@@ -865,6 +870,7 @@ private fun OnlinePlaylistsSection(
     playlists: List<OnlinePlaylist>,
     colors: EditorialColors,
     onCreatePlaylist: () -> Unit,
+    onImportPlaylist: (() -> Unit)? = null,
     onOpenPlaylist: (OnlinePlaylist) -> Unit,
     onPlayPlaylist: (OnlinePlaylist) -> Unit
 ) {
@@ -872,10 +878,12 @@ private fun OnlinePlaylistsSection(
         OnlineLibraryEmptyState(
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             title = "No Online Playlists Yet",
-            subtitle = "Create custom online playlists or save playlists from YouTube Music, YouTube, SoundCloud, and Bandcamp.",
-            primaryActionLabel = "Create Online Playlist",
+            subtitle = "Import playlists from Spotify, YouTube Music, or YouTube, or create a custom cross-provider playlist.",
+            primaryActionLabel = if (onImportPlaylist != null) "Import Playlist" else "Create Online Playlist",
+            secondaryActionLabel = if (onImportPlaylist != null) "Create Online Playlist" else null,
             colors = colors,
-            onPrimaryAction = onCreatePlaylist
+            onPrimaryAction = onImportPlaylist ?: onCreatePlaylist,
+            onSecondaryAction = if (onImportPlaylist != null) onCreatePlaylist else null
         )
         return
     }
@@ -886,42 +894,102 @@ private fun OnlinePlaylistsSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "create_online_playlist_banner") {
-            Surface(
-                onClick = onCreatePlaylist,
-                shape = RoundedCornerShape(20.dp),
-                color = colors.accentPill.copy(alpha = 0.55f),
-                border = BorderStroke(0.75.dp, colors.accentStrong.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("online_playlists_new_banner")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = onCreatePlaylist,
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.accentPill.copy(alpha = 0.55f),
+                    border = BorderStroke(0.75.dp, colors.accentStrong.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("online_playlists_new_banner")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(colors.accentStrong, CircleShape),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.onAccentStrong)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(colors.accentStrong, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.onAccentStrong, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "New Playlist",
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Custom online mix",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Create Online Playlist",
-                            fontFamily = OutfitFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "Mix tracks across any supported online provider",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
-                        )
+                }
+
+                if (onImportPlaylist != null) {
+                    Surface(
+                        onClick = onImportPlaylist,
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.surface,
+                        border = BorderStroke(0.85.dp, colors.accentStrong.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("online_playlists_import_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(colors.accentPill, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDownload,
+                                    contentDescription = null,
+                                    tint = colors.onAccentPill,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Import Playlist",
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Spotify & YouTube",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 11.5.sp,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

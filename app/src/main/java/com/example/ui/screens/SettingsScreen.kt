@@ -144,6 +144,7 @@ fun SettingsScreen(
     onOpenDownloadManager: (() -> Unit)? = null,
     onOpenOnlineMusic: () -> Unit = {},
     onOpenOnlineLibrary: () -> Unit = {},
+    onOpenPetWardrobe: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1680,7 +1681,8 @@ fun SettingsScreen(
         ) {
             ui.settings.MayurVirtualPetSettingsScreen(
                 viewModel = viewModel,
-                onBack = { showVirtualPetSettings = false }
+                onBack = { showVirtualPetSettings = false },
+                onOpenPetWardrobe = onOpenPetWardrobe
             )
         }
 

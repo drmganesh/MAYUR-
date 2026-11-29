@@ -1,7 +1,9 @@
 package com.example.audio
 
 import android.media.audiofx.PresetReverb
+import com.example.equalizer.BiquadFilter
 import com.example.equalizer.DynamicSoundMapper
+import com.example.equalizer.EqualizerCalibration
 import com.example.equalizer.MacroProfile
 import com.example.model.SpatialAudioConfig
 import com.example.model.SpatialIntensity
@@ -127,6 +129,21 @@ class SonoraDspProcessor {
     private var cachedBassStrength = -1
     private var cachedSampleRate = -1
 
+    // Calibrated 15-band EQ smooth targets & reusable zero-allocation scratch arrays
+    private val targetCalibratedGains = FloatArray(15)
+    private val smoothedCalibratedGains = FloatArray(15)
+    private val targetBandQ = FloatArray(15) { MacroProfile.BROAD.qFactor }
+    private val smoothedBandQ = FloatArray(15) { MacroProfile.BROAD.qFactor }
+    private var targetEqPreampLinear = 1.0f
+    private var smoothedEqPreampLinear = 1.0f
+    private val eqCoeffScratch = DoubleArray(15 * 5)
+    private val eqActiveScratch = BooleanArray(15)
+    private val eqCouplingScratch = FloatArray(15 * 7)
+    private val singleBandCoeffScratch = DoubleArray(5)
+
+    // Transparent stereo-linked envelope peak limiter state
+    private var limiterEnv = 0f
+
     private var azimuthDouble: Double = 0.0
 
     // Sample-level smoothed DSP state (eliminates step jumps on toggles/sliders/profiles)
@@ -207,6 +224,8 @@ class SonoraDspProcessor {
         revLpR = 0f
 
         cachedSampleRate = -1
+        cachedGains.fill(Float.NaN)
+        limiterEnv = 0f
 
         if (armFadeIn) {
             // Arm smooth 8ms fade-in ramp to suppress codec/seek boundary clicks
@@ -274,8 +293,8 @@ class SonoraDspProcessor {
         try {
             recomputeCoefficientsIfNeeded(cfg, sr)
 
-            // 1. 15-Band Parametric EQ & Bass Shelf (always filtered cleanly; wet mix smoothly crossfaded)
-            applyEqAndBass(buffer, frameCount, cfg, alpha10ms)
+            // 1. 15-Band Calibrated Parametric EQ (with smooth sub-block ramping & headroom preamp) & Bass Shelf
+            applyEqAndBass(buffer, frameCount, cfg, sr, alpha10ms)
 
             // 2. 360° Soundstage Mode + Phase-Safe M/S Stereo Width
             applySoundstage(buffer, frameCount, cfg, sr, alpha15ms)
@@ -346,6 +365,17 @@ class SonoraDspProcessor {
         val (targetL, targetR) = computeTargetOutputGains(cfg, volScale)
         smoothedGainL = targetL
         smoothedGainR = targetR
+
+        // Snap calibrated EQ smoothers & coefficients on the very first frame (no initial fade sweep)
+        val sr = sampleRate.coerceIn(8000, 192000)
+        recomputeCoefficientsIfNeeded(cfg, sr)
+        for (i in 0 until 15) {
+            smoothedCalibratedGains[i] = targetCalibratedGains[i]
+            smoothedBandQ[i] = targetBandQ[i]
+            updateSingleEqBandCoefficients(i, smoothedCalibratedGains[i], smoothedBandQ[i], sr)
+        }
+        smoothedEqPreampLinear = if (cfg.eqEnabled) targetEqPreampLinear else 1.0f
+        limiterEnv = 0f
         smootherInitialized = true
     }
 
@@ -385,43 +415,74 @@ class SonoraDspProcessor {
         }
     }
 
+    private fun updateSingleEqBandCoefficients(bandIndex: Int, gainDb: Float, qFactor: Float, sr: Int) {
+        val f0 = DynamicSoundMapper.ISO_15_FREQUENCIES[bandIndex].toDouble()
+        val active = BiquadFilter.computePeakingCoefficients(
+            centerFrequencyHz = f0,
+            gainDb = gainDb.toDouble(),
+            qFactor = qFactor.toDouble(),
+            sampleRateHz = sr.toDouble(),
+            outCoeffs = singleBandCoeffScratch,
+            offset = 0
+        )
+        b0[bandIndex] = singleBandCoeffScratch[0]
+        b1[bandIndex] = singleBandCoeffScratch[1]
+        b2[bandIndex] = singleBandCoeffScratch[2]
+        a1[bandIndex] = singleBandCoeffScratch[3]
+        a2[bandIndex] = singleBandCoeffScratch[4]
+        bandActive[bandIndex] = active
+        if (!active) {
+            eqZ1L[bandIndex] = 0.0
+            eqZ2L[bandIndex] = 0.0
+            eqZ1R[bandIndex] = 0.0
+            eqZ2R[bandIndex] = 0.0
+        }
+    }
+
     private fun recomputeCoefficientsIfNeeded(cfg: SonoraDspSnapshot, sr: Int) {
         val srChanged = cachedSampleRate != sr
-        val qClamped = cfg.eqQFactor.coerceIn(0.4f, 6.0f)
+        val qClamped = cfg.eqQFactor.coerceIn(0.6f, 4.5f)
         val qChanged = abs(cachedQ - qClamped) > 0.001f
 
         val gainsChanged = srChanged || qChanged || (0 until 15).any { i ->
-            val g = cfg.eqGainsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+            val raw = cfg.eqGainsDb.getOrElse(i) { 0f }
+            val g = if (raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
             abs(cachedGains[i] - g) > 0.01f
         }
 
         if (gainsChanged) {
-            val freqs = DynamicSoundMapper.ISO_15_FREQUENCIES
             for (i in 0 until 15) {
-                val g = cfg.eqGainsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
-                cachedGains[i] = g
-                val f0 = freqs[i].toDouble()
-                if (abs(g) < 0.05f || f0 >= sr * 0.45) {
-                    bandActive[i] = false
-                    b0[i] = 1.0; b1[i] = 0.0; b2[i] = 0.0; a1[i] = 0.0; a2[i] = 0.0
-                } else {
-                    val a = 10.0.pow(g.toDouble() / 40.0)
-                    val w0 = 2.0 * PI * (f0 / sr.toDouble())
-                    val cosW0 = cos(w0)
-                    val sinW0 = sin(w0)
-                    val alpha = sinW0 / (2.0 * qClamped.toDouble())
+                val raw = cfg.eqGainsDb.getOrElse(i) { 0f }
+                cachedGains[i] = if (raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
+            }
 
-                    val a0 = 1.0 + alpha / a
-                    if (abs(a0) > 1e-9) {
-                        b0[i] = (1.0 + alpha * a) / a0
-                        b1[i] = (-2.0 * cosW0) / a0
-                        b2[i] = (1.0 - alpha * a) / a0
-                        a1[i] = (-2.0 * cosW0) / a0
-                        a2[i] = (1.0 - alpha / a) / a0
-                        bandActive[i] = b0[i].isFinite() && a1[i].isFinite() && a2[i].isFinite()
-                    } else {
-                        bandActive[i] = false
-                    }
+            EqualizerCalibration.calibrateBands(
+                targetGainsDb = cachedGains,
+                baseQ = qClamped,
+                sampleRate = sr,
+                outCalibrated = targetCalibratedGains,
+                outBandQ = targetBandQ,
+                coeffScratch = singleBandCoeffScratch,
+                couplingScratch = eqCouplingScratch
+            )
+
+            val autoPreampDb = EqualizerCalibration.computeAutoPreampDb(
+                calibratedGainsDb = targetCalibratedGains,
+                bandQs = targetBandQ,
+                sampleRate = sr,
+                coeffScratch = eqCoeffScratch,
+                activeScratch = eqActiveScratch
+            )
+            targetEqPreampLinear = if (abs(autoPreampDb) < 0.01f) {
+                1.0f
+            } else {
+                10.0.pow(autoPreampDb.toDouble() / 20.0).toFloat().coerceIn(0.20f, 1.0f)
+            }
+
+            // On sample-rate change, immediately update active coefficients for the new rate
+            if (srChanged) {
+                for (i in 0 until 15) {
+                    updateSingleEqBandCoefficients(i, smoothedCalibratedGains[i], smoothedBandQ[i], sr)
                 }
             }
             cachedQ = qClamped
@@ -461,85 +522,140 @@ class SonoraDspProcessor {
         buffer: FloatArray,
         frameCount: Int,
         cfg: SonoraDspSnapshot,
+        sr: Int,
         alpha: Float
     ) {
         val targetEqWet = if (cfg.eqEnabled) 1f else 0f
-        val anyEqActive = bandActive.any { it }
-        if (!anyEqActive && !bassActive && smoothedEqWet < 0.0002f) {
+        val targetPreamp = if (cfg.eqEnabled) targetEqPreampLinear else 1.0f
+
+        var anyBandActiveOrMoving = false
+        for (b in 0 until 15) {
+            if (bandActive[b] ||
+                abs(targetCalibratedGains[b] - smoothedCalibratedGains[b]) > 0.002f ||
+                abs(targetBandQ[b] - smoothedBandQ[b]) > 0.002f
+            ) {
+                anyBandActiveOrMoving = true
+                break
+            }
+        }
+
+        val preampNeutral = abs(targetPreamp - 1.0f) < 0.0002f && abs(smoothedEqPreampLinear - 1.0f) < 0.0002f
+
+        // Bit-exact fast path when EQ is flat/off and Bass Boost is off
+        if (!anyBandActiveOrMoving && preampNeutral && !bassActive) {
             smoothedEqWet = targetEqWet
+            smoothedEqPreampLinear = 1.0f
             return
         }
 
-        for (f in 0 until frameCount) {
-            smoothedEqWet += alpha * (targetEqWet - smoothedEqWet)
-            val lIdx = f * 2
-            val rIdx = lIdx + 1
-            val dryL = buffer[lIdx]
-            val dryR = buffer[rIdx]
-            var l = dryL.toDouble()
-            var r = dryR.toDouble()
+        val subBlockSize = 32
+        var blockStart = 0
+        while (blockStart < frameCount) {
+            val blockLen = (frameCount - blockStart).coerceAtMost(subBlockSize)
+            val blockAlpha = (1.0 - exp(-blockLen.toDouble() / (0.018 * sr.toDouble())))
+                .toFloat()
+                .coerceIn(0.002f, 0.5f)
 
-            if (anyEqActive) {
-                for (b in 0 until 15) {
-                    if (!bandActive[b]) continue
-                    val outL = b0[b] * l + eqZ1L[b]
-                    var nextZ1L = b1[b] * l - a1[b] * outL + eqZ2L[b]
-                    var nextZ2L = b2[b] * l - a2[b] * outL
-                    if (abs(nextZ1L) < 1e-20) nextZ1L = 0.0
-                    if (abs(nextZ2L) < 1e-20) nextZ2L = 0.0
-                    if (outL.isFinite() && nextZ1L.isFinite() && nextZ2L.isFinite()) {
-                        eqZ1L[b] = nextZ1L
-                        eqZ2L[b] = nextZ2L
-                        l = outL
+            // Smoothly glide any moving band gains / Q-factors at sub-block resolution (zero zipper noise)
+            var anyEqActive = false
+            for (b in 0 until 15) {
+                val targetG = targetCalibratedGains[b]
+                val targetQ = targetBandQ[b]
+                val diffG = targetG - smoothedCalibratedGains[b]
+                val diffQ = targetQ - smoothedBandQ[b]
+                if (abs(diffG) > 0.002f || abs(diffQ) > 0.002f) {
+                    val nextG = smoothedCalibratedGains[b] + blockAlpha * diffG
+                    val nextQ = smoothedBandQ[b] + blockAlpha * diffQ
+                    if (abs(nextG) < 0.01f && abs(targetG) < 0.01f) {
+                        smoothedCalibratedGains[b] = 0f
+                        smoothedBandQ[b] = targetQ
                     } else {
-                        eqZ1L[b] = 0.0; eqZ2L[b] = 0.0
+                        smoothedCalibratedGains[b] = nextG
+                        smoothedBandQ[b] = nextQ
                     }
-
-                    val outR = b0[b] * r + eqZ1R[b]
-                    var nextZ1R = b1[b] * r - a1[b] * outR + eqZ2R[b]
-                    var nextZ2R = b2[b] * r - a2[b] * outR
-                    if (abs(nextZ1R) < 1e-20) nextZ1R = 0.0
-                    if (abs(nextZ2R) < 1e-20) nextZ2R = 0.0
-                    if (outR.isFinite() && nextZ1R.isFinite() && nextZ2R.isFinite()) {
-                        eqZ1R[b] = nextZ1R
-                        eqZ2R[b] = nextZ2R
-                        r = outR
-                    } else {
-                        eqZ1R[b] = 0.0; eqZ2R[b] = 0.0
-                    }
+                    updateSingleEqBandCoefficients(b, smoothedCalibratedGains[b], smoothedBandQ[b], sr)
+                }
+                if (bandActive[b]) {
+                    anyEqActive = true
                 }
             }
 
-            val eqOnlyWet = smoothedEqWet
-            var mixedL = (dryL + eqOnlyWet * (l.toFloat() - dryL)).toDouble()
-            var mixedR = (dryR + eqOnlyWet * (r.toFloat() - dryR)).toDouble()
+            val blockEnd = blockStart + blockLen
+            for (f in blockStart until blockEnd) {
+                smoothedEqWet += alpha * (targetEqWet - smoothedEqWet)
+                smoothedEqPreampLinear += alpha * (targetPreamp - smoothedEqPreampLinear)
 
-            if (bassActive) {
-                val outL = bassB0 * mixedL + bassZ1L
-                val n1L = bassB1 * mixedL - bassA1 * outL + bassZ2L
-                val n2L = bassB2 * mixedL - bassA2 * outL
-                if (outL.isFinite() && n1L.isFinite() && n2L.isFinite()) {
-                    bassZ1L = if (abs(n1L) < 1e-20) 0.0 else n1L
-                    bassZ2L = if (abs(n2L) < 1e-20) 0.0 else n2L
-                    mixedL = outL
-                } else {
-                    bassZ1L = 0.0; bassZ2L = 0.0
+                val lIdx = f * 2
+                val rIdx = lIdx + 1
+                val dryL = buffer[lIdx]
+                val dryR = buffer[rIdx]
+                val preampD = smoothedEqPreampLinear.toDouble()
+                var l = dryL.toDouble() * preampD
+                var r = dryR.toDouble() * preampD
+
+                if (anyEqActive) {
+                    for (b in 0 until 15) {
+                        if (!bandActive[b]) continue
+                        val outL = b0[b] * l + eqZ1L[b]
+                        var nextZ1L = b1[b] * l - a1[b] * outL + eqZ2L[b]
+                        var nextZ2L = b2[b] * l - a2[b] * outL
+                        if (abs(nextZ1L) < 1e-20) nextZ1L = 0.0
+                        if (abs(nextZ2L) < 1e-20) nextZ2L = 0.0
+                        if (outL.isFinite() && nextZ1L.isFinite() && nextZ2L.isFinite()) {
+                            eqZ1L[b] = nextZ1L
+                            eqZ2L[b] = nextZ2L
+                            l = outL
+                        } else {
+                            eqZ1L[b] = 0.0; eqZ2L[b] = 0.0
+                        }
+
+                        val outR = b0[b] * r + eqZ1R[b]
+                        var nextZ1R = b1[b] * r - a1[b] * outR + eqZ2R[b]
+                        var nextZ2R = b2[b] * r - a2[b] * outR
+                        if (abs(nextZ1R) < 1e-20) nextZ1R = 0.0
+                        if (abs(nextZ2R) < 1e-20) nextZ2R = 0.0
+                        if (outR.isFinite() && nextZ1R.isFinite() && nextZ2R.isFinite()) {
+                            eqZ1R[b] = nextZ1R
+                            eqZ2R[b] = nextZ2R
+                            r = outR
+                        } else {
+                            eqZ1R[b] = 0.0; eqZ2R[b] = 0.0
+                        }
+                    }
                 }
 
-                val outR = bassB0 * mixedR + bassZ1R
-                val n1R = bassB1 * mixedR - bassA1 * outR + bassZ2R
-                val n2R = bassB2 * mixedR - bassA2 * outR
-                if (outR.isFinite() && n1R.isFinite() && n2R.isFinite()) {
-                    bassZ1R = if (abs(n1R) < 1e-20) 0.0 else n1R
-                    bassZ2R = if (abs(n2R) < 1e-20) 0.0 else n2R
-                    mixedR = outR
-                } else {
-                    bassZ1R = 0.0; bassZ2R = 0.0
+                val eqOnlyWet = smoothedEqWet
+                var mixedL = (dryL + eqOnlyWet * (l.toFloat() - dryL)).toDouble()
+                var mixedR = (dryR + eqOnlyWet * (r.toFloat() - dryR)).toDouble()
+
+                if (bassActive) {
+                    val outL = bassB0 * mixedL + bassZ1L
+                    val n1L = bassB1 * mixedL - bassA1 * outL + bassZ2L
+                    val n2L = bassB2 * mixedL - bassA2 * outL
+                    if (outL.isFinite() && n1L.isFinite() && n2L.isFinite()) {
+                        bassZ1L = if (abs(n1L) < 1e-20) 0.0 else n1L
+                        bassZ2L = if (abs(n2L) < 1e-20) 0.0 else n2L
+                        mixedL = outL
+                    } else {
+                        bassZ1L = 0.0; bassZ2L = 0.0
+                    }
+
+                    val outR = bassB0 * mixedR + bassZ1R
+                    val n1R = bassB1 * mixedR - bassA1 * outR + bassZ2R
+                    val n2R = bassB2 * mixedR - bassA2 * outR
+                    if (outR.isFinite() && n1R.isFinite() && n2R.isFinite()) {
+                        bassZ1R = if (abs(n1R) < 1e-20) 0.0 else n1R
+                        bassZ2R = if (abs(n2R) < 1e-20) 0.0 else n2R
+                        mixedR = outR
+                    } else {
+                        bassZ1R = 0.0; bassZ2R = 0.0
+                    }
                 }
+
+                buffer[lIdx] = mixedL.toFloat()
+                buffer[rIdx] = mixedR.toFloat()
             }
-
-            buffer[lIdx] = mixedL.toFloat()
-            buffer[rIdx] = mixedR.toFloat()
+            blockStart = blockEnd
         }
     }
 
@@ -937,6 +1053,10 @@ class SonoraDspProcessor {
         alpha: Float
     ) {
         val (targetGainL, targetGainR) = computeTargetOutputGains(cfg, volScale)
+        // Transparent stereo-linked attack (~0.4 ms) / release (~65 ms) envelope limiter
+        val limAttack = (1.0 - exp(-1.0 / (0.0004 * sr.toDouble()))).toFloat().coerceIn(0.01f, 0.85f)
+        val limRelease = (1.0 - exp(-1.0 / (0.065 * sr.toDouble()))).toFloat().coerceIn(0.00005f, 0.05f)
+        val limThreshold = 0.92f
 
         for (f in 0 until frameCount) {
             smoothedBypassWet += alpha * (targetBypassWet - smoothedBypassWet)
@@ -949,8 +1069,24 @@ class SonoraDspProcessor {
             val dryL = bypassScratch[lIdx] * volScale
             val dryR = bypassScratch[rIdx] * volScale
 
-            val processedL = softLimit(buffer[lIdx] * smoothedGainL)
-            val processedR = softLimit(buffer[rIdx] * smoothedGainR)
+            val preL = buffer[lIdx] * smoothedGainL
+            val preR = buffer[rIdx] * smoothedGainR
+
+            val stereoPeak = maxOf(abs(preL), abs(preR))
+            val envCoeff = if (stereoPeak > limiterEnv) limAttack else limRelease
+            limiterEnv += envCoeff * (stereoPeak - limiterEnv)
+            if (limiterEnv < 1e-6f) limiterEnv = 0f
+
+            val limGain = if (limiterEnv > limThreshold) {
+                val excess = (limiterEnv - limThreshold) / 0.25f
+                val targetLevel = limThreshold + 0.045f * tanh(excess.toDouble()).toFloat()
+                (targetLevel / limiterEnv).coerceIn(0.12f, 1.0f)
+            } else {
+                1.0f
+            }
+
+            val processedL = safetyCeiling(preL * limGain)
+            val processedR = safetyCeiling(preR * limGain)
 
             val wet = smoothedBypassWet
             val outL = (dryL + wet * (processedL - dryL)) * ramp
@@ -961,12 +1097,16 @@ class SonoraDspProcessor {
         }
     }
 
-    private fun softLimit(x: Float): Float {
+    /**
+     * Transparent above-threshold safety ceiling catching only instantaneous sub-millisecond
+     * overshoots above 0.96f without coloring normal audio below 0.96f.
+     */
+    private fun safetyCeiling(x: Float): Float {
         if (!x.isFinite()) return 0f
         val absX = abs(x)
-        if (absX <= 0.88f) return x
-        val excess = (absX - 0.88f) / 0.12f
-        val limited = 0.88f + 0.115f * tanh(excess.toDouble()).toFloat()
+        if (absX <= 0.96f) return x
+        val excess = (absX - 0.96f) / 0.04f
+        val limited = 0.96f + 0.032f * tanh(excess.toDouble()).toFloat()
         return if (x >= 0f) limited else -limited
     }
 }

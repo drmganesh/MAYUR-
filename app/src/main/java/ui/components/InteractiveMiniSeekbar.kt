@@ -119,7 +119,7 @@ fun InteractiveMiniSeekbar(
         }
     }
 
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = if (isDragging) dragFraction else rawProgress,
         animationSpec = if (isDragging || !motionState.animationsEnabled) {
             snap()
@@ -128,7 +128,6 @@ fun InteractiveMiniSeekbar(
         },
         label = "miniSeekProgress"
     )
-    val displayedProgress = if (isDragging) dragFraction else animatedProgress
     val displayedPositionMs = if (isDragging && durationMs > 0L) {
         (dragFraction * durationMs).toLong().coerceIn(0L, durationMs)
     } else {
@@ -136,7 +135,7 @@ fun InteractiveMiniSeekbar(
     }
     val remainingMs = (durationMs - displayedPositionMs).coerceAtLeast(0L)
 
-    val animatedTrackHeight by animateDpAsState(
+    val animatedTrackHeightState = animateDpAsState(
         targetValue = if (isDragging) (trackHeight + 2.5.dp).coerceAtLeast(5.dp) else trackHeight,
         animationSpec = tween(durationMillis = 120),
         label = "miniSeekTrackHeight"
@@ -205,7 +204,7 @@ fun InteractiveMiniSeekbar(
                     }
                     .scrubSeekGestures(
                         enabled = canSeek,
-                        progress = displayedProgress,
+                        progress = if (isDragging) dragFraction else rawProgress,
                         onScrubStart = { fraction ->
                             isDragging = true
                             dragFraction = fraction
@@ -234,12 +233,13 @@ fun InteractiveMiniSeekbar(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isDragging) touchHeight else (animatedTrackHeight + 8.dp))
+                        .height(touchHeight)
                 ) {
-                    val barHeightPx = animatedTrackHeight.toPx()
+                    val barHeightPx = animatedTrackHeightState.value.toPx()
                     val yTop = if (isDragging) (size.height - barHeightPx) / 2f else (size.height - barHeightPx)
                     val corner = if (rounded || isDragging) CornerRadius(barHeightPx / 2f, barHeightPx / 2f) else CornerRadius.Zero
-                    val activeWidth = (size.width * displayedProgress.coerceIn(0f, 1f)).coerceIn(0f, size.width)
+                    val currentProgress = if (isDragging) dragFraction else animatedProgressState.value
+                    val activeWidth = (size.width * currentProgress.coerceIn(0f, 1f)).coerceIn(0f, size.width)
 
                     // Background track
                     drawRoundRect(
@@ -402,7 +402,7 @@ fun InteractiveMiniWaveformSeekbar(
                     .testTag("mini_seekbar_preview_timestamp")
             )
         }
-        Row(
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(20.dp)
@@ -435,22 +435,28 @@ fun InteractiveMiniWaveformSeekbar(
                         onScrubbingChanged(false)
                     }
                 )
-                .testTag("mini_player_seekbar"),
-            verticalAlignment = Alignment.CenterVertically
+                .testTag("mini_player_seekbar")
         ) {
             val bars = 24
+            val gapPx = 2.dp.toPx()
+            val barW = ((size.width - gapPx * (bars - 1)) / bars).coerceAtLeast(2f)
+            val corner = CornerRadius(barW / 2f, barW / 2f)
+            val maxBarH = (if (isDragging) 14.dp else 10.dp).toPx()
+            val minBarH = 3.dp.toPx()
+            val progressNow = if (isDragging) dragFraction else rawProgress
+
             for (i in 0 until bars) {
                 val barPos = i.toFloat() / bars.toFloat()
-                val played = barPos <= displayedProgress
+                val played = barPos <= progressNow
                 val hFraction = barHeights[i % barHeights.size]
-                val maxBarHeight = if (isDragging) 14.dp else 10.dp
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 1.dp)
-                        .height((maxBarHeight * hFraction).coerceAtLeast(3.dp))
-                        .clip(CircleShape)
-                        .background(if (played) activeColor else trackColor)
+                val barH = (maxBarH * hFraction).coerceAtLeast(minBarH)
+                val x = i * (barW + gapPx)
+                val y = (size.height - barH) * 0.5f
+                drawRoundRect(
+                    color = if (played) activeColor else trackColor,
+                    topLeft = Offset(x, y),
+                    size = Size(barW, barH),
+                    cornerRadius = corner
                 )
             }
         }

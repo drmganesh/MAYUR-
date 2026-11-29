@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -315,9 +319,14 @@ fun OnlinePlaylistDetailSheet(
     onRemoveSong: (Song) -> Unit,
     onSongMore: (Song) -> Unit,
     onRename: () -> Unit,
-    onDeletePlaylist: () -> Unit
+    onDeletePlaylist: () -> Unit,
+    onAddPlaylistToQueue: (() -> Unit)? = null,
+    onMoveTrackUp: ((Int) -> Unit)? = null,
+    onMoveTrackDown: ((Int) -> Unit)? = null,
+    onEditArtwork: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isReorderMode by remember(playlist.id) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -339,14 +348,47 @@ fun OnlinePlaylistDetailSheet(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OnlineTrackThumbnail(
-                    artworkUrl = playlist.displayArtworkUrl,
-                    title = playlist.name,
-                    kind = OnlineItemKind.PLAYLIST,
-                    colors = colors,
-                    size = 64.dp,
-                    cornerRadius = 16.dp
-                )
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(
+                            if (onEditArtwork != null) {
+                                Modifier
+                                    .clickable { onEditArtwork() }
+                                    .testTag("online_playlist_artwork_button")
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    OnlineTrackThumbnail(
+                        artworkUrl = playlist.displayArtworkUrl,
+                        title = playlist.name,
+                        kind = OnlineItemKind.PLAYLIST,
+                        colors = colors,
+                        size = 64.dp,
+                        cornerRadius = 16.dp
+                    )
+                    if (onEditArtwork != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(colors.surface.copy(alpha = 0.88f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = "Edit playlist artwork",
+                                tint = colors.accentStrong,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -371,10 +413,34 @@ fun OnlinePlaylistDetailSheet(
                         color = colors.textSecondary
                     )
                 }
-                IconButton(onClick = onRename, modifier = Modifier.size(48.dp)) {
+                if (onEditArtwork != null) {
+                    IconButton(
+                        onClick = onEditArtwork,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("online_playlist_edit_artwork_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Edit playlist artwork",
+                            tint = colors.textPrimary
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onRename,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("online_playlist_rename_button")
+                ) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Rename playlist", tint = colors.textPrimary)
                 }
-                IconButton(onClick = onDeletePlaylist, modifier = Modifier.size(48.dp)) {
+                IconButton(
+                    onClick = onDeletePlaylist,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("online_playlist_delete_button")
+                ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = colors.textSecondary)
                 }
             }
@@ -384,7 +450,8 @@ fun OnlinePlaylistDetailSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = {
@@ -399,6 +466,7 @@ fun OnlinePlaylistDetailSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .testTag("online_playlist_play_all_button")
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -412,15 +480,60 @@ fun OnlinePlaylistDetailSheet(
                         shape = RoundedCornerShape(18.dp),
                         color = colors.accentPill,
                         border = BorderStroke(0.75.dp, colors.cardBorder),
-                        modifier = Modifier.height(48.dp)
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("online_playlist_shuffle_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle", tint = colors.onAccentPill, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Shuffle", fontFamily = PlusJakartaFontFamily, fontWeight = FontWeight.Bold, color = colors.onAccentPill)
+                        }
+                    }
+                    if (onAddPlaylistToQueue != null) {
+                        Surface(
+                            onClick = {
+                                onAddPlaylistToQueue()
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surfaceTinted,
+                            border = BorderStroke(0.75.dp, colors.cardBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("online_playlist_add_to_queue_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = "Add playlist to queue",
+                                    tint = colors.accentStrong,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (playlist.tracks.size > 1 && onMoveTrackUp != null && onMoveTrackDown != null) {
+                        Surface(
+                            onClick = { isReorderMode = !isReorderMode },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isReorderMode) colors.accentStrong else colors.surfaceTinted,
+                            border = BorderStroke(0.75.dp, if (isReorderMode) colors.accentStrong else colors.cardBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("online_playlist_reorder_toggle")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = if (isReorderMode) "Done reordering" else "Reorder tracks",
+                                    tint = if (isReorderMode) colors.onAccentStrong else colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -433,7 +546,7 @@ fun OnlinePlaylistDetailSheet(
                         .heightIn(max = 380.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    itemsIndexed(playlist.tracks, key = { idx, s -> "${s.id}_$idx" }) { _, track ->
+                    itemsIndexed(playlist.tracks, key = { idx, s -> "${s.id}_$idx" }) { idx, track ->
                         val isCurrent = currentSongId == track.id
                         Row(
                             modifier = Modifier
@@ -473,27 +586,58 @@ fun OnlinePlaylistDetailSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(
-                                onClick = { onRemoveSong(track) },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RemoveCircleOutline,
-                                    contentDescription = "Remove from playlist",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onSongMore(track) },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "More options",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            if (isReorderMode && onMoveTrackUp != null && onMoveTrackDown != null) {
+                                IconButton(
+                                    onClick = { onMoveTrackUp(idx) },
+                                    enabled = idx > 0,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("online_playlist_move_up_$idx")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = "Move track up",
+                                        tint = if (idx > 0) colors.accentStrong else colors.textMuted.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveTrackDown(idx) },
+                                    enabled = idx < playlist.tracks.lastIndex,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("online_playlist_move_down_$idx")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDownward,
+                                        contentDescription = "Move track down",
+                                        tint = if (idx < playlist.tracks.lastIndex) colors.accentStrong else colors.textMuted.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { onRemoveSong(track) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RemoveCircleOutline,
+                                        contentDescription = "Remove from playlist",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSongMore(track) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More options",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }

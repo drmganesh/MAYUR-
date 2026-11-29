@@ -386,10 +386,15 @@ fun FullScreenLyricsContent(
             .background(stageBaseColor)
             .testTag("full_screen_lyrics_screen")
     ) {
-        // 1. Immersive Blurred Album-Art Background (API 31+ RenderEffect blur + API 26-30 safe atmospheric veil)
+        // 1. Immersive Blurred Album-Art Background (API 31+ RenderEffect blur gated for Low-RAM/Battery Saver)
+        val allowFullScreenBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            appearance.backgroundBlurDp > 0.5f &&
+            !motionState.isLowRamDevice &&
+            !motionState.isPowerSaveMode &&
+            motionState.ambientEffectsEnabled
         if (!appearance.amoledDarkBackground) {
             if (song != null) {
-                val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && appearance.backgroundBlurDp > 0.5f) {
+                val blurModifier = if (allowFullScreenBlur) {
                     Modifier.blur(appearance.backgroundBlurDp.dp)
                 } else {
                     Modifier
@@ -404,9 +409,9 @@ fun FullScreenLyricsContent(
                             scaleX = 1.14f
                             scaleY = 1.14f
                         }
-                        .alpha(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.72f else 0.34f),
+                        .alpha(if (allowFullScreenBlur) 0.72f else 0.34f),
                     cornerRadius = 0.dp,
-                    isPlaying = playbackInfo.isPlaying
+                    isPlaying = false
                 )
             }
 
@@ -447,24 +452,80 @@ fun FullScreenLyricsContent(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // 2. HEADER (Supports horizontal swipe left/right for Next/Previous track)
-            var headerDragX by remember { mutableFloatStateOf(0f) }
+            // 2. HEADER (Supports fluid horizontal swipe left/right for Next/Previous track)
+            val headerSwipeThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
+            val headerVelocityThresholdPx = remember(density) { with(density) { 480.dp.toPx() } }
+            val headerMaxDragPx = remember(density) { with(density) { 44.dp.toPx() } }
+            var headerVisualOffsetX by remember { mutableFloatStateOf(0f) }
+            var headerSettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            val latestPlayNext by androidx.compose.runtime.rememberUpdatedState(onPlayNext)
+            val latestPlayPrev by androidx.compose.runtime.rememberUpdatedState(onPlayPrevious)
+            val latestMotion by androidx.compose.runtime.rememberUpdatedState(motionState)
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { headerDragX = 0f },
-                            onDragCancel = { headerDragX = 0f },
-                            onDragEnd = {
-                                if (abs(headerDragX) > 120f) {
-                                    performHaptic(HapticFeedbackType.TextHandleMove)
-                                    if (headerDragX < 0f) onPlayNext() else onPlayPrevious()
+                    .graphicsLayer {
+                        translationX = headerVisualOffsetX
+                    }
+                    .pointerInput(headerSwipeThresholdPx, headerVelocityThresholdPx) {
+                        var dragX = 0f
+                        var tracker: androidx.compose.ui.input.pointer.util.VelocityTracker? = null
+                        fun settleHeader(velX: Float = 0f) {
+                            val startX = headerVisualOffsetX
+                            if (startX == 0f) return
+                            headerSettleJob?.cancel()
+                            if (!latestMotion.animationsEnabled) {
+                                headerVisualOffsetX = 0f
+                                return
+                            }
+                            headerSettleJob = scope.launch {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = startX,
+                                    targetValue = 0f,
+                                    initialVelocity = velX.coerceIn(-900f, 900f),
+                                    animationSpec = androidx.compose.animation.core.spring(
+                                        dampingRatio = 0.80f,
+                                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                                    )
+                                ) { value, _ ->
+                                    headerVisualOffsetX = value
                                 }
-                                headerDragX = 0f
+                                headerVisualOffsetX = 0f
+                            }
+                        }
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                headerSettleJob?.cancel()
+                                headerSettleJob = null
+                                dragX = 0f
+                                tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                             },
-                            onHorizontalDrag = { _, delta -> headerDragX += delta }
+                            onDragCancel = {
+                                dragX = 0f
+                                tracker = null
+                                settleHeader()
+                            },
+                            onDragEnd = {
+                                val velX = tracker?.calculateVelocity()?.x ?: 0f
+                                val triggered = abs(dragX) >= headerSwipeThresholdPx ||
+                                    (abs(velX) >= headerVelocityThresholdPx && abs(dragX) >= headerSwipeThresholdPx * 0.35f)
+                                if (triggered) {
+                                    performHaptic(HapticFeedbackType.TextHandleMove)
+                                    val isNext = if (abs(dragX) > headerSwipeThresholdPx * 0.45f) dragX < 0f else velX < 0f
+                                    if (isNext) latestPlayNext() else latestPlayPrev()
+                                }
+                                dragX = 0f
+                                tracker = null
+                                settleHeader(velX * 0.2f)
+                            },
+                            onHorizontalDrag = { change, delta ->
+                                change.consume()
+                                dragX += delta
+                                tracker?.addPosition(change.uptimeMillis, change.position)
+                                headerVisualOffsetX = ui.motion.MiniPlayerGestureMath.dampedOffset(dragX, headerMaxDragPx)
+                            }
                         )
                     },
                 verticalAlignment = Alignment.CenterVertically

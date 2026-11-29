@@ -107,16 +107,16 @@ fun DailyMixAnimatedArtworkStage(
     val tintPrimary = Color(mix.gradientColors.firstOrNull() ?: 0xFF4A6FA5)
     val tintSecondary = Color(mix.gradientColors.lastOrNull() ?: 0xFF8AA8E6)
 
-    // Rhythmic PULSE scale (only active when style == PULSE, music is playing, and motionEnabled)
-    val pulseTargetScale = if (
-        motionEnabled &&
+    // Rhythmic PULSE scale kept as State<Float> and read strictly inside graphicsLayer (draw phase)
+    // so DailyMixAnimatedArtworkStage never recomposes at 60-120fps while music is playing.
+    val isPulseActive = motionEnabled &&
         style == DailyMixAnimationStyle.PULSE &&
         isPlaying &&
         level.amplitudeScale > 0f
-    ) {
+    val pulseScaleState: androidx.compose.runtime.State<Float> = if (isPulseActive) {
         val pulseAmp = (0.042f * level.amplitudeScale).coerceIn(0.015f, 0.068f)
         val infinite = rememberInfiniteTransition(label = "daily_mix_pulse_${mix.id}")
-        val scale by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 1.0f,
             targetValue = 1.0f + pulseAmp,
             animationSpec = infiniteRepeatable(
@@ -125,20 +125,8 @@ fun DailyMixAnimatedArtworkStage(
             ),
             label = "daily_mix_pulse_scale"
         )
-        scale
     } else {
-        1.0f
-    }
-
-    val settledPulseScale by animateFloatAsState(
-        targetValue = pulseTargetScale,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-        label = "daily_mix_pulse_settle"
-    )
-    val effectivePulseScale = if (style == DailyMixAnimationStyle.PULSE && isPlaying && motionEnabled) {
-        pulseTargetScale
-    } else {
-        settledPulseScale
+        remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
     }
 
     // Brief one-shot GLITCH burst ONLY on mix change or shuffle trigger; returns cleanly to 0f
@@ -216,8 +204,9 @@ fun DailyMixAnimatedArtworkStage(
                             .fillMaxSize()
                             .graphicsLayer {
                                 translationX = slideArtworkShiftPx
-                                scaleX = effectivePulseScale
-                                scaleY = effectivePulseScale
+                                val scale = pulseScaleState.value
+                                scaleX = scale
+                                scaleY = scale
                             }
                     )
                 }
@@ -533,7 +522,9 @@ internal fun MixBitmapCover(
     colorFilter: ColorFilter? = null
 ) {
     val context = LocalContext.current
-    val cached = AlbumArtHelper.getCachedBitmap(song)
+    val cached = remember(song?.id, song?.albumId, song?.artworkUrl) {
+        AlbumArtHelper.getCachedBitmap(song)
+    }
     val bitmap by produceState<Bitmap?>(
         initialValue = cached,
         key1 = song?.id,
@@ -544,10 +535,10 @@ internal fun MixBitmapCover(
         }
     }
 
-    val loaded = bitmap
-    if (loaded != null) {
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    if (imageBitmap != null) {
         Image(
-            bitmap = loaded.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             colorFilter = colorFilter,

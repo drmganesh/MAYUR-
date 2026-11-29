@@ -135,9 +135,10 @@ fun CircularFloatingMiniPlayer(
     var normalizedX by rememberSaveable { mutableFloatStateOf(1f) }
     var normalizedY by rememberSaveable { mutableFloatStateOf(1f) }
 
-    val offsetXAnim = remember { Animatable(0f) }
-    val offsetYAnim = remember { Animatable(0f) }
-    val dismissDragY = remember { Animatable(0f) }
+    var offsetXPx by remember { mutableFloatStateOf(0f) }
+    var offsetYPx by remember { mutableFloatStateOf(0f) }
+    var dismissDragYPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var isInitialized by remember { mutableStateOf(false) }
     var isDraggingDownToDismiss by remember { mutableStateOf(false) }
 
@@ -153,27 +154,26 @@ fun CircularFloatingMiniPlayer(
             val targetX = minX + (maxX - minX) * normalizedX.coerceIn(0f, 1f)
             val targetY = minY + (maxY - minY) * normalizedY.coerceIn(0f, 1f)
             if (!isInitialized) {
-                offsetXAnim.snapTo(targetX)
-                offsetYAnim.snapTo(targetY)
+                offsetXPx = targetX
+                offsetYPx = targetY
                 isInitialized = true
             } else {
-                offsetXAnim.snapTo(targetX.coerceIn(minX, maxX))
-                offsetYAnim.snapTo(targetY.coerceIn(minY, maxY))
+                offsetXPx = targetX.coerceIn(minX, maxX)
+                offsetYPx = targetY.coerceIn(minY, maxY)
             }
         }
-
-        val dismissFraction = (dismissDragY.value / (dismissThresholdPx * 1.45f)).coerceIn(0f, 1f)
 
         Box(
             modifier = Modifier
                 .offset {
                     IntOffset(
-                        x = offsetXAnim.value.roundToInt(),
-                        y = (offsetYAnim.value + dismissDragY.value).roundToInt()
+                        x = offsetXPx.roundToInt(),
+                        y = (offsetYPx + dismissDragYPx).roundToInt()
                     )
                 }
                 .size(medallionSizeDp)
                 .graphicsLayer {
+                    val dismissFraction = (dismissDragYPx / (dismissThresholdPx * 1.45f)).coerceIn(0f, 1f)
                     val scale = 1f - (dismissFraction * 0.16f)
                     scaleX = scale
                     scaleY = scale
@@ -208,6 +208,8 @@ fun CircularFloatingMiniPlayer(
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
+                        settleJob?.cancel()
+                        settleJob = null
                         var totalDx = 0f
                         var totalDy = 0f
                         var gestureMode = 0 // 0=undecided/tap, 1=dismissDown, 2=restoreUp, 3=reposition
@@ -247,31 +249,26 @@ fun CircularFloatingMiniPlayer(
                                 }
                             }
 
+                            // Synchronous state writes read only in offset/graphicsLayer -> 0ms lag, 0 recompositions
                             when (gestureMode) {
                                 1 -> {
                                     change.consume()
-                                    val clampedPull = MiniPlayerGestureMath.dampedOffset(
+                                    dismissDragYPx = MiniPlayerGestureMath.dampedOffset(
                                         rawPx = totalDy.coerceAtLeast(0f),
                                         maxTravelPx = dismissThresholdPx * 2.2f
                                     )
-                                    scope.launch { dismissDragY.snapTo(clampedPull) }
                                 }
                                 2 -> {
                                     change.consume()
-                                    val clampedUp = MiniPlayerGestureMath.dampedOffset(
+                                    dismissDragYPx = MiniPlayerGestureMath.dampedOffset(
                                         rawPx = totalDy.coerceAtMost(0f),
                                         maxTravelPx = restoreThresholdPx * 1.4f
                                     )
-                                    scope.launch { dismissDragY.snapTo(clampedUp) }
                                 }
                                 3 -> {
                                     change.consume()
-                                    val nextX = (offsetXAnim.value + delta.x).coerceIn(minX, maxX)
-                                    val nextY = (offsetYAnim.value + delta.y).coerceIn(minY, maxY)
-                                    scope.launch {
-                                        offsetXAnim.snapTo(nextX)
-                                        offsetYAnim.snapTo(nextY)
-                                    }
+                                    offsetXPx = (offsetXPx + delta.x).coerceIn(minX, maxX)
+                                    offsetYPx = (offsetYPx + delta.y).coerceIn(minY, maxY)
                                 }
                             }
                         }
@@ -281,9 +278,29 @@ fun CircularFloatingMiniPlayer(
                         val cooldownReady = lastActionUptimeMs == Long.MIN_VALUE ||
                             (lastUptimeMs - lastActionUptimeMs) >= 180L
 
+                        fun springDismissDragToZero(initialVelY: Float = 0f) {
+                            val startY = dismissDragYPx
+                            if (startY == 0f) return
+                            if (!latestMotionState.animationsEnabled) {
+                                dismissDragYPx = 0f
+                                return
+                            }
+                            settleJob?.cancel()
+                            settleJob = scope.launch {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = startY,
+                                    targetValue = 0f,
+                                    initialVelocity = initialVelY.coerceIn(-900f, 900f),
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                                ) { value, _ ->
+                                    dismissDragYPx = value
+                                }
+                            }
+                        }
+
                         when {
                             cancelled -> {
-                                scope.launch { dismissDragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
+                                springDismissDragToZero()
                             }
                             gestureMode == 0 -> {
                                 if (cooldownReady) {
@@ -298,49 +315,60 @@ fun CircularFloatingMiniPlayer(
                                 if (shouldDismiss && cooldownReady) {
                                     lastActionUptimeMs = lastUptimeMs
                                     performHaptic(HapticFeedbackType.LongPress)
-                                    scope.launch {
+                                    val startY = dismissDragYPx
+                                    settleJob?.cancel()
+                                    settleJob = scope.launch {
                                         if (latestMotionState.animationsEnabled) {
-                                            dismissDragY.animateTo(dismissThresholdPx * 1.8f, tween(130))
+                                            androidx.compose.animation.core.animate(
+                                                initialValue = startY,
+                                                targetValue = dismissThresholdPx * 1.8f,
+                                                animationSpec = tween(120)
+                                            ) { value, _ ->
+                                                dismissDragYPx = value
+                                            }
                                         }
-                                        dismissDragY.snapTo(0f)
+                                        dismissDragYPx = 0f
                                         latestOnDismiss()
                                     }
                                 } else {
-                                    scope.launch {
-                                        dismissDragY.animateTo(
-                                            0f,
-                                            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                        )
-                                    }
+                                    springDismissDragToZero(velocity.y * 0.25f)
                                 }
                             }
                             gestureMode == 2 -> {
                                 val shouldRestore = -totalDy >= restoreThresholdPx ||
                                     (-velocity.y >= velocityThresholdPx && -totalDy >= restoreThresholdPx * 0.35f)
-                                scope.launch { dismissDragY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
                                 if (shouldRestore && cooldownReady) {
                                     lastActionUptimeMs = lastUptimeMs
                                     performHaptic(HapticFeedbackType.TextHandleMove)
+                                    dismissDragYPx = 0f
                                     latestOnRestoreBar()
+                                } else {
+                                    springDismissDragToZero(velocity.y * 0.25f)
                                 }
                             }
                             gestureMode == 3 -> {
                                 // Snap smoothly to nearest left or right safe edge while keeping clamped Y
                                 val midX = (minX + maxX) / 2f
-                                val targetEdgeX = if (offsetXAnim.value >= midX) maxX else minX
-                                val clampedY = offsetYAnim.value.coerceIn(minY, maxY)
+                                val targetEdgeX = if (offsetXPx >= midX) maxX else minX
+                                val clampedY = offsetYPx.coerceIn(minY, maxY)
                                 val spanX = (maxX - minX).coerceAtLeast(1f)
                                 val spanY = (maxY - minY).coerceAtLeast(1f)
                                 normalizedX = ((targetEdgeX - minX) / spanX).coerceIn(0f, 1f)
                                 normalizedY = ((clampedY - minY) / spanY).coerceIn(0f, 1f)
-                                scope.launch {
+                                val startX = offsetXPx
+                                settleJob?.cancel()
+                                settleJob = scope.launch {
                                     if (latestMotionState.animationsEnabled) {
-                                        offsetXAnim.animateTo(
-                                            targetEdgeX,
-                                            spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
-                                        )
+                                        androidx.compose.animation.core.animate(
+                                            initialValue = startX,
+                                            targetValue = targetEdgeX,
+                                            initialVelocity = velocity.x.coerceIn(-1200f, 1200f),
+                                            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+                                        ) { value, _ ->
+                                            offsetXPx = value
+                                        }
                                     } else {
-                                        offsetXAnim.snapTo(targetEdgeX)
+                                        offsetXPx = targetEdgeX
                                     }
                                 }
                             }
@@ -354,9 +382,7 @@ fun CircularFloatingMiniPlayer(
                 color = colors.miniPlayerBackground,
                 shadowElevation = 10.dp,
                 border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .shadow(10.dp, CircleShape, ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
+                modifier = Modifier.fillMaxSize()
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),

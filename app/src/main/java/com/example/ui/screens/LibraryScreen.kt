@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -90,6 +92,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +125,7 @@ import domain.library.OnlinePlaylist
 import domain.online.OnlineItemKind
 import domain.online.OnlineTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.CircularArtwork
 import ui.components.CollectionDetailSheet
@@ -183,6 +187,7 @@ fun LibraryScreen(
     onOpenDownloadManager: (() -> Unit)? = null,
     onOpenOnlineMusic: (() -> Unit)? = null,
     onOpenOnlineVideo: (() -> Unit)? = null,
+    onOpenPlaylistImport: (() -> Unit)? = null,
     openDownloadsTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -304,15 +309,56 @@ fun LibraryScreen(
     }
 
     // Online Library modal / dialog states
+    val scope = rememberCoroutineScope()
+    val pendingOpenOnlinePlaylistId by viewModel.pendingOpenOnlinePlaylistId.collectAsState()
     var showOnlineSortSheet by remember { mutableStateOf(false) }
     var showCreateOnlinePlaylistDialog by remember { mutableStateOf(false) }
     var activeOnlinePlaylistId by remember { mutableStateOf<Long?>(null) }
     var playlistToRename by remember { mutableStateOf<OnlinePlaylist?>(null) }
     var playlistToDelete by remember { mutableStateOf<OnlinePlaylist?>(null) }
+    var playlistIdForArtworkEdit by remember { mutableStateOf<Long?>(null) }
     var songForOnlinePlaylistPicker by remember { mutableStateOf<Song?>(null) }
     var onlineTrackForOptions by remember { mutableStateOf<OnlineTrack?>(null) }
     var videoForOptions by remember { mutableStateOf<OnlineVideoItem?>(null) }
     var videoForPlaylistPicker by remember { mutableStateOf<OnlineVideoItem?>(null) }
+
+    LaunchedEffect(pendingOpenOnlinePlaylistId) {
+        val targetId = pendingOpenOnlinePlaylistId
+        if (targetId != null) {
+            viewModel.setLibrarySectionMode(LibrarySectionMode.ONLINE)
+            activeOnlinePlaylistId = targetId
+            viewModel.consumePendingOpenOnlinePlaylist()
+        }
+    }
+
+    // Zero-permission Android Photo Picker for editing native online playlist artwork
+    val playlistArtworkPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { selectedUri ->
+        val targetId = playlistIdForArtworkEdit
+        playlistIdForArtworkEdit = null
+        if (selectedUri != null && targetId != null) {
+            scope.launch {
+                val persistedUri = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val coversDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
+                        val targetFile = File(coversDir, "online_pl_${targetId}_${System.currentTimeMillis()}.jpg")
+                        context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                            targetFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (targetFile.exists() && targetFile.length() > 0L) {
+                            targetFile.toURI().toString()
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                }
+                if (persistedUri != null) {
+                    viewModel.updateOnlinePlaylistArtwork(targetId, persistedUri)
+                }
+            }
+        }
+    }
 
     var downloadFileExistsMap by remember { mutableStateOf<Map<Long, Boolean>>(emptyMap()) }
     LaunchedEffect(downloadedTracks) {
@@ -552,34 +598,68 @@ fun LibraryScreen(
                             testTag = "rescan_library_button",
                             onClick = { viewModel.loadLocalSongs() }
                         )
-                    } else if (librarySectionMode == LibrarySectionMode.ONLINE && onOpenOnlineMusic != null) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.accentPill,
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onOpenOnlineMusic() }
-                                .testTag("online_library_discover_shortcut")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    } else if (librarySectionMode == LibrarySectionMode.ONLINE) {
+                        if (onOpenPlaylistImport != null) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surface,
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .border(0.75.dp, colors.cardBorder, RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onOpenPlaylistImport() }
+                                    .testTag("online_library_import_shortcut")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = "Explore Online Music",
-                                    tint = colors.onAccentPill,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Discover",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = colors.onAccentPill
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDownload,
+                                        contentDescription = "Import Playlist",
+                                        tint = colors.accentStrong,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Import",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                        if (onOpenOnlineMusic != null) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.accentPill,
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onOpenOnlineMusic() }
+                                    .testTag("online_library_discover_shortcut")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Explore Online Music",
+                                        tint = colors.onAccentPill,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Discover",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.onAccentPill
+                                    )
+                                }
                             }
                         }
                     } else if (librarySectionMode == LibrarySectionMode.ONLINE_VIDEO && onOpenOnlineVideo != null) {
@@ -686,7 +766,8 @@ fun LibraryScreen(
                             viewModel.unfollowOnlineArtist(artist.stableId, artist.name)
                         },
                         onClearHistory = { viewModel.clearOnlineListeningHistory() },
-                        onExploreOnlineMusic = { onOpenOnlineMusic?.invoke() }
+                        onExploreOnlineMusic = { onOpenOnlineMusic?.invoke() },
+                        onImportPlaylist = onOpenPlaylistImport
                     )
                     }
                     LibrarySectionMode.ONLINE_VIDEO -> {
@@ -1894,6 +1975,31 @@ fun LibraryScreen(
             onDeletePlaylist = {
                 playlistToDelete = playlist
                 activeOnlinePlaylistId = null
+            },
+            onAddPlaylistToQueue = {
+                viewModel.addOnlinePlaylistToQueue(playlist)
+            },
+            onMoveTrackUp = { index ->
+                if (index > 0 && index in playlist.tracks.indices) {
+                    val reordered = playlist.tracks.toMutableList()
+                    val moved = reordered.removeAt(index)
+                    reordered.add(index - 1, moved)
+                    viewModel.reorderOnlinePlaylistTracks(playlist.id, reordered.map { it.id })
+                }
+            },
+            onMoveTrackDown = { index ->
+                if (index in 0 until playlist.tracks.lastIndex) {
+                    val reordered = playlist.tracks.toMutableList()
+                    val moved = reordered.removeAt(index)
+                    reordered.add(index + 1, moved)
+                    viewModel.reorderOnlinePlaylistTracks(playlist.id, reordered.map { it.id })
+                }
+            },
+            onEditArtwork = {
+                playlistIdForArtworkEdit = playlist.id
+                playlistArtworkPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             }
         )
     }

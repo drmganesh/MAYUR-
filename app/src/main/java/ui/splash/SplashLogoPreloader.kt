@@ -10,16 +10,19 @@ import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Off-main-thread preloader and process-level cache for the official SONORA splash emblem.
+ * Off-main-thread preloader and process-level cache for the official MAYUR splash emblem.
  *
- * Pre-decodes [R.drawable.sonora_official_logo] on [Dispatchers.IO] during Application startup
- * at an appropriately scaled pixel resolution for the display density (and lower memory footprint
- * on low-RAM devices) so Frame 1 of [SonoraSplashScreen] renders without main-thread decoding,
- * redundant allocations, or blank frames.
+ * Pre-decodes [domain.branding.AppBranding.LOGO_DRAWABLE_RES] on [Dispatchers.IO] during
+ * Application startup at an appropriately scaled pixel resolution for the display density
+ * (and lower memory footprint on low-RAM devices) so Frame 1 of [SonoraSplashScreen] renders
+ * without main-thread decoding, lock contention, or redundant allocations.
  */
 object SplashLogoPreloader {
 
@@ -33,6 +36,9 @@ object SplashLogoPreloader {
 
     @Volatile
     private var cachedLogo: ImageBitmap? = null
+
+    private val _logoFlow = MutableStateFlow<ImageBitmap?>(null)
+    val logoFlow: StateFlow<ImageBitmap?> = _logoFlow.asStateFlow()
 
     @Volatile
     private var cachedTargetPx: Int = 0
@@ -73,8 +79,7 @@ object SplashLogoPreloader {
 
     /**
      * Returns the cached [ImageBitmap] immediately without allocation when already preloaded.
-     * If called before the background preload finishes on an ultra-fast cold start, decodes
-     * once synchronously at the downsampled target size so the intro never renders a blank frame.
+     * If called before the background preload finishes, decodes once at the downsampled target size.
      */
     fun getCachedOrDecode(context: Context): ImageBitmap? {
         cachedLogo?.let { return it }
@@ -84,7 +89,7 @@ object SplashLogoPreloader {
     }
 
     /**
-     * Non-blocking cache read for diagnostics and tests.
+     * Non-blocking cache read for Frame 1 rendering, diagnostics, and tests.
      */
     fun peekCached(): ImageBitmap? = cachedLogo
 
@@ -119,6 +124,7 @@ object SplashLogoPreloader {
             val imageBitmap = finalBitmap.asImageBitmap()
             cachedLogo = imageBitmap
             cachedTargetPx = targetPx
+            _logoFlow.value = imageBitmap
             return imageBitmap
         }
     }
@@ -138,6 +144,7 @@ object SplashLogoPreloader {
     internal fun clearCacheForTesting() {
         synchronized(decodeLock) {
             cachedLogo = null
+            _logoFlow.value = null
             cachedTargetPx = 0
             preloadDispatched = false
         }

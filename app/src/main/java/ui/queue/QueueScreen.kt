@@ -164,17 +164,40 @@ fun QueueScreen(
     var lastRemovedTrack by remember { mutableStateOf<Pair<Int, Song>?>(null) }
     var isReorderingItem by remember { mutableStateOf(false) }
 
-    val dismissOffsetY = remember { Animatable(0f) }
+    var dismissOffsetYPx by remember { mutableFloatStateOf(0f) }
+    var dismissSettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun springDismissOffsetToZero(initialVelocityY: Float = 0f) {
+        val startY = dismissOffsetYPx
+        if (startY <= 0f) return
+        dismissSettleJob?.cancel()
+        if (!latestMotionState.animationsEnabled) {
+            dismissOffsetYPx = 0f
+            return
+        }
+        dismissSettleJob = scope.launch {
+            androidx.compose.animation.core.animate(
+                initialValue = startY,
+                targetValue = 0f,
+                initialVelocity = initialVelocityY.coerceIn(-1200f, 1200f),
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+            ) { value, _ ->
+                dismissOffsetYPx = value
+            }
+            dismissOffsetYPx = 0f
+        }
+    }
 
     val queueDismissNestedScroll = remember(listState, dismissThresholdPx, dismissVelocityThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (isReorderingItem) return Offset.Zero
                 // If user already started pulling the queue downward and reverses upward, retract sheet first
-                if (dismissOffsetY.value > 0f && available.y < 0f) {
-                    val consumedY = available.y.coerceAtLeast(-dismissOffsetY.value)
-                    val target = (dismissOffsetY.value + consumedY).coerceAtLeast(0f)
-                    scope.launch { dismissOffsetY.snapTo(target) }
+                if (dismissOffsetYPx > 0f && available.y < 0f) {
+                    dismissSettleJob?.cancel()
+                    dismissSettleJob = null
+                    val consumedY = available.y.coerceAtLeast(-dismissOffsetYPx)
+                    dismissOffsetYPx = (dismissOffsetYPx + consumedY).coerceAtLeast(0f)
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -189,33 +212,28 @@ fun QueueScreen(
                 val atListTop = listState.firstVisibleItemIndex == 0 &&
                     listState.firstVisibleItemScrollOffset == 0
                 if (atListTop && available.y > 0f) {
-                    val nextOffset = (dismissOffsetY.value + available.y * 0.85f).coerceIn(0f, maxDismissPullPx)
-                    scope.launch { dismissOffsetY.snapTo(nextOffset) }
+                    dismissSettleJob?.cancel()
+                    dismissSettleJob = null
+                    dismissOffsetYPx = (dismissOffsetYPx + available.y * 0.85f).coerceIn(0f, maxDismissPullPx)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dismissOffsetY.value <= 0f) return Velocity.Zero
+                if (dismissOffsetYPx <= 0f) return Velocity.Zero
                 val shouldDismiss = QueueDismissMath.shouldDismissToPlayer(
-                    dragDownPx = dismissOffsetY.value,
+                    dragDownPx = dismissOffsetYPx,
                     velocityYPxPerSec = available.y,
                     distanceThresholdPx = dismissThresholdPx,
                     velocityThresholdPxPerSec = dismissVelocityThresholdPx
                 )
                 if (shouldDismiss) {
-                    dismissOffsetY.snapTo(0f)
+                    dismissSettleJob?.cancel()
+                    dismissOffsetYPx = 0f
                     latestOnBack()
                 } else {
-                    if (latestMotionState.animationsEnabled) {
-                        dismissOffsetY.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-                        )
-                    } else {
-                        dismissOffsetY.snapTo(0f)
-                    }
+                    springDismissOffsetToZero(initialVelocityY = available.y * 0.25f)
                 }
                 return Velocity(0f, available.y)
             }
@@ -243,13 +261,13 @@ fun QueueScreen(
         } else emptyList()
     }
 
-    val dismissProgress = (dismissOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f)
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = dismissOffsetY.value
+                val pullY = dismissOffsetYPx
+                val dismissProgress = (pullY / dismissThresholdPx).coerceIn(0f, 1f)
+                translationY = pullY
                 alpha = (1f - dismissProgress * 0.14f).coerceIn(0.84f, 1f)
             }
             .background(colors.backgroundBrush)
@@ -280,6 +298,8 @@ fun QueueScreen(
                         val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
+                            dismissSettleJob?.cancel()
+                            dismissSettleJob = null
                             var totalDx = 0f
                             var totalDy = 0f
                             var lockedDown = false
@@ -315,8 +335,7 @@ fun QueueScreen(
                                 if (lockedDown) {
                                     change.consume()
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    val clamped = totalDy.coerceIn(0f, maxDismissPullPx)
-                                    scope.launch { dismissOffsetY.snapTo(clamped) }
+                                    dismissOffsetYPx = totalDy.coerceIn(0f, maxDismissPullPx)
                                 }
                             }
 
@@ -329,27 +348,14 @@ fun QueueScreen(
                                     velocityThresholdPxPerSec = dismissVelocityThresholdPx
                                 )
                                 if (shouldDismiss) {
-                                    scope.launch { dismissOffsetY.snapTo(0f) }
+                                    dismissSettleJob?.cancel()
+                                    dismissOffsetYPx = 0f
                                     latestOnBack()
                                 } else {
-                                    scope.launch {
-                                        if (latestMotionState.animationsEnabled) {
-                                            dismissOffsetY.animateTo(
-                                                0f,
-                                                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-                                            )
-                                        } else {
-                                            dismissOffsetY.snapTo(0f)
-                                        }
-                                    }
+                                    springDismissOffsetToZero(initialVelocityY = velocityY * 0.25f)
                                 }
-                            } else if (dismissOffsetY.value > 0f) {
-                                scope.launch {
-                                    dismissOffsetY.animateTo(
-                                        0f,
-                                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-                                    )
-                                }
+                            } else if (dismissOffsetYPx > 0f) {
+                                springDismissOffsetToZero()
                             }
                         }
                     }
@@ -713,15 +719,20 @@ fun QueueScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // Drag-to-reorder handle
+                                    // Drag-to-reorder handle keyed on stable queueItemId so
+                                    // reordering across multiple rows never cancels the active gesture.
+                                    val latestRowIndex by rememberUpdatedState(actualQueueIndex)
+                                    val latestQueueLastIndex by rememberUpdatedState(queue.lastIndex)
+                                    val latestSafeIndex by rememberUpdatedState(safeIndex)
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .pointerInput(actualQueueIndex, upNext.size) {
-                                                var currentIdx = actualQueueIndex
+                                            .pointerInput(queuedItem.queueItemId) {
+                                                var currentIdx = latestRowIndex
                                                 var accum = 0f
                                                 detectDragGesturesAfterLongPress(
                                                     onDragStart = {
+                                                        currentIdx = latestRowIndex
                                                         isReorderingItem = true
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         accum = 0f
@@ -741,12 +752,12 @@ fun QueueScreen(
                                                         change.consume()
                                                         accum += dragAmount.y
                                                         dragOffsetY = accum
-                                                        if (accum >= rowDragStepPx && currentIdx < queue.lastIndex) {
+                                                        if (accum >= rowDragStepPx && currentIdx < latestQueueLastIndex) {
                                                             viewModel.reorderQueue(currentIdx, currentIdx + 1)
                                                             currentIdx += 1
                                                             accum -= rowDragStepPx
                                                             dragOffsetY = accum
-                                                        } else if (accum <= -rowDragStepPx && currentIdx > safeIndex + 1) {
+                                                        } else if (accum <= -rowDragStepPx && currentIdx > latestSafeIndex + 1) {
                                                             viewModel.reorderQueue(currentIdx, currentIdx - 1)
                                                             currentIdx -= 1
                                                             accum += rowDragStepPx

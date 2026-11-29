@@ -34,14 +34,22 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         data.analytics.ListeningEventEntity::class,
         data.analytics.PlaybackSessionSnapshotEntity::class,
         data.festival.FestivalCalendarEntity::class,
-        data.festival.FestivalSyncMetaEntity::class
+        data.festival.FestivalSyncMetaEntity::class,
+        data.playlistimport.ImportedPlaylistJobEntity::class,
+        data.playlistimport.ImportedPlaylistTrackEntity::class,
+        data.achievements.AchievementProgressEntity::class,
+        data.achievements.UnlockedCosmeticEntity::class,
+        data.achievements.AchievementActivityStatsEntity::class,
+        data.achievements.DiscoveredMusicKeyEntity::class
     ],
-    version = 13,
+    version = 15,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
     abstract fun dao(): SonoraDao
     abstract fun festivalCalendarDao(): data.festival.FestivalCalendarDao
+    abstract fun playlistImportDao(): data.playlistimport.PlaylistImportDao
+    abstract fun achievementDao(): data.achievements.AchievementDao
 
     companion object {
         @Volatile
@@ -588,6 +596,149 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `imported_playlist_jobs` (
+                        `jobId` TEXT NOT NULL,
+                        `provider` TEXT NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `providerPlaylistId` TEXT NOT NULL,
+                        `mayurPlaylistId` INTEGER,
+                        `title` TEXT NOT NULL,
+                        `creatorName` TEXT NOT NULL,
+                        `artworkUrl` TEXT,
+                        `totalTracks` INTEGER NOT NULL,
+                        `selectedTracks` INTEGER NOT NULL,
+                        `processedTracks` INTEGER NOT NULL,
+                        `matchedTracks` INTEGER NOT NULL,
+                        `uncertainTracks` INTEGER NOT NULL,
+                        `unavailableTracks` INTEGER NOT NULL,
+                        `failedTracks` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `errorMessage` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `importedAt` INTEGER,
+                        PRIMARY KEY(`jobId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_playlist_jobs_provider_providerPlaylistId` ON `imported_playlist_jobs` (`provider`, `providerPlaylistId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_playlist_jobs_updatedAt` ON `imported_playlist_jobs` (`updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_playlist_jobs_mayurPlaylistId` ON `imported_playlist_jobs` (`mayurPlaylistId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `imported_playlist_tracks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `jobId` TEXT NOT NULL,
+                        `trackOrder` INTEGER NOT NULL,
+                        `sourceTrackId` TEXT NOT NULL,
+                        `originalTitle` TEXT NOT NULL,
+                        `originalArtist` TEXT NOT NULL,
+                        `originalAlbum` TEXT NOT NULL,
+                        `originalDurationMs` INTEGER NOT NULL,
+                        `originalArtworkUrl` TEXT,
+                        `isSelected` INTEGER NOT NULL,
+                        `matchStatus` TEXT NOT NULL,
+                        `matchConfidence` REAL NOT NULL,
+                        `matchedTrackStableId` INTEGER,
+                        `matchedServiceId` INTEGER NOT NULL,
+                        `matchedProviderKey` TEXT,
+                        `matchedProviderName` TEXT,
+                        `matchedContentUrl` TEXT,
+                        `matchedTitle` TEXT,
+                        `matchedArtist` TEXT,
+                        `matchedAlbum` TEXT,
+                        `matchedDurationMs` INTEGER NOT NULL,
+                        `matchedArtworkUrl` TEXT,
+                        `alternateCandidatesJson` TEXT NOT NULL,
+                        `errorReason` TEXT,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_imported_playlist_tracks_jobId_trackOrder` ON `imported_playlist_tracks` (`jobId`, `trackOrder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_playlist_tracks_jobId_matchStatus` ON `imported_playlist_tracks` (`jobId`, `matchStatus`)")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `achievement_progress` (
+                        `achievementId` TEXT NOT NULL,
+                        `currentValue` INTEGER NOT NULL,
+                        `targetValue` INTEGER NOT NULL,
+                        `isUnlocked` INTEGER NOT NULL,
+                        `unlockedAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`achievementId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_achievement_progress_isUnlocked_unlockedAtMs` ON `achievement_progress` (`isUnlocked`, `unlockedAtMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `unlocked_cosmetics` (
+                        `cosmeticId` TEXT NOT NULL,
+                        `unlockedAtMs` INTEGER NOT NULL,
+                        `unlockedByAchievementId` TEXT,
+                        PRIMARY KEY(`cosmeticId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_unlocked_cosmetics_unlockedAtMs` ON `unlocked_cosmetics` (`unlockedAtMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `achievement_activity_stats` (
+                        `id` INTEGER NOT NULL,
+                        `qualifiedTracksPlayed` INTEGER NOT NULL,
+                        `totalListeningMs` INTEGER NOT NULL,
+                        `nightListeningSessions` INTEGER NOT NULL,
+                        `earlyBirdSessions` INTEGER NOT NULL,
+                        `weekendDaysMask` INTEGER NOT NULL,
+                        `petInteractionsCount` INTEGER NOT NULL,
+                        `petDanceSessionsCount` INTEGER NOT NULL,
+                        `currentStreakDays` INTEGER NOT NULL,
+                        `longestStreakDays` INTEGER NOT NULL,
+                        `lastActiveEpochDay` INTEGER NOT NULL,
+                        `distinctDaysCount` INTEGER NOT NULL,
+                        `bestSingleDayListeningMs` INTEGER NOT NULL,
+                        `currentDayEpochForDailyMs` INTEGER NOT NULL,
+                        `currentDayListeningMs` INTEGER NOT NULL,
+                        `playedOffline` INTEGER NOT NULL,
+                        `playedOnline` INTEGER NOT NULL,
+                        `maxPlaylistsCreated` INTEGER NOT NULL,
+                        `maxPlaylistTrackEntries` INTEGER NOT NULL,
+                        `maxSavedLibraryTracks` INTEGER NOT NULL,
+                        `recentCountedPlayTokensCsv` TEXT NOT NULL,
+                        `recentCountedDanceTokensCsv` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `discovered_music_keys` (
+                        `keyType` TEXT NOT NULL,
+                        `normalizedKey` TEXT NOT NULL,
+                        `firstSeenAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`keyType`, `normalizedKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_discovered_music_keys_keyType` ON `discovered_music_keys` (`keyType`)")
+            }
+        }
+
         fun getDatabase(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -607,7 +758,9 @@ abstract class SonoraDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
-                        MIGRATION_12_13
+                        MIGRATION_12_13,
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
                     .build()

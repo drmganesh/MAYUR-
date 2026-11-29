@@ -20,8 +20,9 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -169,20 +170,24 @@ fun SonoraLogoAnimation(
                 }
             )
 
+        val logoDesc = stringResource(id = R.string.splash_logo_content_desc)
         Box(modifier = logoModifier) {
             if (logoBitmap != null) {
                 Image(
                     bitmap = logoBitmap,
-                    contentDescription = stringResource(id = R.string.splash_logo_content_desc),
+                    contentDescription = logoDesc,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Image(
-                    painter = painterResource(id = domain.branding.AppBranding.LOGO_DRAWABLE_RES),
-                    contentDescription = stringResource(id = R.string.splash_logo_content_desc),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
+                // While Dispatchers.IO finishes decoding the downsampled emblem (~5-15ms, during
+                // which logoAlpha is 0), avoid decoding the full-res drawable on the main thread.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics {
+                            contentDescription = logoDesc
+                        }
                 )
             }
         }

@@ -28,11 +28,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,9 +79,11 @@ import ui.theme.LocalEditorialColors
 fun MayurVirtualPetSettingsScreen(
     viewModel: SonoraViewModel,
     onBack: () -> Unit,
+    onOpenPetWardrobe: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.virtualPetSettings.collectAsState()
+    val petLoadout by viewModel.petWardrobeLoadout.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
     val playbackInfo by viewModel.playbackStatusSummary.collectAsState()
     val weatherSettings by viewModel.weatherAmbientSettings.collectAsState()
@@ -104,8 +109,11 @@ fun MayurVirtualPetSettingsScreen(
         weatherSnapshot = weatherFetchState.latestSnapshot,
         activeFestival = activeFestival,
         reduceAnimations = reduceAnimations,
+        loadout = petLoadout,
         onUpdateSettings = { transform -> viewModel.updateVirtualPetSettings(transform) },
         onResetDefaults = { viewModel.resetVirtualPetSettings() },
+        onOpenPetWardrobe = onOpenPetWardrobe,
+        onPetInteracted = { viewModel.recordPetInteraction() },
         onBack = onBack,
         modifier = modifier
     )
@@ -125,6 +133,9 @@ fun MayurVirtualPetSettingsContent(
     onUpdateSettings: ((MayurPetSettings) -> MayurPetSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onBack: () -> Unit,
+    loadout: domain.achievements.PetWardrobeLoadout = domain.achievements.PetWardrobeLoadout.DEFAULT,
+    onOpenPetWardrobe: (() -> Unit)? = null,
+    onPetInteracted: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -223,7 +234,9 @@ fun MayurVirtualPetSettingsContent(
                                     screenVisible = true,
                                     size = 152.dp,
                                     showStatusPill = true,
+                                    loadout = loadout,
                                     onReactionTriggered = { event ->
+                                        onPetInteracted?.invoke()
                                         previewReactionHint = "Reaction: ${event.expression.label} (${event.zone.name.lowercase().replaceFirstChar { it.uppercase() }})"
                                     }
                                 )
@@ -245,6 +258,35 @@ fun MayurVirtualPetSettingsContent(
                                     color = colors.textPrimary,
                                     modifier = Modifier.padding(vertical = 18.dp)
                                 )
+                            }
+
+                            if (onOpenPetWardrobe != null) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = onOpenPetWardrobe,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.accentStrong,
+                                        contentColor = colors.onAccentStrong
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("mayur_settings_open_wardrobe_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checkroom,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Customize Mayur Wardrobe",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    )
+                                }
                             }
                         }
                     }

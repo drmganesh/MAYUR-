@@ -23,9 +23,11 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Palette
@@ -37,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -98,7 +101,10 @@ fun UserProfileSheet(
     onOpenSettings: () -> Unit,
     onOpenMusicAnalytics: () -> Unit = {},
     musicTasteSummary: String = "Personalize your artists, genres & song picks",
-    onOpenMusicTaste: () -> Unit = {}
+    onOpenMusicTaste: () -> Unit = {},
+    achievementsDashboard: domain.achievements.AchievementsDashboardState = domain.achievements.AchievementsDashboardState.EMPTY,
+    onOpenAchievements: () -> Unit = {},
+    onOpenPetWardrobe: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -228,6 +234,31 @@ fun UserProfileSheet(
                                 color = colors.accentStrong
                             )
                         }
+
+                        // User-Selected Featured Profile Badges (up to 3, never auto-equipped)
+                        if (achievementsDashboard.featuredBadges.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_featured_badges_row")
+                            ) {
+                                achievementsDashboard.featuredBadges
+                                    .take(domain.achievements.AchievementsDashboardState.MAX_FEATURED_BADGES)
+                                    .forEach { badgeStatus ->
+                                        ui.achievements.FeaturedBadgeChip(
+                                            badgeStatus = badgeStatus,
+                                            onClick = {
+                                                onDismiss()
+                                                onOpenAchievements()
+                                            },
+                                            modifier = Modifier.testTag("profile_featured_badge_${badgeStatus.definition.id}")
+                                        )
+                                    }
+                            }
+                        }
                     }
 
                     Row(
@@ -287,6 +318,176 @@ fun UserProfileSheet(
                                     fontSize = 13.sp
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Achievements, Profile Badges & Virtual Pet Rewards Summary Card
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = ui.achievements.AchievementThemeColors.CardSurface,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    ui.achievements.AchievementThemeColors.Gold.copy(alpha = 0.36f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_achievements_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(
+                                    androidx.compose.ui.graphics.Color(0xFF0C1829),
+                                    androidx.compose.ui.graphics.Color(0xFF090D16),
+                                    androidx.compose.ui.graphics.Color(0xFF1A140A)
+                                )
+                            )
+                        )
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(ui.achievements.AchievementThemeColors.Gold.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = ui.achievements.AchievementThemeColors.Gold,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Achievements & Rewards",
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    color = ui.achievements.AchievementThemeColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Lvl ${achievementsDashboard.rank.level} ${achievementsDashboard.rank.title} • ${achievementsDashboard.unlockedCount}/${achievementsDashboard.totalCount} unlocked",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 11.5.sp,
+                                    color = ui.achievements.AchievementThemeColors.PeacockTeal
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "${achievementsDashboard.completionPercent}%",
+                            fontFamily = OutfitFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            color = ui.achievements.AchievementThemeColors.Gold
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { (achievementsDashboard.completionPercent / 100f).coerceIn(0f, 1f) },
+                        color = ui.achievements.AchievementThemeColors.Gold,
+                        trackColor = androidx.compose.ui.graphics.Color(0xFF1D2638),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+
+                    achievementsDashboard.nextAchievement?.let { next ->
+                        Text(
+                            text = "Next: ${next.definition.title} (${next.clampedCurrentValue}/${next.definition.targetValue})",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 11.5.sp,
+                            color = ui.achievements.AchievementThemeColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onOpenAchievements()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ui.achievements.AchievementThemeColors.Gold,
+                                contentColor = androidx.compose.ui.graphics.Color(0xFF0E121A)
+                            ),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(46.dp)
+                                .testTag("profile_open_achievements_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EmojiEvents,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Achievements",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenPetWardrobe()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                ui.achievements.AchievementThemeColors.PeacockTeal.copy(alpha = 0.65f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = ui.achievements.AchievementThemeColors.PeacockTeal
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("profile_open_wardrobe_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Checkroom,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Mayur Look",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

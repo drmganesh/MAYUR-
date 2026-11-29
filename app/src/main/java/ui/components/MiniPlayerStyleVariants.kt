@@ -42,7 +42,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,6 +77,7 @@ import com.example.model.Song
 import com.example.ui.components.ArtworkAlbumView
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import ui.motion.LocalEffectiveMotionState
 import ui.theme.DynamicColorPalette
 import ui.theme.EditorialColors
 import ui.theme.LocalReduceAnimations
@@ -159,21 +162,28 @@ internal fun RenderExtendedMiniPlayerStyle(
 }
 
 @Composable
-private fun rememberMiniSpinAngle(isPlaying: Boolean, durationMs: Int = 5000): Float {
+private fun rememberMiniSpinAngleState(isPlaying: Boolean, durationMs: Int = 5000): State<Float> {
     val reduceAnim = LocalReduceAnimations.current
+    val motionState = LocalEffectiveMotionState.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    if (!isPlaying || reduceAnim || !lifecycleState.isAtLeast(Lifecycle.State.STARTED)) return 0f
-    val transition = rememberInfiniteTransition(label = "miniSpin")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "miniSpinAngle"
-    )
-    return angle
+    val shouldAnimate = isPlaying &&
+        !reduceAnim &&
+        motionState.decorativeMotionEnabled &&
+        lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    return if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "miniSpin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "miniSpinAngle"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
 }
 
 @Composable
@@ -264,12 +274,15 @@ private fun GlassBarMiniContent(
     onPlayNext: () -> Unit,
     onPlayPrevious: () -> Unit
 ) {
+    val motionState = LocalEffectiveMotionState.current
+    val allowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !motionState.isLowRamDevice && !motionState.isPowerSaveMode && motionState.ambientEffectsEnabled
     Box(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_glass_bar")) {
         ArtworkAlbumView(
             song = song,
             modifier = Modifier
                 .matchParentSize()
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(16.dp) else Modifier)
+                .then(if (allowBlur) Modifier.blur(16.dp) else Modifier)
                 .alpha(if (colors.isDark) 0.28f else 0.18f),
             cornerRadius = 0.dp,
             isPlaying = false
@@ -523,7 +536,7 @@ private fun VinylMiniContent(
     onPlayNext: () -> Unit,
     onPlayPrevious: () -> Unit
 ) {
-    val spinAngle = rememberMiniSpinAngle(playbackInfo.isPlaying, durationMs = 4200)
+    val spinAngleState = rememberMiniSpinAngleState(playbackInfo.isPlaying, durationMs = 4200)
     Column(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_vinyl_mini")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -539,7 +552,7 @@ private fun VinylMiniContent(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val c = Offset(size.width / 2f, size.height / 2f)
                     val r = size.minDimension / 2f
-                    rotate(spinAngle, c) {
+                    rotate(spinAngleState.value, c) {
                         drawCircle(color = Color.White.copy(alpha = 0.14f), radius = r * 0.86f, center = c, style = Stroke(1.dp.toPx()))
                         drawCircle(color = Color.White.copy(alpha = 0.10f), radius = r * 0.72f, center = c, style = Stroke(1.dp.toPx()))
                     }
@@ -597,7 +610,7 @@ private fun CassetteMiniContent(
     onPlayNext: () -> Unit,
     onPlayPrevious: () -> Unit
 ) {
-    val reelAngle = rememberMiniSpinAngle(playbackInfo.isPlaying, durationMs = 2800)
+    val reelAngleState = rememberMiniSpinAngleState(playbackInfo.isPlaying, durationMs = 2800)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -620,8 +633,10 @@ private fun CassetteMiniContent(
                 val left = Offset(size.width * 0.28f, cy)
                 val right = Offset(size.width * 0.72f, cy)
                 val r = size.height * 0.26f
+                val reelAngle = reelAngleState.value
                 drawLine(Color(0xFF4F3527), Offset(left.x, cy + r), Offset(right.x, cy + r), strokeWidth = 2.dp.toPx())
-                listOf(left, right).forEach { c ->
+                for (spoolIdx in 0..1) {
+                    val c = if (spoolIdx == 0) left else right
                     drawCircle(Color(0xFFE6ECF5), radius = r, center = c)
                     rotate(reelAngle, c) {
                         for (s in 0..2) {
@@ -682,7 +697,7 @@ private fun CdMiniContent(
     onPlayNext: () -> Unit,
     onPlayPrevious: () -> Unit
 ) {
-    val spinAngle = rememberMiniSpinAngle(playbackInfo.isPlaying, durationMs = 5600)
+    val spinAngleState = rememberMiniSpinAngleState(playbackInfo.isPlaying, durationMs = 5600)
     Column(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_cd_mini")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -701,7 +716,7 @@ private fun CdMiniContent(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val c = Offset(size.width / 2f, size.height / 2f)
                     val r = size.minDimension / 2f
-                    rotate(spinAngle, c) {
+                    rotate(spinAngleState.value, c) {
                         drawCircle(
                             brush = Brush.sweepGradient(
                                 listOf(Color.Transparent, Color(0x66FFFFFF), Color(0x5580E8FF), Color(0x55F48BFF), Color.Transparent),
@@ -779,10 +794,14 @@ private fun SpectrumMiniContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val barBrush = remember(colors.accentStrong, palette.secondary) {
+                    Brush.verticalGradient(listOf(colors.accentStrong, palette.secondary))
+                }
                 Canvas(modifier = Modifier.fillMaxWidth().height(14.dp)) {
                     val bars = 18
                     val gap = 2.dp.toPx()
                     val barW = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(2f)
+                    val corner = CornerRadius(barW / 2f, barW / 2f)
                     for (i in 0 until bars) {
                         val level = if (playbackInfo.isPlaying && frequencies.isNotEmpty()) {
                             frequencies[i % frequencies.size].coerceIn(0.12f, 1f)
@@ -791,10 +810,10 @@ private fun SpectrumMiniContent(
                         } else 0.14f
                         val h = size.height * level
                         drawRoundRect(
-                            brush = Brush.verticalGradient(listOf(colors.accentStrong, palette.secondary)),
+                            brush = barBrush,
                             topLeft = Offset(i * (barW + gap), size.height - h),
                             size = Size(barW, h),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                            cornerRadius = corner
                         )
                     }
                 }
@@ -1123,12 +1142,15 @@ private fun BlurCardMiniContent(
     onPlayNext: () -> Unit,
     onPlayPrevious: () -> Unit
 ) {
+    val motionState = LocalEffectiveMotionState.current
+    val allowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !motionState.isLowRamDevice && !motionState.isPowerSaveMode && motionState.ambientEffectsEnabled
     Box(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_blur_card")) {
         ArtworkAlbumView(
             song = song,
             modifier = Modifier
                 .matchParentSize()
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(20.dp) else Modifier),
+                .then(if (allowBlur) Modifier.blur(20.dp) else Modifier),
             cornerRadius = 0.dp,
             isPlaying = false
         )

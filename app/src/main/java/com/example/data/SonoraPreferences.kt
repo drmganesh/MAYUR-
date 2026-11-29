@@ -43,6 +43,10 @@ class SonoraPreferences(context: Context) {
                 .remove("saved_band_gains")
                 .apply()
         }
+        val savedQuality = prefs.getString("online_quality_preference", null)
+        if (savedQuality != null && AudioQualityPreference.entries.none { it.id == savedQuality }) {
+            prefs.edit().putString("online_quality_preference", AudioQualityPreference.AUTO.id).apply()
+        }
         migrateLegacySpatialIntensityIfNeeded()
     }
 

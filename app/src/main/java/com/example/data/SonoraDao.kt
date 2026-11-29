@@ -294,6 +294,26 @@ interface SonoraDao {
     @Query("DELETE FROM online_playlist_tracks WHERE playlistId = :playlistId")
     suspend fun clearOnlinePlaylistTracks(playlistId: Long)
 
+    @Query("SELECT trackStableId FROM online_playlist_tracks WHERE playlistId = :playlistId ORDER BY orderIndex ASC, addedAt ASC")
+    suspend fun getOnlinePlaylistTrackIdsOnce(playlistId: Long): List<Long>
+
+    @Transaction
+    suspend fun replaceOnlinePlaylistOrder(playlistId: Long, orderedTrackIds: List<Long>) {
+        val now = System.currentTimeMillis()
+        clearOnlinePlaylistTracks(playlistId)
+        val refs = orderedTrackIds.distinct().mapIndexed { index, trackStableId ->
+            OnlinePlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackStableId = trackStableId,
+                orderIndex = index,
+                addedAt = now
+            )
+        }
+        if (refs.isNotEmpty()) {
+            insertOnlinePlaylistTracks(refs)
+        }
+    }
+
     @Query("DELETE FROM playlist_songs WHERE songId IN (:songIds)")
     suspend fun removeSongsFromAllLocalPlaylists(songIds: List<Long>)
 

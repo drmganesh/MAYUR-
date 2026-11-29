@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.media.AudioManager
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.Composable
@@ -22,7 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -37,7 +41,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.components.GestureHudState
 import ui.components.GestureHudType
+import ui.motion.GestureAxisLock
 import ui.motion.LocalEffectiveMotionState
+import ui.motion.MiniPlayerGestureMath
 import kotlin.math.abs
 
 @Stable
@@ -61,14 +67,19 @@ class PlayerGestureController(
     var isMultiTouchPinchActive: Boolean = false
         private set
 
+    private val cachedAudioManager: AudioManager? by lazy(LazyThreadSafetyMode.NONE) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
     private var clearHudJob: Job? = null
+    private var artworkSettleJob: Job? = null
     private var accumulatedVolumeDelta = 0f
     private var activeBrightness = -1f
 
     internal fun setMultiTouchPinchActive(active: Boolean) {
         isMultiTouchPinchActive = active
         if (active) {
-            artworkDragOffsetX = 0f
+            resetArtworkDragOffset()
         }
     }
 
@@ -86,11 +97,40 @@ class PlayerGestureController(
     }
 
     fun updateArtworkDragOffset(offsetX: Float) {
+        artworkSettleJob?.cancel()
+        artworkSettleJob = null
         artworkDragOffsetX = offsetX
     }
 
     fun resetArtworkDragOffset() {
+        artworkSettleJob?.cancel()
+        artworkSettleJob = null
         artworkDragOffsetX = 0f
+    }
+
+    /**
+     * Smoothly settles the artwork horizontal drag back to rest using a damped spring
+     * so incomplete or completed swipes never snap abruptly.
+     */
+    fun settleArtworkDragOffset(animated: Boolean = true, initialVelocity: Float = 0f) {
+        val startX = artworkDragOffsetX
+        if (startX == 0f) return
+        artworkSettleJob?.cancel()
+        if (!animated) {
+            artworkDragOffsetX = 0f
+            return
+        }
+        artworkSettleJob = coroutineScope.launch {
+            animate(
+                initialValue = startX,
+                targetValue = 0f,
+                initialVelocity = initialVelocity.coerceIn(-1200f, 1200f),
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+            ) { value, _ ->
+                artworkDragOffsetX = value
+            }
+            artworkDragOffsetX = 0f
+        }
     }
 
     fun updateZoomScale(zoomFactor: Float) {
@@ -108,7 +148,7 @@ class PlayerGestureController(
     }
 
     fun adjustMusicVolume(deltaY: Float, totalHeightPx: Float) {
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val audioManager = cachedAudioManager ?: return
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
 
@@ -127,7 +167,7 @@ class PlayerGestureController(
                     progress = nextVol.toFloat() / maxVol.toFloat()
                 )
             )
-        } else {
+        } else if (hudState?.type != GestureHudType.VOLUME) {
             val pct = ((curVol.toFloat() / maxVol.toFloat()) * 100f).toInt()
             showHud(
                 GestureHudState(
@@ -359,118 +399,122 @@ fun Modifier.playerArtworkGestures(
         .pointerInput(
             config.gesturesEnabled,
             config.swipeArtworkEnabled,
-            config.swipeLeftAction,
-            config.swipeRightAction,
-            effectiveHorizontalThreshold,
-            velocityThresholdPx
-        ) {
-            if (!config.gesturesEnabled || !config.swipeArtworkEnabled) {
-                controller.resetArtworkDragOffset()
-                return@pointerInput
-            }
-            var dragX = 0f
-            var cancelledByPinch = false
-            var tracker: VelocityTracker? = null
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    dragX = 0f
-                    cancelledByPinch = controller.isMultiTouchPinchActive
-                    tracker = VelocityTracker()
-                    controller.resetArtworkDragOffset()
-                },
-                onDragCancel = {
-                    dragX = 0f
-                    cancelledByPinch = false
-                    tracker = null
-                    controller.resetArtworkDragOffset()
-                },
-                onDragEnd = {
-                    if (!cancelledByPinch && !controller.isMultiTouchPinchActive) {
-                        val velocityX = tracker?.calculateVelocity()?.x ?: 0f
-                        val triggered = latestMotionState.shouldTriggerSwipe(
-                            dragPx = dragX,
-                            velocityPxPerSec = velocityX,
-                            thresholdPx = effectiveHorizontalThreshold,
-                            velocityPxThreshold = velocityThresholdPx
-                        )
-                        if (triggered) {
-                            val isLeftSwipe = if (abs(dragX) > effectiveHorizontalThreshold * 0.45f) dragX < 0f else velocityX < 0f
-                            dispatchSwipe(
-                                action = if (isLeftSwipe) latestConfig.swipeLeftAction else latestConfig.swipeRightAction,
-                                isLeftSwipe = isLeftSwipe
-                            )
-                        }
-                    }
-                    dragX = 0f
-                    cancelledByPinch = false
-                    tracker = null
-                    controller.resetArtworkDragOffset()
-                },
-                onHorizontalDrag = { change, dragAmount ->
-                    if (controller.isMultiTouchPinchActive) {
-                        cancelledByPinch = true
-                        controller.resetArtworkDragOffset()
-                        return@detectHorizontalDragGestures
-                    }
-                    change.consume()
-                    dragX += dragAmount
-                    tracker?.addPosition(change.uptimeMillis, change.position)
-                    controller.updateArtworkDragOffset(dragX)
-                }
-            )
-        }
-        .pointerInput(
-            config.gesturesEnabled,
             config.swipeDownToMinimizeEnabled,
             config.swipeUpToOpenQueueEnabled,
+            effectiveHorizontalThreshold,
             effectiveVerticalThreshold,
             velocityThresholdPx
         ) {
-            if (!config.gesturesEnabled) return@pointerInput
-            if (!config.swipeDownToMinimizeEnabled && !config.swipeUpToOpenQueueEnabled) return@pointerInput
-            var dragY = 0f
-            var cancelledByPinch = false
-            var tracker: VelocityTracker? = null
-            detectVerticalDragGestures(
-                onDragStart = {
-                    dragY = 0f
-                    cancelledByPinch = controller.isMultiTouchPinchActive
-                    tracker = VelocityTracker()
-                },
-                onDragCancel = {
-                    dragY = 0f
-                    cancelledByPinch = false
-                    tracker = null
-                },
-                onDragEnd = {
-                    if (!cancelledByPinch && !controller.isMultiTouchPinchActive) {
-                        val velocityY = tracker?.calculateVelocity()?.y ?: 0f
-                        val downTriggered = latestConfig.swipeDownToMinimizeEnabled &&
-                            (dragY > effectiveVerticalThreshold || velocityY > velocityThresholdPx)
-                        val upTriggered = latestConfig.swipeUpToOpenQueueEnabled &&
-                            (dragY < -effectiveVerticalThreshold || velocityY < -velocityThresholdPx)
-                        if (downTriggered) {
-                            triggerHaptic()
-                            latestClose()
-                        } else if (upTriggered) {
-                            triggerHaptic()
-                            latestOpenQueue()
+            val allowHorizontal = config.gesturesEnabled && config.swipeArtworkEnabled
+            val allowVertical = config.gesturesEnabled &&
+                (config.swipeDownToMinimizeEnabled || config.swipeUpToOpenQueueEnabled)
+            if (!allowHorizontal && !allowVertical) {
+                controller.resetArtworkDragOffset()
+                return@pointerInput
+            }
+            val touchSlop = viewConfiguration.touchSlop
+            var lastSwipeUptimeMs = Long.MIN_VALUE
+
+            // Single unified axis-locked drag detector prevents horizontal/vertical competition
+            // on diagonal swipes and cancels cleanly if a second finger initiates pinch-to-zoom.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var totalDx = 0f
+                var totalDy = 0f
+                var axisLock = GestureAxisLock.NONE
+                var cancelledByPinch = controller.isMultiTouchPinchActive
+                var lastUptimeMs = down.uptimeMillis
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (event.changes.count { it.pressed } >= 2 || controller.isMultiTouchPinchActive) {
+                        cancelledByPinch = true
+                        controller.settleArtworkDragOffset(animated = latestMotionState.animationsEnabled)
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    lastUptimeMs = change.uptimeMillis
+                    if (!change.pressed) break
+
+                    val delta = change.positionChange()
+                    totalDx += delta.x
+                    totalDy += delta.y
+
+                    if (axisLock == GestureAxisLock.NONE) {
+                        val candidate = MiniPlayerGestureMath.resolveAxisLock(
+                            totalDx = totalDx,
+                            totalDy = totalDy,
+                            touchSlop = touchSlop
+                        )
+                        if (candidate == GestureAxisLock.HORIZONTAL && allowHorizontal) {
+                            axisLock = GestureAxisLock.HORIZONTAL
+                        } else if (candidate == GestureAxisLock.VERTICAL && allowVertical) {
+                            axisLock = GestureAxisLock.VERTICAL
                         }
                     }
-                    dragY = 0f
-                    cancelledByPinch = false
-                    tracker = null
-                },
-                onVerticalDrag = { change, dragAmount ->
-                    if (controller.isMultiTouchPinchActive) {
-                        cancelledByPinch = true
-                        return@detectVerticalDragGestures
+
+                    if (axisLock != GestureAxisLock.NONE) {
+                        change.consume()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        if (axisLock == GestureAxisLock.HORIZONTAL) {
+                            controller.updateArtworkDragOffset(totalDx)
+                        }
                     }
-                    change.consume()
-                    dragY += dragAmount
-                    tracker?.addPosition(change.uptimeMillis, change.position)
                 }
-            )
+
+                val cooldownElapsed = lastSwipeUptimeMs == Long.MIN_VALUE ||
+                    (lastUptimeMs - lastSwipeUptimeMs) >= 180L
+
+                if (!cancelledByPinch && !controller.isMultiTouchPinchActive && cooldownElapsed) {
+                    val velocity = tracker.calculateVelocity()
+                    when (axisLock) {
+                        GestureAxisLock.HORIZONTAL -> {
+                            val triggered = latestMotionState.shouldTriggerSwipe(
+                                dragPx = totalDx,
+                                velocityPxPerSec = velocity.x,
+                                thresholdPx = effectiveHorizontalThreshold,
+                                velocityPxThreshold = velocityThresholdPx
+                            )
+                            if (triggered) {
+                                lastSwipeUptimeMs = lastUptimeMs
+                                val isLeftSwipe = if (abs(totalDx) > effectiveHorizontalThreshold * 0.45f) {
+                                    totalDx < 0f
+                                } else {
+                                    velocity.x < 0f
+                                }
+                                dispatchSwipe(
+                                    action = if (isLeftSwipe) latestConfig.swipeLeftAction else latestConfig.swipeRightAction,
+                                    isLeftSwipe = isLeftSwipe
+                                )
+                            }
+                            controller.settleArtworkDragOffset(
+                                animated = latestMotionState.animationsEnabled,
+                                initialVelocity = velocity.x * 0.25f
+                            )
+                        }
+                        GestureAxisLock.VERTICAL -> {
+                            val downTriggered = latestConfig.swipeDownToMinimizeEnabled &&
+                                (totalDy > effectiveVerticalThreshold || (velocity.y > velocityThresholdPx && totalDy > effectiveVerticalThreshold * 0.35f))
+                            val upTriggered = latestConfig.swipeUpToOpenQueueEnabled &&
+                                (totalDy < -effectiveVerticalThreshold || (velocity.y < -velocityThresholdPx && totalDy < -effectiveVerticalThreshold * 0.35f))
+                            if (downTriggered) {
+                                lastSwipeUptimeMs = lastUptimeMs
+                                triggerHaptic()
+                                latestClose()
+                            } else if (upTriggered) {
+                                lastSwipeUptimeMs = lastUptimeMs
+                                triggerHaptic()
+                                latestOpenQueue()
+                            }
+                        }
+                        GestureAxisLock.NONE -> Unit
+                    }
+                } else {
+                    controller.settleArtworkDragOffset(animated = latestMotionState.animationsEnabled)
+                }
+            }
         }
         .pointerInput(config.gesturesEnabled, config.pinchZoomArtworkEnabled) {
             if (!config.gesturesEnabled || !config.pinchZoomArtworkEnabled) return@pointerInput

@@ -254,6 +254,33 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             domain.analytics.ListeningAnalyticsDashboardState()
         )
 
+    // --- Achievements, Profile Badges & Virtual Pet Wardrobe Rewards Engine ---
+    val achievementPreferences = data.preferences.AchievementPreferences(application)
+    val achievementRepository = data.achievements.AchievementRepository(
+        dao = db.achievementDao(),
+        preferences = achievementPreferences
+    )
+
+    val achievementsDashboard: StateFlow<domain.achievements.AchievementsDashboardState> =
+        achievementRepository.dashboardStateFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = domain.achievements.AchievementsDashboardState.EMPTY
+        )
+
+    val petWardrobeLoadout: StateFlow<domain.achievements.PetWardrobeLoadout> =
+        achievementRepository.customizationFlow
+            .map { it.loadout }
+            .distinctUntilChanged()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.Eagerly,
+                initialValue = achievementPreferences.getInitialCustomization().loadout
+            )
+
+    val pendingAchievementNotifications: StateFlow<List<domain.achievements.RewardUnlockNotification>> =
+        achievementRepository.pendingUnlockNotifications
+
     private val _sessionRestoreNotice = MutableStateFlow<String?>(null)
     val sessionRestoreNotice: StateFlow<String?> = _sessionRestoreNotice.asStateFlow()
 
@@ -656,6 +683,29 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         dao = dao,
         onlineMusicRepository = onlineRepository
     )
+
+    // Playlist Import Feature (Spotify Web API, YouTube Music / YouTube via NewPipe, Exported Files)
+    val playlistImportRepository = data.playlistimport.PlaylistImportRepository.createDefault(
+        context = application,
+        database = db,
+        onlineMusicRepository = onlineRepository
+    )
+    val playlistImportController = PlaylistImportController(
+        appContext = application,
+        scope = viewModelScope,
+        repository = playlistImportRepository
+    )
+
+    private val _pendingOpenOnlinePlaylistId = MutableStateFlow<Long?>(null)
+    val pendingOpenOnlinePlaylistId: StateFlow<Long?> = _pendingOpenOnlinePlaylistId.asStateFlow()
+
+    fun requestOpenOnlinePlaylist(playlistId: Long) {
+        _pendingOpenOnlinePlaylistId.value = playlistId
+    }
+
+    fun consumePendingOpenOnlinePlaylist() {
+        _pendingOpenOnlinePlaylistId.value = null
+    }
 
     @Volatile
     var hasCompletedLaunchAnimation: Boolean = false
@@ -1916,6 +1966,52 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun equipPetCosmetic(cosmeticId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.equipCosmetic(cosmeticId) }
+                .onFailure { e -> Log.w(TAG, "Failed equipping pet cosmetic $cosmeticId: ${e.message}") }
+        }
+    }
+
+    fun unequipPetCosmeticSlot(slot: domain.achievements.PetCosmeticSlot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.unequipSlot(slot) }
+                .onFailure { e -> Log.w(TAG, "Failed unequipping pet slot $slot: ${e.message}") }
+        }
+    }
+
+    fun resetPetWardrobeToDefault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.resetWardrobeToDefault() }
+                .onFailure { e -> Log.w(TAG, "Failed resetting pet wardrobe: ${e.message}") }
+        }
+    }
+
+    fun toggleFeaturedProfileBadge(badgeId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.toggleFeaturedBadge(badgeId) }
+                .onFailure { e -> Log.w(TAG, "Failed toggling featured badge $badgeId: ${e.message}") }
+        }
+    }
+
+    fun dismissAchievementNotification(eventId: Long) {
+        achievementRepository.dismissUnlockNotification(eventId)
+    }
+
+    fun recordPetInteraction() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.onPetInteracted() }
+                .onFailure { e -> Log.w(TAG, "Failed recording pet interaction: ${e.message}") }
+        }
+    }
+
+    fun recordPetDanceSession(sessionKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { achievementRepository.onPetDanceSessionQualified(sessionKey) }
+                .onFailure { e -> Log.w(TAG, "Failed recording pet dance session: ${e.message}") }
+        }
+    }
+
     fun updateMotionConfig(
         transform: (domain.motion.GlobalMotionConfig) -> domain.motion.GlobalMotionConfig
     ) {
@@ -2825,6 +2921,49 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 .take(1)
                 .collect { saved ->
                     _virtualPetSettings.value = saved
+                }
+        }
+        // Deferred Achievements initialization & real history backfill (never blocks first frame)
+        viewModelScope.launch(Dispatchers.IO) {
+            startupDeferredWorkGate.await()
+            runCatching {
+                val existingEvents = listeningAnalyticsRepository.getAllEventsOnce()
+                val localPl = _playlists.value
+                val onlinePl = onlinePlaylists.value
+                val totalPlaylists = localPl.size + onlinePl.size
+                val totalEntries = localPl.sumOf { it.songCount } + onlinePl.sumOf { it.trackCount }
+                val savedCount = _allSongs.value.count { it.isFavorite } + onlineSavedTracks.value.size
+                achievementRepository.ensureInitializedAndBackfillFromExisting(
+                    existingEvents = existingEvents,
+                    playlistCount = totalPlaylists,
+                    playlistTrackEntries = totalEntries,
+                    savedTracksCount = savedCount
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "Failed initializing achievements repository: ${e.message}")
+            }
+        }
+        // Reactively track real Playlist & Personal Library milestones
+        viewModelScope.launch(Dispatchers.IO) {
+            startupDeferredWorkGate.await()
+            combine(_playlists, onlinePlaylists, _allSongs, onlineSavedTracks) { localPl, onlinePl, localSongs, savedOnline ->
+                Triple(
+                    localPl.size + onlinePl.size,
+                    localPl.sumOf { it.songCount } + onlinePl.sumOf { it.trackCount },
+                    localSongs.count { it.isFavorite } + savedOnline.size
+                )
+            }
+                .distinctUntilChanged()
+                .collect { (playlistCount, playlistEntries, savedTracks) ->
+                    runCatching {
+                        achievementRepository.onPlaylistAndLibraryUpdated(
+                            playlistCount = playlistCount,
+                            playlistTrackEntries = playlistEntries,
+                            savedTracksCount = savedTracks
+                        )
+                    }.onFailure { e ->
+                        Log.w(TAG, "Failed updating playlist/library achievements: ${e.message}")
+                    }
                 }
         }
         viewModelScope.launch {
@@ -4382,11 +4521,20 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun recordListeningEventAsync(event: data.analytics.ListeningEventEntity?) {
         if (event == null || event.listenedMs < 1_000L) return
+        val activeDurationMs = _currentSong.value?.durationMs ?: 0L
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 listeningAnalyticsRepository.recordEvent(event)
             }.onFailure { e ->
                 Log.w(TAG, "Failed recording listening analytics event: ${e.message}")
+            }
+            runCatching {
+                achievementRepository.onListeningEventRecorded(
+                    event = event,
+                    trackDurationMs = activeDurationMs
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "Failed evaluating listening achievements: ${e.message}")
             }
         }
     }
@@ -5255,6 +5403,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             val selected = providers.firstOrNull { it.key == savedKey }
                 ?: providers.firstOrNull { it.key == OnlineMusicProvider.KEY_YOUTUBE_MUSIC }
                 ?: providers.firstOrNull()
+            if (selected != null && savedKey != selected.key) {
+                preferences.selectedOnlineProviderKey = selected.key
+                onlineRegionPrefs.setSelectedProviderKey(selected.key)
+            }
             withContext(Dispatchers.Main.immediate) {
                 _onlineProviders.value = providers
                 if (_selectedOnlineProvider.value == null && selected != null) {
@@ -6058,6 +6210,29 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             onlineLibraryRepository.renameOnlinePlaylist(playlistId, newName)
         }
+    }
+
+    fun updateOnlinePlaylistArtwork(playlistId: Long, artworkUrl: String?) {
+        viewModelScope.launch {
+            onlineLibraryRepository.updateOnlinePlaylistArtwork(playlistId, artworkUrl)
+            _libraryFeedbackMessage.value = if (artworkUrl.isNullOrBlank()) {
+                "Reset playlist artwork."
+            } else {
+                "Updated playlist artwork."
+            }
+        }
+    }
+
+    fun reorderOnlinePlaylistTracks(playlistId: Long, orderedTrackIds: List<Long>) {
+        viewModelScope.launch {
+            onlineLibraryRepository.reorderOnlinePlaylistTracks(playlistId, orderedTrackIds)
+        }
+    }
+
+    fun addOnlinePlaylistToQueue(playlist: domain.library.OnlinePlaylist) {
+        if (playlist.tracks.isEmpty()) return
+        addAllToQueue(playlist.tracks)
+        _libraryFeedbackMessage.value = "Added ${playlist.tracks.size} track(s) from \"${playlist.name}\" to queue."
     }
 
     fun deleteOnlinePlaylist(playlistId: Long, name: String = "") {

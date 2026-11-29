@@ -535,6 +535,15 @@ private fun DrawScope.drawSunlightLayer(
     val baseAngle = plan.solarPosition.rayDirectionRadians
     val rayLength = maxOf(w, h) * 0.85f
     val rayAlpha = (0.13f * plan.sunlightStrength * masterAlpha * breathe).coerceIn(0f, 0.18f)
+    val sharedRayBrush = Brush.radialGradient(
+        colors = listOf(
+            coreColor.copy(alpha = rayAlpha),
+            haloColor.copy(alpha = rayAlpha * 0.28f),
+            Color.Transparent
+        ),
+        center = sunCenter,
+        radius = rayLength
+    )
     for (r in -2..2) {
         val rayAngle = baseAngle + r * 0.16f + sin(elapsedSec * 0.22f + r) * 0.02f
         val halfSpread = 0.065f
@@ -551,15 +560,7 @@ private fun DrawScope.drawSunlightLayer(
 
         drawPath(
             path = rayPath,
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    coreColor.copy(alpha = rayAlpha),
-                    haloColor.copy(alpha = rayAlpha * 0.28f),
-                    Color.Transparent
-                ),
-                center = sunCenter,
-                radius = rayLength
-            )
+            brush = sharedRayBrush
         )
     }
 }
@@ -585,19 +586,19 @@ private fun DrawScope.drawCloudLayer(
         val rx = w * (0.36f + (i % 2) * 0.14f)
         val ry = h * (0.10f + (i % 3) * 0.035f)
         val alpha = (0.14f * cloudDensity * masterAlpha * (0.85f - i * 0.12f)).coerceIn(0f, 0.22f)
+        val cx = w * normX
+        val cy = h * normY
 
+        // Zero-allocation soft layered cloud ovals instead of per-frame radialGradient shaders
         drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    cloudBaseColor.copy(alpha = alpha),
-                    cloudBaseColor.copy(alpha = alpha * 0.35f),
-                    Color.Transparent
-                ),
-                center = Offset(w * normX, h * normY),
-                radius = maxOf(rx, ry)
-            ),
-            topLeft = Offset(w * normX - rx, h * normY - ry),
+            color = cloudBaseColor.copy(alpha = alpha * 0.42f),
+            topLeft = Offset(cx - rx, cy - ry),
             size = Size(rx * 2f, ry * 2f)
+        )
+        drawOval(
+            color = cloudBaseColor.copy(alpha = alpha * 0.58f),
+            topLeft = Offset(cx - rx * 0.62f, cy - ry * 0.62f),
+            size = Size(rx * 1.24f, ry * 1.24f)
         )
     }
 }
@@ -616,19 +617,18 @@ private fun DrawScope.drawFogLayer(
         val yCenter = h * (0.28f + band * 0.26f)
         val bandHeight = h * 0.34f
         val bandAlpha = (0.17f * fogDensity * masterAlpha).coerceIn(0f, 0.26f)
+        val left = -w * 0.25f + shift
+        val bandWidth = w * 1.5f
+        // Zero-allocation layered mist ovals instead of per-frame verticalGradient shaders
         drawOval(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    fogColor.copy(alpha = bandAlpha),
-                    fogColor.copy(alpha = bandAlpha * 0.65f),
-                    Color.Transparent
-                ),
-                startY = yCenter - bandHeight / 2f,
-                endY = yCenter + bandHeight / 2f
-            ),
-            topLeft = Offset(-w * 0.25f + shift, yCenter - bandHeight / 2f),
-            size = Size(w * 1.5f, bandHeight)
+            color = fogColor.copy(alpha = bandAlpha * 0.44f),
+            topLeft = Offset(left, yCenter - bandHeight * 0.5f),
+            size = Size(bandWidth, bandHeight)
+        )
+        drawOval(
+            color = fogColor.copy(alpha = bandAlpha * 0.54f),
+            topLeft = Offset(left + bandWidth * 0.1f, yCenter - bandHeight * 0.28f),
+            size = Size(bandWidth * 0.8f, bandHeight * 0.56f)
         )
     }
 }

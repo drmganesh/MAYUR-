@@ -162,6 +162,8 @@ fun HomeScreen(
     onOpenPlayerStyles: () -> Unit = {},
     onOpenMusicAnalytics: () -> Unit = {},
     onOpenMusicTaste: () -> Unit = {},
+    onOpenAchievements: () -> Unit = {},
+    onOpenPetWardrobe: () -> Unit = {},
     screenVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -194,6 +196,8 @@ fun HomeScreen(
     val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsState()
     val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsState()
     val virtualPetSettings by viewModel.virtualPetSettings.collectAsState()
+    val petWardrobeLoadout by viewModel.petWardrobeLoadout.collectAsStateWithLifecycle()
+    val achievementsDashboard by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
     val appearanceMode by viewModel.dynamicAppearanceMode.collectAsState()
     val colorIntensity by viewModel.dynamicColorIntensity.collectAsState()
     val playerStyle by viewModel.playerStyle.collectAsState()
@@ -340,7 +344,10 @@ fun HomeScreen(
                 activeFestival = activeFestivalResolution,
                 reduceAnimations = reduceAnimations,
                 screenVisible = screenVisible,
-                size = petSize
+                size = petSize,
+                loadout = petWardrobeLoadout,
+                onReactionTriggered = { viewModel.recordPetInteraction() },
+                onDanceSessionStarted = { sessionKey -> viewModel.recordPetDanceSession(sessionKey) }
             )
         }
     } else {
@@ -1221,7 +1228,10 @@ fun HomeScreen(
             onOpenSettings = onOpenSettings,
             onOpenMusicAnalytics = onOpenMusicAnalytics,
             musicTasteSummary = musicTasteProfile.summarySubtitle(),
-            onOpenMusicTaste = onOpenMusicTaste
+            onOpenMusicTaste = onOpenMusicTaste,
+            achievementsDashboard = achievementsDashboard,
+            onOpenAchievements = onOpenAchievements,
+            onOpenPetWardrobe = onOpenPetWardrobe
         )
     }
 

@@ -5,13 +5,10 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 
@@ -28,19 +25,28 @@ class AdaptiveEqualizerEngine private constructor(
             }
         }
     }
+
     private val tag = "AdaptiveEqualizerEngine"
     private val prefs = EqualizerPreferences(context)
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val _settings = MutableStateFlow(prefs.loadSettings())
     val settings: StateFlow<AdaptiveEqualizerSettings> = _settings.asStateFlow()
 
-    // 15 Biquad filters for high-precision parametric response modeling
+    @Volatile
+    private var activeSampleRate: Int = 48000
+
+    // 15 calibrated Biquad filters for high-precision parametric response modeling
     private val filters: Array<BiquadFilter> = Array(15) { i ->
         val freq = DynamicSoundMapper.ISO_15_FREQUENCIES[i].toFloat()
-        val q = _settings.value.macroProfile.qFactor
-        BiquadFilter(centerFrequency = freq, gainDb = 0f, qFactor = q)
+        val q = EqualizerCalibration.bandQ(i, _settings.value.macroProfile.qFactor)
+        BiquadFilter(centerFrequency = freq, gainDb = 0f, qFactor = q, sampleRate = activeSampleRate.toFloat())
     }
+
+    // Reusable scratch buffers for calibrated band computation
+    private val calibratedGainsScratch = FloatArray(15)
+    private val calibratedQScratch = FloatArray(15)
+    private val coeffScratch = DoubleArray(5)
+    private val couplingScratch = FloatArray(15 * 7)
 
     // Pre-calculated logarithmic evaluation frequencies for the response graph (20 Hz to 20,000 Hz)
     val graphFrequencies: FloatArray = run {
@@ -57,7 +63,7 @@ class AdaptiveEqualizerEngine private constructor(
     private val _frequencyResponseCurve = MutableStateFlow(FloatArray(graphFrequencies.size) { 0f })
     val frequencyResponseCurve: StateFlow<FloatArray> = _frequencyResponseCurve.asStateFlow()
 
-    // Hardware Audio Effects attached to current audioSessionId
+    // Hardware Audio Effects attached to current audioSessionId (fallback MediaPlayer path only)
     private var hardwareEqualizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentSessionId: Int = 0
@@ -74,6 +80,14 @@ class AdaptiveEqualizerEngine private constructor(
 
     private fun sanitizeFinite(value: Float, fallback: Float = 0f): Float {
         return if (value.isFinite()) value else fallback
+    }
+
+    fun updateSampleRate(sampleRateHz: Int) {
+        val clamped = sampleRateHz.coerceIn(8000, 192000)
+        if (clamped != activeSampleRate) {
+            activeSampleRate = clamped
+            applySettings(_settings.value, persist = false)
+        }
     }
 
     fun attachToAudioSession(sessionId: Int, softwareDspHandled: Boolean = false) = synchronized(effectLock) {
@@ -195,7 +209,8 @@ class AdaptiveEqualizerEngine private constructor(
         val current = _settings.value
         val sized = FloatArray(15) { i ->
             val raw = gains.getOrNull(i)
-            if (raw != null && raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
+            val clean = if (raw != null && raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
+            (Math.round(clean * 10f) / 10f)
         }
         val safeBoost = volumeBoostDb?.takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: current.volumeBoostDb
         val updated = current.copy(
@@ -208,22 +223,25 @@ class AdaptiveEqualizerEngine private constructor(
     }
 
     /**
-     * Studio Bass/Treble shelf macro adjusting sub/bass (25-100Hz) or presence/air (6.3k-16kHz).
+     * Studio Bass/Treble shelf macro adjusting sub/bass (25-100Hz) or presence/air (4k-16kHz)
+     * with a smooth cosine-like taper that avoids 160-250 Hz mud and 4 kHz sibilance spikes.
      */
     fun applyStudioShelf(isBass: Boolean, levelDb: Float) {
         val current = _settings.value
         val base = current.getEffectiveGains().copyOf()
         val clamped = sanitizeFinite(levelDb, 0f).coerceIn(-12f, 12f)
+        fun roundTenth(v: Float): Float = (Math.round(v.coerceIn(-12f, 12f) * 10f) / 10f)
+
         if (isBass) {
-            base[0] = clamped
-            base[1] = clamped * 0.9f
-            base[2] = clamped * 0.72f
-            base[3] = clamped * 0.45f
+            base[0] = roundTenth(clamped)
+            base[1] = roundTenth(clamped * 0.92f)
+            base[2] = roundTenth(clamped * 0.68f)
+            base[3] = roundTenth(clamped * 0.36f)
         } else {
-            base[11] = clamped * 0.45f
-            base[12] = clamped * 0.72f
-            base[13] = clamped * 0.9f
-            base[14] = clamped
+            base[11] = roundTenth(clamped * 0.32f)
+            base[12] = roundTenth(clamped * 0.64f)
+            base[13] = roundTenth(clamped * 0.90f)
+            base[14] = roundTenth(clamped)
         }
         val updated = current.copy(
             mode = EqualizerMode.MANUAL,
@@ -245,7 +263,8 @@ class AdaptiveEqualizerEngine private constructor(
     fun selectSoundProfile(profileId: String) {
         val profile = EqualizerPresets.getById(profileId)
         val current = _settings.value
-        val effectiveGains = profile.manualGains ?: DynamicSoundMapper.calculateGains(profile.tilt, profile.contour, profile.macroProfile)
+        val effectiveGains = profile.manualGains?.copyOf()
+            ?: DynamicSoundMapper.calculateGains(profile.tilt, profile.contour, profile.macroProfile)
 
         val updated = current.copy(
             tilt = profile.tilt,
@@ -276,48 +295,70 @@ class AdaptiveEqualizerEngine private constructor(
 
         val active = newSettings.isEnabled && !externalBypass
         val effectiveGains = newSettings.getEffectiveGains()
-        val q = newSettings.macroProfile.qFactor
+        val sr = activeSampleRate.coerceIn(8000, 192000)
 
-        // Update 15 biquad filters
-        for (i in 0 until 15) {
-            val gain = if (active) effectiveGains[i] else 0f
-            filters[i].update(gainDb = gain, qFactor = q)
-        }
-
-        // Recalculate combined frequency response curve for live graph rendering
-        val response = FloatArray(graphFrequencies.size)
-        if (active) {
-            for (pt in graphFrequencies.indices) {
-                val f = graphFrequencies[pt]
-                var totalDb = 0f
-                for (b in 0 until 15) {
-                    totalDb += filters[b].magnitudeResponseDbAt(f)
+        synchronized(filters) {
+            if (active) {
+                EqualizerCalibration.calibrateBands(
+                    targetGainsDb = effectiveGains,
+                    baseQ = newSettings.macroProfile.qFactor,
+                    sampleRate = sr,
+                    outCalibrated = calibratedGainsScratch,
+                    outBandQ = calibratedQScratch,
+                    coeffScratch = coeffScratch,
+                    couplingScratch = couplingScratch
+                )
+            } else {
+                calibratedGainsScratch.fill(0f)
+                for (i in 0 until 15) {
+                    calibratedQScratch[i] = EqualizerCalibration.bandQ(i, newSettings.macroProfile.qFactor)
                 }
-                response[pt] = totalDb.coerceIn(-18f, 18f)
             }
-        }
-        _frequencyResponseCurve.value = response
 
-        // Synchronize to platform hardware audio effects
+            // Update 15 calibrated biquad filters
+            for (i in 0 until 15) {
+                filters[i].update(
+                    gainDb = calibratedGainsScratch[i],
+                    qFactor = calibratedQScratch[i],
+                    sampleRate = sr.toFloat()
+                )
+            }
+
+            // Recalculate combined frequency response curve for live graph rendering
+            val response = FloatArray(graphFrequencies.size)
+            if (active && calibratedGainsScratch.any { abs(it) >= 0.015f }) {
+                for (pt in graphFrequencies.indices) {
+                    val f = graphFrequencies[pt]
+                    var totalDb = 0f
+                    for (b in 0 until 15) {
+                        totalDb += filters[b].magnitudeResponseDbAt(f)
+                    }
+                    response[pt] = totalDb.coerceIn(-18f, 18f)
+                }
+            }
+            _frequencyResponseCurve.value = response
+        }
+
+        // Synchronize to platform hardware audio effects (only when fallback MediaPlayer is active)
         syncToHardware()
 
         if (persist) {
-            scope.launch {
-                try {
-                    prefs.saveSettings(newSettings)
-                } catch (e: Throwable) {
-                    Log.e(tag, "Failed saving equalizer settings", e)
-                }
+            try {
+                // SharedPreferences.Editor.apply() updates memory atomically in exact call order
+                // and flushes to disk asynchronously, preventing out-of-order slider races.
+                prefs.saveSettings(newSettings)
+            } catch (e: Throwable) {
+                Log.e(tag, "Failed saving equalizer settings", e)
             }
         }
     }
 
-    private fun syncToHardware() {
-        if (useSoftwareDsp) return
+    private fun syncToHardware() = synchronized(effectLock) {
+        if (useSoftwareDsp) return@synchronized
         val settings = _settings.value
         val active = settings.isEnabled && !externalBypass
 
-        // 1. Hardware Equalizer
+        // 1. Hardware Equalizer (fallback path): sample the calibrated curve with headroom shifting
         hardwareEqualizer?.let { eq ->
             try {
                 eq.enabled = active
@@ -327,11 +368,24 @@ class AdaptiveEqualizerEngine private constructor(
                     val minMb = bandRange.getOrNull(0)?.toFloat() ?: -1200f
                     val maxMb = bandRange.getOrNull(1)?.toFloat() ?: 1200f
 
-                    val effectiveGains = settings.getEffectiveGains()
+                    val rawTargets = FloatArray(numBands)
+                    var maxPositiveDb = 0f
+                    synchronized(filters) {
+                        for (bandIdx in 0 until numBands) {
+                            val centerFreqHz = eq.getCenterFreq(bandIdx.toShort()) / 1000f
+                            var totalDb = 0f
+                            for (b in 0 until 15) {
+                                totalDb += filters[b].magnitudeResponseDbAt(centerFreqHz)
+                            }
+                            rawTargets[bandIdx] = totalDb
+                            if (totalDb > maxPositiveDb) maxPositiveDb = totalDb
+                        }
+                    }
 
+                    // Apply gentle headroom shift on hardware EQ when peak boosts exceed safe range
+                    val hwPreampShiftDb = if (maxPositiveDb > 0.05f) -(maxPositiveDb * 0.50f) else 0f
                     for (bandIdx in 0 until numBands) {
-                        val centerFreqHz = eq.getCenterFreq(bandIdx.toShort()) / 1000f // in Hz
-                        val targetGainDb = interpolateGainAt(centerFreqHz, effectiveGains)
+                        val targetGainDb = (rawTargets[bandIdx] + hwPreampShiftDb).coerceIn(-12f, 12f)
                         val targetGainMb = (targetGainDb * 100f).coerceIn(minMb, maxMb).toInt().toShort()
                         eq.setBandLevel(bandIdx.toShort(), targetGainMb)
                     }
@@ -351,27 +405,5 @@ class AdaptiveEqualizerEngine private constructor(
                 Log.w(tag, "Error setting loudness enhancer boost: ${e.message}")
             }
         }
-    }
-
-    /**
-     * Logarithmically interpolates gain between the 15 ISO frequencies at an arbitrary frequency [f].
-     */
-    private fun interpolateGainAt(f: Float, gains: FloatArray): Float {
-        val freqs = DynamicSoundMapper.ISO_15_FREQUENCIES
-        if (f <= freqs[0]) return gains[0]
-        if (f >= freqs.last()) return gains.last()
-
-        for (i in 0 until freqs.size - 1) {
-            val f1 = freqs[i].toFloat()
-            val f2 = freqs[i + 1].toFloat()
-            if (f in f1..f2) {
-                val logF = log10(f.toDouble())
-                val logF1 = log10(f1.toDouble())
-                val logF2 = log10(f2.toDouble())
-                val fraction = ((logF - logF1) / (logF2 - logF1)).toFloat().coerceIn(0f, 1f)
-                return gains[i] + fraction * (gains[i + 1] - gains[i])
-            }
-        }
-        return 0f
     }
 }

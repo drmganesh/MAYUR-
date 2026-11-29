@@ -224,6 +224,14 @@ class OnlineLibraryRepository(
         }
     }
 
+    suspend fun updateOnlinePlaylistArtwork(playlistId: Long, artworkUrl: String?) = withContext(Dispatchers.IO) {
+        dao.updateOnlinePlaylistArtwork(playlistId, artworkUrl?.trim()?.takeIf { it.isNotBlank() })
+    }
+
+    suspend fun reorderOnlinePlaylistTracks(playlistId: Long, orderedTrackIds: List<Long>) = withContext(Dispatchers.IO) {
+        dao.replaceOnlinePlaylistOrder(playlistId, orderedTrackIds)
+    }
+
     suspend fun deleteOnlinePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
         dao.clearOnlinePlaylistTracks(playlistId)
         dao.deleteOnlinePlaylist(playlistId)
@@ -236,15 +244,18 @@ class OnlineLibraryRepository(
             )
         }
         ensureOnlineTrackStored(song)
-        val nextOrder = dao.getMaxOnlinePlaylistOrderIndex(playlistId) + 1
-        dao.insertOnlinePlaylistTrack(
-            OnlinePlaylistTrackCrossRef(
-                playlistId = playlistId,
-                trackStableId = song.id,
-                orderIndex = nextOrder,
-                addedAt = System.currentTimeMillis()
+        val existingIds = dao.getOnlinePlaylistTrackIdsOnce(playlistId)
+        if (song.id !in existingIds) {
+            val nextOrder = dao.getMaxOnlinePlaylistOrderIndex(playlistId) + 1
+            dao.insertOnlinePlaylistTrack(
+                OnlinePlaylistTrackCrossRef(
+                    playlistId = playlistId,
+                    trackStableId = song.id,
+                    orderIndex = nextOrder,
+                    addedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
         val playlist = dao.getOnlinePlaylistById(playlistId)
         if (playlist != null && playlist.artworkUrl.isNullOrBlank() && !song.artworkUrl.isNullOrBlank()) {
             dao.updateOnlinePlaylistArtwork(playlistId, song.artworkUrl)

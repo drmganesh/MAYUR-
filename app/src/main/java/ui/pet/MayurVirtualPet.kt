@@ -47,6 +47,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.Song
 import com.example.ui.theme.PlusJakartaFontFamily
+import domain.achievements.PetWardrobeLoadout
 import domain.festival.ActiveFestivalResolution
 import domain.pet.HitZoneProjection
 import domain.pet.Mayur3DMath
@@ -60,6 +61,7 @@ import domain.weather.WeatherSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.abs
@@ -73,6 +75,7 @@ import kotlin.math.sin
  * - 3D depth-aware touch hit-testing for Head, Headphones, Tail, and Body across every angle,
  *   plus double-tap happy burst and long-press 360° playful flourish.
  * - Music-reactive dancing across 7 styles synchronized to real playback & visualizer beats.
+ * - Supports 3D bone-locked outfits, headphones, and sunglasses via [loadout].
  * - Zero continuous Compose recompositions: physics tick updates only the Canvas draw phase
  *   and pauses automatically when backgrounded or hidden.
  */
@@ -93,7 +96,9 @@ fun MayurVirtualPet(
     overrideLocalMinutesOfDay: Int? = null,
     initialOrbitYawDeg: Float = 16f,
     initialOrbitPitchDeg: Float = 8f,
+    loadout: PetWardrobeLoadout = PetWardrobeLoadout.DEFAULT,
     onReactionTriggered: ((MayurReactionEvent) -> Unit)? = null,
+    onDanceSessionStarted: ((String) -> Unit)? = null,
     onOrbitChanged: ((yawDeg: Float, pitchDeg: Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -118,8 +123,17 @@ fun MayurVirtualPet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val motionState = ui.motion.LocalEffectiveMotionState.current
+    val effectiveQuality = remember(settings.animationQuality, motionState.isPowerSaveMode, motionState.isLowRamDevice) {
+        if (motionState.isPowerSaveMode || motionState.isLowRamDevice) {
+            domain.pet.MayurAnimationQuality.BATTERY_SAVER
+        } else {
+            settings.animationQuality
+        }
+    }
+
     val isActivelyVisible = screenVisible && isLifecycleResumed
-    val canAnimate = isActivelyVisible && !reduceAnimations
+    val canAnimate = isActivelyVisible && !reduceAnimations && motionState.animationsEnabled && motionState.decorativeMotionEnabled
 
     // Core 3D skeletal rig, renderer, and reusable 3D hit-zone list
     val rig = remember { Mayur3DRigController(initialOrbitYawDeg, initialOrbitPitchDeg) }
@@ -173,23 +187,48 @@ fun MayurVirtualPet(
         )
     }
 
-    // Real audio energy & bass beat-onset sampler (low rate, zero ExoPlayer interference)
-    var telemetryHolder by remember { mutableStateOf(MayurAudioTelemetry.SILENT) }
-    var dancePhaseBucket by remember { mutableIntStateOf(0) }
+    // Non-Compose mutable refs for high-frequency audio telemetry & dance style so sampling at
+    // 15-20Hz NEVER triggers Compose recompositions or restarts the withFrameNanos loop.
+    val telemetryRef = remember { arrayOf(MayurAudioTelemetry.SILENT) }
+    val danceStyleRef = remember {
+        arrayOf(
+            MayurPetBehaviorEngine.selectDanceStyle(
+                song = currentSong,
+                telemetry = MayurAudioTelemetry.SILENT,
+                intensity = settings.danceIntensity,
+                phaseBucket = 0
+            )
+        )
+    }
 
     val shouldDance = canAnimate &&
         settings.musicDancingEnabled &&
         isPlaying &&
         !sleepResolution.isSleeping
 
-    LaunchedEffect(shouldDance, currentSong?.id, settings.animationQuality, settings.danceIntensity) {
+    // Report genuine dance sessions (requires 4s continuous dancing so rapid skips don't inflate progress)
+    LaunchedEffect(shouldDance, currentSong?.id, onDanceSessionStarted) {
+        val song = currentSong
+        if (!shouldDance || song == null || onDanceSessionStarted == null) return@LaunchedEffect
+        delay(4_000L)
+        onDanceSessionStarted.invoke("dance_${song.id}_${LocalDate.now().toEpochDay()}")
+    }
+
+    LaunchedEffect(shouldDance, currentSong?.id, effectiveQuality, settings.danceIntensity) {
         if (!shouldDance) {
-            telemetryHolder = MayurAudioTelemetry.SILENT
+            telemetryRef[0] = MayurAudioTelemetry.SILENT
+            danceStyleRef[0] = MayurPetBehaviorEngine.selectDanceStyle(
+                song = currentSong,
+                telemetry = MayurAudioTelemetry.SILENT,
+                intensity = settings.danceIntensity,
+                phaseBucket = 0
+            )
             return@LaunchedEffect
         }
-        val intervalMs = settings.animationQuality.audioSampleIntervalMs.coerceIn(45L, 160L)
+        val intervalMs = effectiveQuality.audioSampleIntervalMs.coerceIn(45L, 180L)
         var bassEma = 0.16f
         var ticks = 0
+        var phaseBucket = 0
         var fallbackPhase = 0f
 
         while (isActive) {
@@ -214,50 +253,44 @@ fun MayurVirtualPet(
             }
 
             bassEma = bassEma * 0.80f + effective.bassEnergy * 0.20f
-            telemetryHolder = MayurAudioTelemetry(
-                overallAmplitude = telemetryHolder.overallAmplitude * 0.45f + effective.overallAmplitude * 0.55f,
-                bassEnergy = telemetryHolder.bassEnergy * 0.45f + effective.bassEnergy * 0.55f,
-                midEnergy = telemetryHolder.midEnergy * 0.50f + effective.midEnergy * 0.50f,
-                trebleEnergy = telemetryHolder.trebleEnergy * 0.55f + effective.trebleEnergy * 0.45f,
-                beatPulse = maxOf(effective.beatPulse, telemetryHolder.beatPulse * 0.65f),
+            val prev = telemetryRef[0]
+            val smoothed = MayurAudioTelemetry(
+                overallAmplitude = prev.overallAmplitude * 0.45f + effective.overallAmplitude * 0.55f,
+                bassEnergy = prev.bassEnergy * 0.45f + effective.bassEnergy * 0.55f,
+                midEnergy = prev.midEnergy * 0.50f + effective.midEnergy * 0.50f,
+                trebleEnergy = prev.trebleEnergy * 0.55f + effective.trebleEnergy * 0.45f,
+                beatPulse = maxOf(effective.beatPulse, prev.beatPulse * 0.65f),
                 isBeatHit = effective.isBeatHit
             )
+            telemetryRef[0] = smoothed
 
             ticks++
-            if (ticks % 64 == 0) dancePhaseBucket++
+            if (ticks % 64 == 0) phaseBucket++
+            if (ticks == 1 || ticks % 8 == 0) {
+                danceStyleRef[0] = MayurPetBehaviorEngine.selectDanceStyle(
+                    song = currentSong,
+                    telemetry = smoothed,
+                    intensity = settings.danceIntensity,
+                    phaseBucket = phaseBucket
+                )
+            }
             delay(intervalMs)
         }
-    }
-
-    val activeDanceStyle = remember(
-        currentSong?.id,
-        telemetryHolder.bassEnergy >= 0.44f,
-        telemetryHolder.overallAmplitude >= 0.58f,
-        settings.danceIntensity,
-        dancePhaseBucket
-    ) {
-        MayurPetBehaviorEngine.selectDanceStyle(
-            song = currentSong,
-            telemetry = telemetryHolder,
-            intensity = settings.danceIntensity,
-            phaseBucket = dancePhaseBucket
-        )
     }
 
     // Single-pass 3D animation frame clock — invalidates ONLY Canvas draw phase, never recomposes!
     LaunchedEffect(
         canAnimate,
         shouldDance,
-        activeDanceStyle,
         settings.danceIntensity,
-        settings.animationQuality,
+        effectiveQuality,
         sleepResolution.isSleeping
     ) {
         if (!canAnimate) {
             rig.step(
                 dtSeconds = 0.016f,
                 isDancing = false,
-                danceStyle = activeDanceStyle,
+                danceStyle = danceStyleRef[0],
                 danceIntensity = settings.danceIntensity,
                 telemetry = MayurAudioTelemetry.SILENT,
                 isSleeping = sleepResolution.isSleeping,
@@ -267,7 +300,7 @@ fun MayurVirtualPet(
             return@LaunchedEffect
         }
 
-        val minFrameNanos = settings.animationQuality.targetFrameIntervalMs * 1_000_000L
+        val minFrameNanos = effectiveQuality.targetFrameIntervalMs * 1_000_000L
         var lastFrameNanos = 0L
         while (isActive) {
             withFrameNanos { nowNanos ->
@@ -281,9 +314,9 @@ fun MayurVirtualPet(
                     rig.step(
                         dtSeconds = dt,
                         isDancing = shouldDance,
-                        danceStyle = activeDanceStyle,
+                        danceStyle = danceStyleRef[0],
                         danceIntensity = settings.danceIntensity,
-                        telemetry = telemetryHolder,
+                        telemetry = telemetryRef[0],
                         isSleeping = sleepResolution.isSleeping,
                         reduceAnimations = false
                     )
@@ -333,7 +366,7 @@ fun MayurVirtualPet(
             rig.step(
                 dtSeconds = 0.016f,
                 isDancing = false,
-                danceStyle = activeDanceStyle,
+                danceStyle = danceStyleRef[0],
                 danceIntensity = settings.danceIntensity,
                 telemetry = MayurAudioTelemetry.SILENT,
                 isSleeping = sleepResolution.isSleeping,
@@ -349,7 +382,7 @@ fun MayurVirtualPet(
         append(", 3D 360 degree view, ")
         append(costume.displayLabel)
         if (sleepResolution.isSleeping) append(", sleeping")
-        else if (shouldDance) append(", dancing ${activeDanceStyle.label}")
+        else if (shouldDance) append(", dancing ${danceStyleRef[0].label}")
     }
 
     Box(
@@ -404,7 +437,8 @@ fun MayurVirtualPet(
                     var totalDx = 0f
                     var totalDy = 0f
                     var dragActive = false
-                    var lastEventTimeMs = System.currentTimeMillis()
+                    var lastEventTimeMs = down.uptimeMillis
+                    var lastOrbitNotifyMs = down.uptimeMillis
                     val widthPx = this.size.width.toFloat().coerceAtLeast(100f)
                     val heightPx = this.size.height.toFloat().coerceAtLeast(100f)
 
@@ -423,7 +457,7 @@ fun MayurVirtualPet(
 
                         if (dragActive) {
                             change.consume()
-                            val nowMs = System.currentTimeMillis()
+                            val nowMs = change.uptimeMillis
                             val dtSec = ((nowMs - lastEventTimeMs) / 1000f).coerceIn(0.008f, 0.05f)
                             lastEventTimeMs = nowMs
 
@@ -434,7 +468,7 @@ fun MayurVirtualPet(
                                 rig.step(
                                     dtSeconds = 0.016f,
                                     isDancing = false,
-                                    danceStyle = activeDanceStyle,
+                                    danceStyle = danceStyleRef[0],
                                     danceIntensity = settings.danceIntensity,
                                     telemetry = MayurAudioTelemetry.SILENT,
                                     isSleeping = sleepResolution.isSleeping,
@@ -442,7 +476,10 @@ fun MayurVirtualPet(
                                 )
                                 frameTick++
                             }
-                            onOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
+                            if (nowMs - lastOrbitNotifyMs >= 120L) {
+                                lastOrbitNotifyMs = nowMs
+                                onOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
+                            }
                         }
                     }
 
@@ -467,8 +504,9 @@ fun MayurVirtualPet(
                 scope = this,
                 pose = rig.currentPose,
                 costume = costume,
-                quality = settings.animationQuality,
-                outHitZones = projectedHitZones
+                quality = effectiveQuality,
+                outHitZones = projectedHitZones,
+                loadout = loadout
             )
         }
 
@@ -499,7 +537,7 @@ fun MayurVirtualPet(
                     text = if (sleepResolution.isSleeping) {
                         "Sleeping • ${costume.displayLabel}"
                     } else if (shouldDance) {
-                        "${activeDanceStyle.label} • $angleLabel"
+                        "${danceStyleRef[0].label} • $angleLabel"
                     } else {
                         "${rig.currentPose.expression.label} • ${costume.displayLabel} • $angleLabel"
                     },

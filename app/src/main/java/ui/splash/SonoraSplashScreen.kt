@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,7 +95,7 @@ private class SonoraSplashAnimationState(reducedMotion: Boolean) {
     val overlayAlpha = Animatable(1f)
     val overlayScale = Animatable(1f)
     val ambientGlowAlpha = Animatable(if (reducedMotion) 0.45f else 0f)
-    val logoScale = Animatable(if (reducedMotion) 1f else 0.86f)
+    val logoScale = Animatable(if (reducedMotion) 1f else 0.88f)
     val logoAlpha = Animatable(if (reducedMotion) 1f else 0f)
     val ringExpansion = Animatable(0f)
     val lightSweep = Animatable(-0.35f)
@@ -108,17 +109,17 @@ private class SonoraSplashAnimationState(reducedMotion: Boolean) {
 }
 
 /**
- * Fluid, GPU-accelerated 5-phase cinematic SONORA launch sequence (~1.85s total; ~0.52s under
- * Reduce Motion or Battery Saver) that sits non-blockingly over the live SONORA Home screen.
+ * Fluid, GPU-accelerated 5-phase cinematic MAYUR launch sequence (~1.48s total; ~0.40s under
+ * Reduce Motion or Battery Saver) that sits non-blockingly over the live Home screen.
  *
  * Performance characteristics:
+ * - Zero main-thread image decoding on Frame 1: observes [SplashLogoPreloader.logoFlow] decoded
+ *   on Dispatchers.IO without acquiring a blocking lock on the UI thread.
  * - Zero per-frame Compose recompositions: every [Animatable] value is read exclusively inside
  *   [Modifier.graphicsLayer] or [Modifier.drawWithCache] draw lambdas.
- * - Zero per-frame text re-layout: `"SONORA"` keeps static letterSpacing and uses a subtle
- *   GPU `scaleX` tightening reveal instead of animating `letterSpacing`.
- * - Pre-decoded cached logo bitmap via [SplashLogoPreloader] (decoded off-main-thread on app start).
- * - Staged Home screen warm-up via [onPrepareHomeContent] after initial intro frames settle, and
- *   [onTransitionToHome] right as the fade-out begins so deferred background tasks start seamlessly.
+ * - Zero mid-animation composition stalls: [onPrepareHomeContent] is deferred until the quiet
+ *   brand hold window after active logo/wave/brand animations settle, so Home composition never
+ *   drops frames during active intro motion.
  * - Respects System Reduce Motion, App Reduce Animations, Battery Saver, and Low-RAM devices.
  */
 @Composable
@@ -136,7 +137,15 @@ fun SonoraSplashScreen(
     val reducedMotion = remember(context, appReduceAnimations) {
         appReduceAnimations || isSystemReduceMotionActive(context) || isBatterySaverActive(context)
     }
-    val logoBitmap = remember(context) { SplashLogoPreloader.getCachedOrDecode(context) }
+    // Never block Frame 1 on IO decodeLock: start from warm cache if ready and observe async preload.
+    val preloadedLogo by SplashLogoPreloader.logoFlow.collectAsState()
+    val logoBitmap = preloadedLogo ?: remember(context) { SplashLogoPreloader.peekCached() }
+    LaunchedEffect(context) {
+        if (SplashLogoPreloader.peekCached() == null) {
+            SplashLogoPreloader.preloadAsync(context)
+        }
+    }
+
     val backgroundBrush = remember {
         Brush.radialGradient(colors = listOf(DeepMidnightTint, AmoledBlack))
     }
@@ -148,106 +157,115 @@ fun SonoraSplashScreen(
     var completed by remember { mutableStateOf(false) }
     val animState = remember(reducedMotion) { SonoraSplashAnimationState(reducedMotion) }
 
-    val brandSlideOffsetPx = remember(density) { with(density) { 16.dp.toPx() } }
-    val creditSlideOffsetPx = remember(density) { with(density) { 12.dp.toPx() } }
+    val brandSlideOffsetPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val creditSlideOffsetPx = remember(density) { with(density) { 10.dp.toPx() } }
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
             latestOnPrepareHome()
-            delay(320L)
+            delay(220L)
             latestOnTransitionHome()
             animState.overlayAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
             )
             completed = true
             latestOnFinished()
             return@LaunchedEffect
         }
 
-        // Phase 1: Dark Intro & subtle golden aura + faint baseline wave (0 -> 130ms)
+        // Phase 1: Immediate Dark Intro + warm golden aura + baseline wave (0 -> 90ms)
         val glowJob = launch {
             animState.ambientGlowAlpha.animateTo(
                 targetValue = 0.65f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
             )
         }
         val baselineWaveJob = launch {
             animState.waveAlpha.animateTo(
                 targetValue = 0.45f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
             )
         }
-        delay(130L)
+        delay(90L)
 
-        // Phase 2: Official SONORA Logo Reveal + expanding circular resonance ring + light sweep (130 -> 430ms)
+        // Phase 2: Official MAYUR Logo Reveal + resonance ring + light sweep (90 -> 350ms)
         launch {
-            animState.logoAlpha.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+            animState.logoAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
         }
         launch {
-            animState.logoScale.animateTo(1f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
+            animState.logoScale.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
         }
         launch {
-            delay(110L)
-            animState.ringExpansion.animateTo(1f, tween(durationMillis = 820, easing = FastOutSlowInEasing))
+            delay(90L)
+            animState.ringExpansion.animateTo(1f, tween(durationMillis = 720, easing = FastOutSlowInEasing))
         }
         if (!lowRam) {
             launch {
-                delay(150L)
-                animState.lightSweep.animateTo(1.35f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
+                delay(120L)
+                animState.lightSweep.animateTo(1.35f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
             }
         }
-        delay(220L)
-        // Mount Home screen underneath once initial intro frames are locked in smoothly
+        delay(260L)
+
+        // Phase 3: Smooth Left-to-Right Audio Wave Animation (350 -> 610ms)
+        launch {
+            animState.waveAlpha.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        }
+        launch {
+            animState.waveAmplitude.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
+        }
+        launch {
+            animState.waveTravel.animateTo(1f, tween(durationMillis = 760, easing = LinearEasing))
+        }
+        delay(260L)
+
+        // Phase 4: Brand Reveal ("MAYUR" + "Where Sound Becomes Art." + Credit) via pure GPU transforms (610 -> 1220ms)
+        val brandAlphaJob = launch {
+            animState.brandAlpha.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+        }
+        val brandSlideJob = launch {
+            animState.brandSlideProgress.animateTo(0f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+        }
+        delay(140L)
+        val creditAlphaJob = launch {
+            animState.creditAlpha.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+        }
+        val creditSlideJob = launch {
+            animState.creditSlideProgress.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+        brandAlphaJob.join()
+        brandSlideJob.join()
+        creditAlphaJob.join()
+        creditSlideJob.join()
+
+        // Quiet brand hold window: mount Home underneath AFTER active intro motion has settled
+        // so Home tree composition cannot cause dropped frames during the logo/wave reveal.
         latestOnPrepareHome()
-        delay(80L)
-
-        // Phase 3: Smooth Left-to-Right Audio Wave Animation (430 -> 740ms)
-        launch {
-            animState.waveAlpha.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
-        }
-        launch {
-            animState.waveAmplitude.animateTo(1f, tween(durationMillis = 380, easing = FastOutSlowInEasing))
-        }
-        launch {
-            animState.waveTravel.animateTo(1f, tween(durationMillis = 900, easing = LinearEasing))
-        }
-        delay(310L)
-
-        // Phase 4: Brand Reveal ("SONORA" + Tagline + Developer Credit) via pure GPU layer transforms (740 -> 1520ms)
-        launch {
-            animState.brandAlpha.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
-        }
-        launch {
-            animState.brandSlideProgress.animateTo(0f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
-        }
         delay(180L)
-        launch {
-            animState.creditAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
-        }
-        launch {
-            animState.creditSlideProgress.animateTo(0f, tween(durationMillis = 380, easing = FastOutSlowInEasing))
-        }
-        delay(600L)
 
-        // Phase 5: Smooth single-pass GPU fade & gentle scale-out directly into prepared Home screen (1520 -> 1850ms)
+        // Phase 5: Crisp GPU-only fade directly into prepared Home screen (1220 -> 1480ms)
         glowJob.cancel()
         baselineWaveJob.cancel()
         latestOnTransitionHome()
         val fadeJob = launch {
             animState.overlayAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 330, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
             )
         }
-        val scaleJob = launch {
-            animState.overlayScale.animateTo(
-                targetValue = 1.035f,
-                animationSpec = tween(durationMillis = 330, easing = FastOutSlowInEasing)
-            )
+        val scaleJob = if (!lowRam) {
+            launch {
+                animState.overlayScale.animateTo(
+                    targetValue = 1.028f,
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                )
+            }
+        } else {
+            null
         }
         fadeJob.join()
-        scaleJob.join()
+        scaleJob?.join()
 
         completed = true
         latestOnFinished()
@@ -260,9 +278,11 @@ fun SonoraSplashScreen(
             .fillMaxSize()
             .graphicsLayer {
                 alpha = animState.overlayAlpha.value
-                val scale = animState.overlayScale.value
-                scaleX = scale
-                scaleY = scale
+                if (!lowRam) {
+                    val scale = animState.overlayScale.value
+                    scaleX = scale
+                    scaleY = scale
+                }
             }
             .background(backgroundBrush)
             .statusBarsPadding()
