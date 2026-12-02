@@ -140,10 +140,127 @@ object GitHubReleaseParser {
     }
 
     /**
-     * Finds a trusted companion metadata JSON asset (`output-metadata.json` / `version.json`)
-     * belonging strictly to `drmganesh/SONORA-`.
+     * Parses and strictly validates MAYUR's official `mayur-update.json` release metadata asset.
+     *
+     * Validation rules:
+     * - Must be a valid JSON object
+     * - `versionCode` must be a positive integer
+     * - `versionName` must be non-blank
+     * - `packageName` must be non-blank and strictly match [expectedPackageName]
+     * - `minimumSdk` (when present) must be a positive integer
+     * - `apkAssetName` (when present) must be a clean `.apk` filename without path traversal or `unsigned`
+     * - `sha256` (when present) must be a valid 64-character hex SHA-256 digest
+     * - Never accepts or trusts any signing certificate fingerprint from metadata
+     */
+    fun parseMayurUpdateMetadata(
+        rawJson: String,
+        expectedPackageName: String
+    ): MayurUpdateMetadataResult {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+            return MayurUpdateMetadataResult.Invalid("Release metadata is not a valid JSON object.")
+        }
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val versionName = obj.optString("versionName", "").trim()
+            if (versionName.isBlank()) {
+                return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata is missing versionName.")
+            }
+
+            if (!obj.has("versionCode") || obj.isNull("versionCode")) {
+                return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata is missing versionCode.")
+            }
+            val rawVersionCode = obj.opt("versionCode")
+            val versionCode = when (rawVersionCode) {
+                is Number -> {
+                    val d = rawVersionCode.toDouble()
+                    if (d % 1.0 != 0.0) -1L else rawVersionCode.toLong()
+                }
+                is String -> rawVersionCode.trim().toLongOrNull() ?: -1L
+                else -> -1L
+            }
+            if (versionCode <= 0L) {
+                return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata has an invalid versionCode.")
+            }
+
+            val packageName = obj.optString("packageName", "").trim()
+            if (packageName.isBlank()) {
+                return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata is missing packageName.")
+            }
+            if (packageName != expectedPackageName) {
+                return@runCatching MayurUpdateMetadataResult.PackageMismatch(packageName)
+            }
+
+            val minimumSdk: Int? = if (obj.has("minimumSdk") && !obj.isNull("minimumSdk")) {
+                val parsedSdk = obj.optInt("minimumSdk", -1)
+                if (parsedSdk <= 0) {
+                    return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata has an invalid minimumSdk.")
+                }
+                parsedSdk
+            } else {
+                null
+            }
+
+            val apkAssetName: String? = if (obj.has("apkAssetName") && !obj.isNull("apkAssetName")) {
+                val name = obj.optString("apkAssetName", "").trim()
+                if (name.isBlank() ||
+                    !name.lowercase(Locale.ROOT).endsWith(".apk") ||
+                    name.contains("/") ||
+                    name.contains("\\") ||
+                    name.contains("..") ||
+                    name.lowercase(Locale.ROOT).contains("unsigned")
+                ) {
+                    return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata specifies an invalid apkAssetName.")
+                }
+                name
+            } else {
+                null
+            }
+
+            val sha256: String? = if (obj.has("sha256") && !obj.isNull("sha256")) {
+                val rawHash = obj.optString("sha256", "").trim().removePrefix("sha256:").trim()
+                if (!isValidSha256Hex(rawHash)) {
+                    return@runCatching MayurUpdateMetadataResult.Invalid("Release metadata contains an invalid SHA-256 digest.")
+                }
+                rawHash.lowercase(Locale.ROOT)
+            } else {
+                null
+            }
+
+            val releaseNotes = obj.optString("releaseNotes", "").trim().ifBlank { null }
+
+            MayurUpdateMetadataResult.Valid(
+                MayurUpdateMetadata(
+                    versionName = versionName,
+                    versionCode = versionCode,
+                    packageName = packageName,
+                    minimumSdk = minimumSdk,
+                    apkAssetName = apkAssetName,
+                    sha256 = sha256,
+                    releaseNotes = releaseNotes
+                )
+            )
+        }.getOrElse {
+            MayurUpdateMetadataResult.Invalid("Release metadata JSON could not be parsed.")
+        }
+    }
+
+    /**
+     * Finds the official `mayur-update.json` metadata asset belonging strictly to `drmganesh/MAYUR-`.
+     */
+    fun findMayurUpdateMetadataAsset(release: GitHubReleaseInfo): GitHubReleaseAsset? {
+        return release.assets.firstOrNull { asset ->
+            asset.name.equals(SonoraGitHubUpdateConfig.UPDATE_METADATA_ASSET_NAME, ignoreCase = true) &&
+                GitHubReleaseUrlValidator.isValidOfficialReleaseAssetUrl(asset.downloadUrl)
+        }
+    }
+
+    /**
+     * Finds a trusted companion metadata JSON asset (`mayur-update.json`, `output-metadata.json`,
+     * or `version.json`) belonging strictly to `drmganesh/MAYUR-`.
      */
     fun findCompanionMetadataAsset(release: GitHubReleaseInfo): GitHubReleaseAsset? {
+        findMayurUpdateMetadataAsset(release)?.let { return it }
         return release.assets.firstOrNull { asset ->
             val lower = asset.name.lowercase(Locale.ROOT)
             (lower == "output-metadata.json" || lower == "version.json" || lower == "update-metadata.json") &&
@@ -228,14 +345,17 @@ object GitHubReleaseParser {
 
     /**
      * Selects the best compatible APK asset from [release] for a device supporting [supportedAbis]:
-     * 1. Rejects non-APK files, source archives, and assets not hosted on `drmganesh/SONORA-`.
-     * 2. Prefers a universal APK if available.
-     * 3. Otherwise selects the highest-priority ABI match from [supportedAbis].
-     * 4. Returns [AssetSelectionResult.NoCompatibleApk] if no universal or ABI-matching APK exists.
+     * 1. Rejects non-APK files, source archives, mapping files, unsigned APKs, and untrusted hosts.
+     * 2. If [preferredApkAssetName] (from validated `mayur-update.json`) matches a valid compatible
+     *    APK asset, selects it.
+     * 3. Otherwise prefers a universal APK if available.
+     * 4. Otherwise selects the highest-priority ABI match from [supportedAbis].
+     * 5. Returns [AssetSelectionResult.NoCompatibleApk] if no universal or ABI-matching APK exists.
      */
     fun selectCompatibleApkAsset(
         release: GitHubReleaseInfo,
-        supportedAbis: List<String>
+        supportedAbis: List<String>,
+        preferredApkAssetName: String? = null
     ): AssetSelectionResult {
         val validApkAssets = release.assets.filter { asset ->
             isApkAssetCandidate(asset) &&
@@ -251,6 +371,26 @@ object GitHubReleaseParser {
 
         val classified = candidatePool.map { asset ->
             asset to classifyApkAbi(asset.name)
+        }
+
+        val normalizedDeviceAbis = supportedAbis
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+
+        // 0. Honor validated mayur-update.json apkAssetName when present and ABI-compatible
+        if (!preferredApkAssetName.isNullOrBlank()) {
+            val preferredMatch = classified.firstOrNull { (asset, target) ->
+                asset.name.equals(preferredApkAssetName.trim(), ignoreCase = true) &&
+                    (target == ReleaseAbiTarget.UNIVERSAL ||
+                        (target.androidAbi != null && normalizedDeviceAbis.any { it.equals(target.androidAbi, ignoreCase = true) }))
+            }
+            if (preferredMatch != null) {
+                return AssetSelectionResult.Selected(
+                    asset = preferredMatch.first,
+                    abiTarget = preferredMatch.second,
+                    isUniversal = preferredMatch.second == ReleaseAbiTarget.UNIVERSAL
+                )
+            }
         }
 
         // 1. Prefer explicit universal APK first, then architecture-agnostic universal APK
@@ -278,10 +418,6 @@ object GitHubReleaseParser {
         }
 
         // 2. Match device ABIs in Android priority order (Build.SUPPORTED_ABIS)
-        val normalizedDeviceAbis = supportedAbis
-            .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotEmpty() }
-
         for (deviceAbi in normalizedDeviceAbis) {
             val match = classified.firstOrNull { (_, target) ->
                 target.androidAbi?.equals(deviceAbi, ignoreCase = true) == true

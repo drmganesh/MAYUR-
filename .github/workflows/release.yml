@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v1.4.4)"
+        description: "Release tag (e.g. v1.4.5)"
         required: true
-        default: "v1.4.4"
+        default: "v1.4.5"
         type: string
       release_name:
         description: "Release title (optional)"
         required: false
-        default: "MAYUR v1.4.4 — Unlimited Guest Streaming & Smarter Account Unlocks"
+        default: "MAYUR v1.4.5 — Upgraded GitHub App Updater & Verified APK Signing"
         type: string
       draft:
         description: "Create as a Draft release"
@@ -160,7 +160,45 @@ jobs:
             exit 1
           fi
 
+          PKG_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*package: name='\([^']*\)'.*/\1/p" | head -n 1)
+          VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
+          VERSION_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          MIN_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p" | head -n 1)
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not extract versionCode/versionName from signed APK."
+            exit 1
+          fi
+
           (cd "$ASSETS_DIR" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          APK_SHA256=$(awk '{print tolower($1)}' "${ASSETS_DIR}/${APK_NAME}.sha256")
+
+          APK_NAME="$APK_NAME" \
+          PKG_NAME="$PKG_NAME" \
+          VERSION_CODE="$VERSION_CODE" \
+          VERSION_NAME="$VERSION_NAME" \
+          MIN_SDK="${MIN_SDK:-26}" \
+          APK_SHA256="$APK_SHA256" \
+          METADATA_OUT="${ASSETS_DIR}/mayur-update.json" \
+          python3 - <<'PY'
+import json, os, pathlib
+
+notes_path = pathlib.Path("RELEASE_NOTES.md")
+release_notes = notes_path.read_text(encoding="utf-8").strip() if notes_path.is_file() else ""
+metadata = {
+    "versionName": os.environ["VERSION_NAME"],
+    "versionCode": int(os.environ["VERSION_CODE"]),
+    "packageName": os.environ["PKG_NAME"],
+    "minimumSdk": int(os.environ["MIN_SDK"]),
+    "apkAssetName": os.environ["APK_NAME"],
+    "sha256": os.environ["APK_SHA256"],
+    "releaseNotes": release_notes,
+}
+with open(os.environ["METADATA_OUT"], "w", encoding="utf-8") as f:
+    json.dump(metadata, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+          cat "${ASSETS_DIR}/mayur-update.json"
+
           if [ -f "app/build/outputs/apk/release/output-metadata.json" ]; then
             cp "app/build/outputs/apk/release/output-metadata.json" "${ASSETS_DIR}/output-metadata.json"
           fi

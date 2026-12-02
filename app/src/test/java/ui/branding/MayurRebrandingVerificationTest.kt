@@ -100,7 +100,7 @@ class MayurRebrandingVerificationTest {
         assertEquals("sonora_downloads_channel", SonoraApplication.DOWNLOADS_CHANNEL_ID)
         assertEquals("sonora_channel_uploads", SonoraApplication.CHANNEL_UPLOADS_CHANNEL_ID)
         assertEquals("com.example.sonora.ACTION_PLAY", SonoraNotificationManager.ACTION_PLAY)
-        assertEquals("SONORA-", SonoraGitHubUpdateConfig.REPOSITORY_NAME)
+        assertEquals("MAYUR-", SonoraGitHubUpdateConfig.REPOSITORY_NAME)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java)

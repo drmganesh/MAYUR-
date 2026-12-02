@@ -3,13 +3,15 @@ package domain.update
 import java.io.File
 
 /**
- * Immutable repository constants for SONORA's official GitHub Releases update pipeline.
+ * Immutable repository constants for MAYUR's official GitHub Releases update pipeline.
  */
 object SonoraGitHubUpdateConfig {
     const val REPOSITORY_OWNER = "drmganesh"
-    const val REPOSITORY_NAME = "SONORA-"
-    const val REPOSITORY_WEB_URL = "https://github.com/drmganesh/SONORA-"
-    const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/drmganesh/SONORA-/releases/latest"
+    const val REPOSITORY_NAME = "MAYUR-"
+    const val REPOSITORY_WEB_URL = "https://github.com/drmganesh/MAYUR-"
+    const val RELEASES_WEB_URL = "https://github.com/drmganesh/MAYUR-/releases"
+    const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/drmganesh/MAYUR-/releases/latest"
+    const val UPDATE_METADATA_ASSET_NAME = "mayur-update.json"
     const val DEFAULT_CHECK_INTERVAL_HOURS = 12
     const val MIN_CHECK_INTERVAL_HOURS = 1
     const val MAX_CHECK_INTERVAL_HOURS = 168
@@ -54,6 +56,22 @@ data class GitHubReleaseInfo(
     val singleInlineChecksum: String? = null
 )
 
+data class MayurUpdateMetadata(
+    val versionName: String,
+    val versionCode: Long,
+    val packageName: String,
+    val minimumSdk: Int? = null,
+    val apkAssetName: String? = null,
+    val sha256: String? = null,
+    val releaseNotes: String? = null
+)
+
+sealed interface MayurUpdateMetadataResult {
+    data class Valid(val metadata: MayurUpdateMetadata) : MayurUpdateMetadataResult
+    data class PackageMismatch(val actualPackageName: String) : MayurUpdateMetadataResult
+    data class Invalid(val reason: String) : MayurUpdateMetadataResult
+}
+
 sealed interface AssetSelectionResult {
     data class Selected(
         val asset: GitHubReleaseAsset,
@@ -62,7 +80,7 @@ sealed interface AssetSelectionResult {
     ) : AssetSelectionResult
 
     data class NoCompatibleApk(
-        val message: String = "No compatible APK is available for this release."
+        val message: String = "No compatible APK is available in this GitHub release."
     ) : AssetSelectionResult
 }
 
@@ -209,6 +227,19 @@ data class PostUpdateReminderState(
     val isUnknownSourcesPermissionEnabled: Boolean
 )
 
+enum class AppUpdateUiStatus {
+    IDLE,
+    CHECKING,
+    UPDATE_AVAILABLE,
+    UP_TO_DATE,
+    DOWNLOADING,
+    VERIFYING,
+    READY_TO_INSTALL,
+    VERIFICATION_FAILED,
+    NO_RELEASE_AVAILABLE,
+    NETWORK_ERROR
+}
+
 data class AppUpdateSummaryState(
     val installedVersionName: String = "",
     val installedVersionCode: Long = 0L,
@@ -219,5 +250,14 @@ data class AppUpdateSummaryState(
     val lastCheckedAtMs: Long = 0L,
     val statusMessage: String? = null,
     val errorKind: UpdateErrorKind? = null,
-    val cachedAvailableRelease: GitHubReleaseInfo? = null
+    val cachedAvailableRelease: GitHubReleaseInfo? = null,
+    val status: AppUpdateUiStatus = AppUpdateUiStatus.IDLE,
+    val releaseDateLabel: String? = null,
+    val releaseNotesPreview: String? = null,
+    val apkSizeBytes: Long? = null,
+    val releaseHtmlUrl: String? = null,
+    val hasCompatibleApk: Boolean = false,
+    val downloadBytes: Long = 0L,
+    val downloadTotalBytes: Long = 0L,
+    val verifiedApk: VerifiedApkInfo? = null
 )

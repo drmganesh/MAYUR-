@@ -1620,6 +1620,21 @@ fun SettingsScreen(
                                     colors = colors,
                                     onCheckForUpdates = { viewModel.checkForAppUpdatesManual() },
                                     onViewAvailableUpdate = { viewModel.openCachedAvailableUpdate() },
+                                    onDownloadUpdate = { release -> viewModel.startAppUpdateDownload(release) },
+                                    onInstallVerifiedUpdate = { release, verifiedApk ->
+                                        viewModel.appUpdateManager.openReadyToInstallDialog(release, verifiedApk)
+                                    },
+                                    onOpenGitHubUrl = { url ->
+                                        if (domain.update.GitHubReleaseUrlValidator.isValidOfficialRepositoryWebUrl(url)) {
+                                            runCatching {
+                                                val intent = android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse(url)
+                                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                context.startActivity(intent)
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
                                 )
                                 SettingsLinkRow(
@@ -1715,7 +1730,7 @@ fun SettingsScreen(
                         "• Weather Atmosphere: Optional manual town name lookup via Open-Meteo (no GPS).\n" +
                         "• Festival Calendar Sync: Public Indian festival JSON via jsDelivr CDN.\n" +
                         "• Ambient Movies: Optional India (region IN) theatrical release lookup via official TMDB API using your own API key encrypted with Android Keystore (no GPS/location).\n" +
-                        "• App Updates: Checks official public GitHub Releases at github.com/drmganesh/SONORA- over HTTPS (no personal or device IDs sent).\n" +
+                        "• App Updates: Checks official public GitHub Releases at github.com/drmganesh/MAYUR- over HTTPS (no personal or device IDs sent).\n" +
                         "• Optional YouTube Account Actions: Only if you explicitly connect OAuth; tokens are encrypted via Android Keystore.",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 13.sp,

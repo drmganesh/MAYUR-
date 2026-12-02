@@ -151,7 +151,7 @@ class SonoraGitHubUpdateSystemTest {
         draft: Boolean = false,
         prerelease: Boolean = false,
         publishedAt: String = "2026-11-20T10:30:00Z",
-        htmlUrl: String = "https://github.com/drmganesh/SONORA-/releases/tag/$tag",
+        htmlUrl: String = "https://github.com/drmganesh/MAYUR-/releases/tag/$tag",
         assetsJson: String
     ): String {
         val escapedBody = body.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
@@ -173,7 +173,7 @@ class SonoraGitHubUpdateSystemTest {
     private fun assetJson(
         name: String,
         size: Long,
-        url: String = "https://github.com/drmganesh/SONORA-/releases/download/v1.4.0/$name",
+        url: String = "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.0/$name",
         digest: String? = null
     ): String {
         val digestField = if (digest != null) ""","digest": "sha256:$digest"""" else ""
@@ -421,17 +421,17 @@ class SonoraGitHubUpdateSystemTest {
         // Untrusted repository URL rejected strictly
         assertFalse(
             GitHubReleaseUrlValidator.isValidOfficialReleaseAssetUrl(
-                "https://github.com/otheruser/SONORA-/releases/download/v1.4.0/app.apk"
+                "https://github.com/otheruser/MAYUR-/releases/download/v1.4.0/app.apk"
             )
         )
         assertFalse(
             GitHubReleaseUrlValidator.isValidOfficialReleaseAssetUrl(
-                "http://github.com/drmganesh/SONORA-/releases/download/v1.4.0/app.apk"
+                "http://github.com/drmganesh/MAYUR-/releases/download/v1.4.0/app.apk"
             )
         )
         assertTrue(
             GitHubReleaseUrlValidator.isValidOfficialReleaseAssetUrl(
-                "https://github.com/drmganesh/SONORA-/releases/download/v1.4.0/SONORA-universal.apk"
+                "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.0/MAYUR-universal.apk"
             )
         )
 
@@ -549,7 +549,7 @@ class SonoraGitHubUpdateSystemTest {
         )
         assertTrue(armSelection is AssetSelectionResult.NoCompatibleApk)
         assertEquals(
-            "No compatible APK is available for this release.",
+            "No compatible APK is available in this GitHub release.",
             (armSelection as AssetSelectionResult.NoCompatibleApk).message
         )
 
@@ -932,6 +932,129 @@ class SonoraGitHubUpdateSystemTest {
             playlistId?.let { runCatching { db.dao().deletePlaylist(it) } }
             clearUserProfileDataStoreForIsolation(app)
         }
+    }
+
+    // =========================================================================
+    // SCENARIO 20: 404 Missing Release + mayur-update.json validation +
+    //              previous verified APK preserved on subsequent failed download
+    // =========================================================================
+
+    @Test
+    fun scenario20_missingRelease404_mayurUpdateJsonValidation_andPreviousApkPreservation() = runBlocking {
+        // 1. GitHub 404 / no published release -> clean message, no crash, Open Repository & Open Releases buttons
+        val noReleaseManager = createManager(
+            transport = FakeTransport(
+                GitHubFetchResult.Failure(
+                    UpdateErrorKind.NO_RELEASE_FOUND,
+                    "No published MAYUR release is currently available."
+                )
+            )
+        )
+        val noReleaseOutcome = noReleaseManager.checkForUpdatesSuspend(isManual = true)
+        assertTrue(noReleaseOutcome is UpdateCheckOutcome.Error && noReleaseOutcome.kind == UpdateErrorKind.NO_RELEASE_FOUND)
+        assertEquals(domain.update.AppUpdateUiStatus.NO_RELEASE_AVAILABLE, noReleaseManager.summaryState.value.status)
+        assertEquals(
+            "No published MAYUR release is currently available.",
+            noReleaseManager.summaryState.value.statusMessage
+        )
+
+        val openedUrls = mutableListOf<String>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalEditorialColors provides EditorialColors.default()) {
+                ui.update.AboutAppUpdatesCard(
+                    summary = noReleaseManager.summaryState.value,
+                    colors = EditorialColors.default(),
+                    onCheckForUpdates = {},
+                    onViewAvailableUpdate = {},
+                    onOpenGitHubUrl = { openedUrls.add(it) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_about_open_repository_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_about_open_releases_button").assertIsDisplayed().performClick()
+        assertEquals(
+            listOf(
+                SonoraGitHubUpdateConfig.REPOSITORY_WEB_URL,
+                SonoraGitHubUpdateConfig.RELEASES_WEB_URL
+            ),
+            openedUrls
+        )
+
+        // 2. Valid mayur-update.json -> check, download, verify, promote; subsequent failed download preserves valid APK
+        val apkBytes = createValidFakeApkBytes("MAYUR_VALID_V12")
+        val apkSha = computeSha256(apkBytes)
+        val metaUrl = "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/mayur-update.json"
+        val validMetaJson = """
+            {
+              "versionName": "1.4.5",
+              "versionCode": 12,
+              "packageName": "$officialPackageName",
+              "minimumSdk": 26,
+              "apkAssetName": "MAYUR-v1.4.5.apk",
+              "sha256": "$apkSha",
+              "releaseNotes": "Upgraded GitHub Releases updater."
+            }
+        """.trimIndent()
+        val releaseWithMeta = releaseJson(
+            tag = "v1.4.5",
+            name = "MAYUR v1.4.5",
+            body = "",
+            assetsJson = listOf(
+                assetJson("MAYUR-v1.4.5.apk", apkBytes.size.toLong(), url = "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/MAYUR-v1.4.5.apk"),
+                assetJson("mayur-update.json", validMetaJson.length.toLong(), url = metaUrl)
+            ).joinToString(",")
+        )
+
+        val validManager = createManager(
+            transport = FakeTransport(
+                latestResult = GitHubFetchResult.Success(releaseWithMeta),
+                assetTextByUrl = mapOf(metaUrl to GitHubFetchResult.Success(validMetaJson))
+            ),
+            downloader = FakeDownloader(bytesToWrite = apkBytes),
+            inspector = FakeInspector(
+                installed = InspectedPackageIdentity(officialPackageName, 11L, "1.4.4", setOf(trustedCertDigest), false),
+                archive = InspectedPackageIdentity(officialPackageName, 12L, "1.4.5", setOf(trustedCertDigest), false, 26)
+            ),
+            installedVersion = InstalledAppVersionInfo("1.4.4", 11L)
+        )
+        val checkOutcome = validManager.checkForUpdatesSuspend(isManual = true)
+        assertTrue(checkOutcome is UpdateCheckOutcome.UpdateAvailable)
+        val available = checkOutcome as UpdateCheckOutcome.UpdateAvailable
+        assertEquals(12L, available.effectiveVersionCode)
+
+        val firstDownload = validManager.downloadAndVerifyReleaseSuspend(available.release) as ApkVerificationResult.Valid
+        assertTrue(firstDownload.info.apkFile.isFile)
+        assertTrue(firstDownload.info.checksumVerifiedAgainstTrustedSource)
+        assertEquals(domain.update.AppUpdateUiStatus.READY_TO_INSTALL, validManager.summaryState.value.status)
+
+        // Subsequent interrupted download for same release must NOT delete/overwrite previously verified APK
+        val failingManager = createManager(
+            transport = FakeTransport(GitHubFetchResult.Success(releaseWithMeta)),
+            downloader = FakeDownloader(
+                failure = ApkDownloadTransferResult.Failed(
+                    UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+                    "The downloaded APK is incomplete. Please download again."
+                )
+            ),
+            installedVersion = InstalledAppVersionInfo("1.4.4", 11L)
+        )
+        val failedRetry = failingManager.downloadAndVerifyReleaseSuspend(available.release)
+        assertTrue(failedRetry is ApkVerificationResult.Invalid && failedRetry.kind == UpdateErrorKind.INCOMPLETE_DOWNLOAD)
+        assertTrue("Previously verified APK must remain intact after failed retry", firstDownload.info.apkFile.isFile)
+
+        // 3. Invalid mayur-update.json (wrong packageName) is rejected before download
+        val badPkgManager = createManager(
+            transport = FakeTransport(
+                latestResult = GitHubFetchResult.Success(releaseWithMeta),
+                assetTextByUrl = mapOf(
+                    metaUrl to GitHubFetchResult.Success(validMetaJson.replace(officialPackageName, "com.rogue.fake"))
+                )
+            ),
+            installedVersion = InstalledAppVersionInfo("1.4.4", 11L)
+        )
+        val badPkgOutcome = badPkgManager.checkForUpdatesSuspend(isManual = true)
+        assertTrue(badPkgOutcome is UpdateCheckOutcome.Error && badPkgOutcome.kind == UpdateErrorKind.PACKAGE_MISMATCH)
     }
 
     @Suppress("UNCHECKED_CAST")

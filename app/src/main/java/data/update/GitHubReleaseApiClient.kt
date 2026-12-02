@@ -98,7 +98,7 @@ class OkHttpGitHubReleaseTransport(
                 .url(currentUrl)
                 .header("Accept", acceptHeader)
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "SONORA-Android-Updater")
+                .header("User-Agent", "MAYUR-Android-Updater")
                 .get()
                 .build()
 
@@ -126,7 +126,7 @@ class OkHttpGitHubReleaseTransport(
                     if (code == 404) {
                         return GitHubFetchResult.Failure(
                             UpdateErrorKind.NO_RELEASE_FOUND,
-                            "No published GitHub release was found yet."
+                            "No published MAYUR release is currently available."
                         )
                     }
 

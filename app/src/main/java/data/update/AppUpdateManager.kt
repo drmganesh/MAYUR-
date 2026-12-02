@@ -9,9 +9,12 @@ import data.preferences.AppUpdatePreferences
 import domain.update.ApkVerificationResult
 import domain.update.AppUpdateDialogState
 import domain.update.AppUpdateSummaryState
+import domain.update.AppUpdateUiStatus
 import domain.update.AssetSelectionResult
 import domain.update.GitHubReleaseInfo
 import domain.update.GitHubReleaseParser
+import domain.update.MayurUpdateMetadata
+import domain.update.MayurUpdateMetadataResult
 import domain.update.PostUpdateReminderState
 import domain.update.PostUpdateVerificationEngine
 import domain.update.SonoraGitHubUpdateConfig
@@ -54,12 +57,13 @@ class AppUpdateManager(
     private val supportedAbisProvider: () -> List<String> = { Build.SUPPORTED_ABIS?.toList().orEmpty() },
     private val networkAvailableProvider: () -> Boolean = { isDeviceNetworkConnected(context) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val trustedReleaseCertSha256: String? = com.example.BuildConfig.TRUSTED_RELEASE_CERT_SHA256
+    private val trustedReleaseCertSha256: String? = com.example.BuildConfig.TRUSTED_RELEASE_CERT_SHA256,
+    private val deviceSdkInt: Int = Build.VERSION.SDK_INT
 ) {
     private fun createVerifier(): ApkPackageVerifier = ApkPackageVerifier(
         inspector = packageInspector,
         trustedReleaseCertSha256 = trustedReleaseCertSha256,
-        deviceSdkInt = Build.VERSION.SDK_INT,
+        deviceSdkInt = deviceSdkInt,
         supportedAbis = supportedAbisProvider()
     )
 
@@ -77,6 +81,7 @@ class AppUpdateManager(
     private var hasEvaluatedLaunchReminder = false
     private var hasTriggeredAutomaticLaunchCheck = false
     private var awaitingUnknownSourcesFor: Pair<GitHubReleaseInfo, VerifiedApkInfo>? = null
+    private val validatedMetadataByTag = mutableMapOf<String, MayurUpdateMetadata>()
 
     init {
         scope.launch {
@@ -211,7 +216,12 @@ class AppUpdateManager(
         val release = _summaryState.value.cachedAvailableRelease ?: return
         val installed = installedVersionProvider()
         val effectiveCode = release.versionCode ?: _summaryState.value.latestVersionCode ?: 0L
-        val selection = GitHubReleaseParser.selectCompatibleApkAsset(release, supportedAbisProvider())
+        val preferredApkName = validatedMetadataByTag[release.tagName]?.apkAssetName
+        val selection = GitHubReleaseParser.selectCompatibleApkAsset(
+            release = release,
+            supportedAbis = supportedAbisProvider(),
+            preferredApkAssetName = preferredApkName
+        )
         val (asset, errorMsg) = when (selection) {
             is AssetSelectionResult.Selected -> selection.asset to null
             is AssetSelectionResult.NoCompatibleApk -> null to selection.message
@@ -224,6 +234,20 @@ class AppUpdateManager(
             installedVersionCode = installed.versionCode,
             resolvedVersionCode = effectiveCode
         )
+    }
+
+    /**
+     * Re-opens the Ready to Install confirmation dialog for an already-verified APK.
+     */
+    fun openReadyToInstallDialog(release: GitHubReleaseInfo, verifiedApk: VerifiedApkInfo) {
+        if (verifiedApk.apkFile.isFile) {
+            _dialogState.value = AppUpdateDialogState.ReadyToInstall(
+                release = release,
+                verifiedApk = verifiedApk
+            )
+        } else {
+            openCachedAvailableUpdateDialog()
+        }
     }
 
     suspend fun checkForUpdatesSuspend(isManual: Boolean): UpdateCheckOutcome {
@@ -258,6 +282,7 @@ class AppUpdateManager(
             _summaryState.update {
                 it.copy(
                     isChecking = false,
+                    status = AppUpdateUiStatus.NETWORK_ERROR,
                     statusMessage = msg,
                     errorKind = UpdateErrorKind.OFFLINE
                 )
@@ -268,6 +293,7 @@ class AppUpdateManager(
         _summaryState.update {
             it.copy(
                 isChecking = true,
+                status = AppUpdateUiStatus.CHECKING,
                 statusMessage = "Checking GitHub Releases…",
                 errorKind = null
             )
@@ -276,21 +302,36 @@ class AppUpdateManager(
         val fetchResult = transport.fetchLatestReleaseJson()
         return when (fetchResult) {
             is GitHubFetchResult.Failure -> {
+                val isNoRelease = fetchResult.kind == UpdateErrorKind.NO_RELEASE_FOUND
+                val message = if (isNoRelease) {
+                    "No published MAYUR release is currently available."
+                } else {
+                    fetchResult.message
+                }
                 _summaryState.update {
                     it.copy(
                         isChecking = false,
-                        statusMessage = fetchResult.message,
-                        errorKind = fetchResult.kind
+                        isUpdateAvailable = false,
+                        cachedAvailableRelease = null,
+                        verifiedApk = null,
+                        status = if (isNoRelease) {
+                            AppUpdateUiStatus.NO_RELEASE_AVAILABLE
+                        } else {
+                            AppUpdateUiStatus.NETWORK_ERROR
+                        },
+                        statusMessage = message,
+                        errorKind = fetchResult.kind,
+                        releaseHtmlUrl = SonoraGitHubUpdateConfig.RELEASES_WEB_URL
                     )
                 }
                 if (isManual) {
                     _dialogState.value = AppUpdateDialogState.Error(
                         kind = fetchResult.kind,
-                        title = "Update Check Failed",
-                        message = fetchResult.message
+                        title = if (isNoRelease) "No Published Release" else "Update Check Failed",
+                        message = message
                     )
                 }
-                UpdateCheckOutcome.Error(fetchResult.kind, fetchResult.message)
+                UpdateCheckOutcome.Error(fetchResult.kind, message)
             }
 
             is GitHubFetchResult.Success -> {
@@ -300,6 +341,7 @@ class AppUpdateManager(
                     _summaryState.update {
                         it.copy(
                             isChecking = false,
+                            status = AppUpdateUiStatus.VERIFICATION_FAILED,
                             statusMessage = msg,
                             errorKind = UpdateErrorKind.INVALID_RESPONSE
                         )
@@ -317,23 +359,138 @@ class AppUpdateManager(
                 // Ignore drafts and prereleases strictly
                 if (parsed.isDraft || parsed.isPrerelease) {
                     preferences.saveLastCheckedTimestamp(now)
-                    val reason = "No newer stable release is available."
+                    val reason = "No published MAYUR release is currently available."
                     _summaryState.update {
                         it.copy(
                             isChecking = false,
                             isUpdateAvailable = false,
                             lastCheckedAtMs = now,
+                            status = AppUpdateUiStatus.NO_RELEASE_AVAILABLE,
                             statusMessage = reason,
-                            errorKind = null,
-                            cachedAvailableRelease = null
+                            errorKind = UpdateErrorKind.NO_RELEASE_FOUND,
+                            cachedAvailableRelease = null,
+                            releaseHtmlUrl = SonoraGitHubUpdateConfig.RELEASES_WEB_URL
                         )
                     }
                     return UpdateCheckOutcome.UpToDate(latestRelease = parsed, reason = reason)
                 }
 
-                // Optionally inspect official companion output-metadata.json / version.json for numeric versionCode
+                // Prefer official `mayur-update.json` metadata asset and validate every field strictly
+                var effectiveRelease = parsed
                 var resolvedVersionCode = parsed.versionCode
-                if (resolvedVersionCode == null) {
+                val mayurMetadataAsset = GitHubReleaseParser.findMayurUpdateMetadataAsset(parsed)
+                if (mayurMetadataAsset != null) {
+                    val metaFetch = transport.fetchOfficialAssetText(
+                        mayurMetadataAsset.downloadUrl,
+                        SonoraGitHubUpdateConfig.MAX_METADATA_JSON_BYTES
+                    )
+                    when (metaFetch) {
+                        is GitHubFetchResult.Failure -> {
+                            val msg = "Unable to load release metadata (${SonoraGitHubUpdateConfig.UPDATE_METADATA_ASSET_NAME})."
+                            _summaryState.update {
+                                it.copy(
+                                    isChecking = false,
+                                    status = AppUpdateUiStatus.NETWORK_ERROR,
+                                    statusMessage = msg,
+                                    errorKind = metaFetch.kind
+                                )
+                            }
+                            if (isManual) {
+                                _dialogState.value = AppUpdateDialogState.Error(
+                                    kind = metaFetch.kind,
+                                    title = "Update Check Failed",
+                                    message = msg
+                                )
+                            }
+                            return UpdateCheckOutcome.Error(metaFetch.kind, msg)
+                        }
+
+                        is GitHubFetchResult.Success -> {
+                            when (
+                                val metaResult = GitHubReleaseParser.parseMayurUpdateMetadata(
+                                    rawJson = metaFetch.body,
+                                    expectedPackageName = installedPackageNameProvider()
+                                )
+                            ) {
+                                is MayurUpdateMetadataResult.PackageMismatch -> {
+                                    val msg = "The update package does not match ${domain.branding.AppBranding.APP_NAME}."
+                                    _summaryState.update {
+                                        it.copy(
+                                            isChecking = false,
+                                            isUpdateAvailable = false,
+                                            cachedAvailableRelease = null,
+                                            status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                                            statusMessage = msg,
+                                            errorKind = UpdateErrorKind.PACKAGE_MISMATCH
+                                        )
+                                    }
+                                    if (isManual) {
+                                        _dialogState.value = AppUpdateDialogState.Error(
+                                            kind = UpdateErrorKind.PACKAGE_MISMATCH,
+                                            title = "Verification Failed",
+                                            message = msg
+                                        )
+                                    }
+                                    return UpdateCheckOutcome.Error(UpdateErrorKind.PACKAGE_MISMATCH, msg)
+                                }
+
+                                is MayurUpdateMetadataResult.Invalid -> {
+                                    val msg = "Release metadata (${SonoraGitHubUpdateConfig.UPDATE_METADATA_ASSET_NAME}) is invalid."
+                                    _summaryState.update {
+                                        it.copy(
+                                            isChecking = false,
+                                            isUpdateAvailable = false,
+                                            cachedAvailableRelease = null,
+                                            status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                                            statusMessage = msg,
+                                            errorKind = UpdateErrorKind.INVALID_RESPONSE
+                                        )
+                                    }
+                                    if (isManual) {
+                                        _dialogState.value = AppUpdateDialogState.Error(
+                                            kind = UpdateErrorKind.INVALID_RESPONSE,
+                                            title = "Verification Failed",
+                                            message = msg
+                                        )
+                                    }
+                                    return UpdateCheckOutcome.Error(UpdateErrorKind.INVALID_RESPONSE, msg)
+                                }
+
+                                is MayurUpdateMetadataResult.Valid -> {
+                                    val meta = metaResult.metadata
+                                    if (meta.minimumSdk != null && meta.minimumSdk > deviceSdkInt) {
+                                        val msg = "This update requires Android API ${meta.minimumSdk} or newer and is not compatible with this device."
+                                        _summaryState.update {
+                                            it.copy(
+                                                isChecking = false,
+                                                isUpdateAvailable = false,
+                                                cachedAvailableRelease = null,
+                                                status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                                                statusMessage = msg,
+                                                errorKind = UpdateErrorKind.INCOMPATIBLE_DEVICE
+                                            )
+                                        }
+                                        if (isManual) {
+                                            _dialogState.value = AppUpdateDialogState.Error(
+                                                kind = UpdateErrorKind.INCOMPATIBLE_DEVICE,
+                                                title = "Update Not Compatible",
+                                                message = msg
+                                            )
+                                        }
+                                        return UpdateCheckOutcome.Error(UpdateErrorKind.INCOMPATIBLE_DEVICE, msg)
+                                    }
+                                    validatedMetadataByTag[parsed.tagName] = meta
+                                    resolvedVersionCode = meta.versionCode
+                                    effectiveRelease = parsed.copy(
+                                        versionName = meta.versionName.ifBlank { parsed.versionName },
+                                        versionCode = meta.versionCode,
+                                        releaseNotes = parsed.releaseNotes.ifBlank { meta.releaseNotes.orEmpty() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (resolvedVersionCode == null) {
                     val metadataAsset = GitHubReleaseParser.findCompanionMetadataAsset(parsed)
                     if (metadataAsset != null) {
                         val metaFetch = transport.fetchOfficialAssetText(
@@ -349,12 +506,12 @@ class AppUpdateManager(
                 preferences.saveReleaseCheckSuccess(
                     checkedAtMs = now,
                     rawReleaseJson = fetchResult.body,
-                    latestVersionName = parsed.versionName,
+                    latestVersionName = effectiveRelease.versionName,
                     latestVersionCode = resolvedVersionCode ?: 0L
                 )
 
                 handleParsedRelease(
-                    release = parsed,
+                    release = effectiveRelease,
                     resolvedVersionCode = resolvedVersionCode,
                     installed = installed,
                     persisted = preferences.getSnapshot(),
@@ -373,6 +530,8 @@ class AppUpdateManager(
         isManual: Boolean,
         fromCache: Boolean
     ): UpdateCheckOutcome {
+        val releaseDateLabel = GitHubReleaseParser.formatReleaseDate(release.publishedAtIso).ifBlank { null }
+        val releaseHtmlUrl = release.htmlUrl.ifBlank { SonoraGitHubUpdateConfig.RELEASES_WEB_URL }
         val isNewer = GitHubReleaseParser.isReleaseNewerThanInstalled(
             release = release,
             installedVersionCode = installed.versionCode,
@@ -388,16 +547,28 @@ class AppUpdateManager(
                     latestVersionName = release.versionName,
                     latestVersionCode = resolvedVersionCode,
                     isUpdateAvailable = false,
+                    status = AppUpdateUiStatus.UP_TO_DATE,
                     statusMessage = msg,
                     errorKind = null,
-                    cachedAvailableRelease = null
+                    cachedAvailableRelease = null,
+                    releaseDateLabel = releaseDateLabel,
+                    releaseNotesPreview = null,
+                    apkSizeBytes = null,
+                    releaseHtmlUrl = releaseHtmlUrl,
+                    hasCompatibleApk = false,
+                    verifiedApk = null
                 )
             }
             return UpdateCheckOutcome.UpToDate(latestRelease = release, reason = msg)
         }
 
         val effectiveCode = resolvedVersionCode ?: 0L
-        val selection = GitHubReleaseParser.selectCompatibleApkAsset(release, supportedAbisProvider())
+        val preferredApkName = validatedMetadataByTag[release.tagName]?.apkAssetName
+        val selection = GitHubReleaseParser.selectCompatibleApkAsset(
+            release = release,
+            supportedAbis = supportedAbisProvider(),
+            preferredApkAssetName = preferredApkName
+        )
         val (asset, assetError) = when (selection) {
             is AssetSelectionResult.Selected -> selection.asset to null
             is AssetSelectionResult.NoCompatibleApk -> null to selection.message
@@ -409,9 +580,16 @@ class AppUpdateManager(
                 latestVersionName = release.versionName,
                 latestVersionCode = resolvedVersionCode,
                 isUpdateAvailable = true,
+                status = AppUpdateUiStatus.UPDATE_AVAILABLE,
                 statusMessage = assetError ?: "Update v${release.versionName} available",
                 errorKind = if (asset == null) UpdateErrorKind.NO_COMPATIBLE_APK else null,
-                cachedAvailableRelease = release
+                cachedAvailableRelease = release,
+                releaseDateLabel = releaseDateLabel,
+                releaseNotesPreview = GitHubReleaseParser.formatShortReleaseNotes(release.releaseNotes, maxChars = 240),
+                apkSizeBytes = asset?.sizeBytes?.takeIf { it > 0L },
+                releaseHtmlUrl = releaseHtmlUrl,
+                hasCompatibleApk = asset != null,
+                verifiedApk = null
             )
         }
 
@@ -470,10 +648,23 @@ class AppUpdateManager(
     }
 
     suspend fun downloadAndVerifyReleaseSuspend(release: GitHubReleaseInfo): ApkVerificationResult {
-        val selection = GitHubReleaseParser.selectCompatibleApkAsset(release, supportedAbisProvider())
+        val validatedMeta = validatedMetadataByTag[release.tagName]
+        val selection = GitHubReleaseParser.selectCompatibleApkAsset(
+            release = release,
+            supportedAbis = supportedAbisProvider(),
+            preferredApkAssetName = validatedMeta?.apkAssetName
+        )
         val selected = when (selection) {
             is AssetSelectionResult.Selected -> selection.asset
             is AssetSelectionResult.NoCompatibleApk -> {
+                _summaryState.update {
+                    it.copy(
+                        status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                        statusMessage = selection.message,
+                        errorKind = UpdateErrorKind.NO_COMPATIBLE_APK,
+                        hasCompatibleApk = false
+                    )
+                }
                 _dialogState.value = AppUpdateDialogState.Error(
                     kind = UpdateErrorKind.NO_COMPATIBLE_APK,
                     title = "Update Unavailable",
@@ -485,6 +676,13 @@ class AppUpdateManager(
 
         if (!networkAvailableProvider()) {
             val msg = "You're offline. Connect to the internet to download the update."
+            _summaryState.update {
+                it.copy(
+                    status = AppUpdateUiStatus.NETWORK_ERROR,
+                    statusMessage = msg,
+                    errorKind = UpdateErrorKind.OFFLINE
+                )
+            }
             _dialogState.value = AppUpdateDialogState.Error(
                 kind = UpdateErrorKind.OFFLINE,
                 title = "Download Failed",
@@ -494,6 +692,15 @@ class AppUpdateManager(
             return ApkVerificationResult.Invalid(UpdateErrorKind.OFFLINE, msg)
         }
 
+        _summaryState.update {
+            it.copy(
+                status = AppUpdateUiStatus.DOWNLOADING,
+                statusMessage = "Downloading ${selected.name}…",
+                downloadBytes = 0L,
+                downloadTotalBytes = selected.sizeBytes,
+                errorKind = null
+            )
+        }
         _dialogState.value = AppUpdateDialogState.Downloading(
             release = release,
             asset = selected,
@@ -502,8 +709,30 @@ class AppUpdateManager(
             statusText = "Downloading ${selected.name}…"
         )
 
-        // Resolve trusted SHA-256 checksum (embedded asset digest, release notes, or companion .sha256)
-        var trustedSha256 = GitHubReleaseParser.resolveEmbeddedSha256(release, selected)
+        // Resolve trusted SHA-256 checksum (GitHub asset digest, mayur-update.json, release notes, or .sha256)
+        val embeddedSha256 = GitHubReleaseParser.resolveEmbeddedSha256(release, selected)
+        val metadataSha256 = validatedMeta?.sha256
+        if (embeddedSha256 != null && metadataSha256 != null &&
+            !embeddedSha256.equals(metadataSha256, ignoreCase = true)
+        ) {
+            val msg = "APK checksum metadata is inconsistent. Download rejected for safety."
+            _summaryState.update {
+                it.copy(
+                    status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                    statusMessage = msg,
+                    errorKind = UpdateErrorKind.CHECKSUM_MISMATCH
+                )
+            }
+            _dialogState.value = AppUpdateDialogState.Error(
+                kind = UpdateErrorKind.CHECKSUM_MISMATCH,
+                title = "Verification Failed",
+                message = msg,
+                releaseForRetry = release
+            )
+            return ApkVerificationResult.Invalid(UpdateErrorKind.CHECKSUM_MISMATCH, msg)
+        }
+
+        var trustedSha256 = embeddedSha256 ?: metadataSha256
         if (trustedSha256 == null) {
             val checksumAsset = GitHubReleaseParser.findCompanionChecksumAsset(release, selected)
             if (checksumAsset != null) {
@@ -534,6 +763,14 @@ class AppUpdateManager(
                 expectedSizeBytes = selected.sizeBytes,
                 destinationFile = stagingFile
             ) { downloaded, total ->
+                _summaryState.update {
+                    it.copy(
+                        status = AppUpdateUiStatus.DOWNLOADING,
+                        downloadBytes = downloaded,
+                        downloadTotalBytes = total,
+                        statusMessage = "Downloading ${domain.branding.AppBranding.APP_NAME} v${release.versionName}…"
+                    )
+                }
                 _dialogState.value = AppUpdateDialogState.Downloading(
                     release = release,
                     asset = selected,
@@ -544,6 +781,14 @@ class AppUpdateManager(
             }
         } catch (ce: CancellationException) {
             stagingFile.delete()
+            _summaryState.update {
+                it.copy(
+                    status = if (it.isUpdateAvailable) AppUpdateUiStatus.UPDATE_AVAILABLE else AppUpdateUiStatus.IDLE,
+                    statusMessage = "Download cancelled.",
+                    downloadBytes = 0L,
+                    downloadTotalBytes = 0L
+                )
+            }
             _dialogState.value = AppUpdateDialogState.None
             throw ce
         }
@@ -555,6 +800,19 @@ class AppUpdateManager(
                     UpdateErrorKind.INVALID_APK -> "Invalid Update File"
                     else -> "Download Failed"
                 }
+                _summaryState.update {
+                    it.copy(
+                        status = if (transferResult.kind == UpdateErrorKind.INVALID_APK) {
+                            AppUpdateUiStatus.VERIFICATION_FAILED
+                        } else {
+                            AppUpdateUiStatus.NETWORK_ERROR
+                        },
+                        statusMessage = transferResult.message,
+                        errorKind = transferResult.kind,
+                        downloadBytes = 0L,
+                        downloadTotalBytes = 0L
+                    )
+                }
                 _dialogState.value = AppUpdateDialogState.Error(
                     kind = transferResult.kind,
                     title = dialogTitle,
@@ -565,6 +823,12 @@ class AppUpdateManager(
             }
 
             is ApkDownloadTransferResult.Downloaded -> {
+                _summaryState.update {
+                    it.copy(
+                        status = AppUpdateUiStatus.VERIFYING,
+                        statusMessage = "Verifying APK integrity and signing certificate…"
+                    )
+                }
                 _dialogState.value = AppUpdateDialogState.Verifying(
                     release = release,
                     statusText = "Verifying APK signature and checksum…"
@@ -584,6 +848,17 @@ class AppUpdateManager(
                     is ApkVerificationResult.Invalid -> {
                         transferResult.file.delete()
                         val (title, allowRetry) = errorDialogPresentationFor(verification.kind)
+                        _summaryState.update {
+                            it.copy(
+                                status = if (verification.kind == UpdateErrorKind.INCOMPLETE_DOWNLOAD) {
+                                    AppUpdateUiStatus.NETWORK_ERROR
+                                } else {
+                                    AppUpdateUiStatus.VERIFICATION_FAILED
+                                },
+                                statusMessage = verification.message,
+                                errorKind = verification.kind
+                            )
+                        }
                         _dialogState.value = AppUpdateDialogState.Error(
                             kind = verification.kind,
                             title = title,
@@ -600,6 +875,13 @@ class AppUpdateManager(
                         if (promotedFile == null) {
                             transferResult.file.delete()
                             val msg = "Unable to prepare the verified APK for installation. Please try again."
+                            _summaryState.update {
+                                it.copy(
+                                    status = AppUpdateUiStatus.VERIFICATION_FAILED,
+                                    statusMessage = msg,
+                                    errorKind = UpdateErrorKind.INSTALL_FAILED
+                                )
+                            }
                             _dialogState.value = AppUpdateDialogState.Error(
                                 kind = UpdateErrorKind.INSTALL_FAILED,
                                 title = "Installation Failed",
@@ -609,6 +891,14 @@ class AppUpdateManager(
                             return ApkVerificationResult.Invalid(UpdateErrorKind.INSTALL_FAILED, msg)
                         }
                         val promotedInfo = verification.info.copy(apkFile = promotedFile)
+                        _summaryState.update {
+                            it.copy(
+                                status = AppUpdateUiStatus.READY_TO_INSTALL,
+                                statusMessage = "Verified and ready to install v${release.versionName}",
+                                errorKind = null,
+                                verifiedApk = promotedInfo
+                            )
+                        }
                         _dialogState.value = AppUpdateDialogState.ReadyToInstall(
                             release = release,
                             verifiedApk = promotedInfo

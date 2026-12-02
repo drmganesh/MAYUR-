@@ -29,7 +29,7 @@ object GitHubReleaseUrlValidator {
     )
 
     /**
-     * Validates that the GitHub Releases API endpoint targets the official drmganesh/SONORA- repository.
+     * Validates that the GitHub Releases API endpoint targets the official drmganesh/MAYUR- repository.
      */
     fun isValidOfficialApiUrl(rawUrl: String?): Boolean {
         val parsed = SecureUrlValidator.parseSafeHttpUrl(rawUrl, allowHttp = false, allowPrivateHosts = false)
@@ -44,7 +44,7 @@ object GitHubReleaseUrlValidator {
     }
 
     /**
-     * Validates that a release's `html_url` belongs strictly to https://github.com/drmganesh/SONORA-/releases/...
+     * Validates that a release's `html_url` belongs strictly to https://github.com/drmganesh/MAYUR-/releases/...
      */
     fun isValidOfficialReleaseHtmlUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
@@ -56,6 +56,20 @@ object GitHubReleaseUrlValidator {
         return segments[0].equals(OFFICIAL_OWNER_LOWER, ignoreCase = true) &&
             segments[1].equals(OFFICIAL_REPO_LOWER, ignoreCase = true) &&
             segments[2].equals("releases", ignoreCase = true)
+    }
+
+    /**
+     * Validates that a web URL points strictly to https://github.com/drmganesh/MAYUR- or its releases.
+     */
+    fun isValidOfficialRepositoryWebUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val parsed = SecureUrlValidator.parseSafeHttpUrl(rawUrl, allowHttp = false, allowPrivateHosts = false)
+            ?: return false
+        if (!parsed.host.equals("github.com", ignoreCase = true)) return false
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        if (segments.size < 2) return false
+        return segments[0].equals(OFFICIAL_OWNER_LOWER, ignoreCase = true) &&
+            segments[1].equals(OFFICIAL_REPO_LOWER, ignoreCase = true)
     }
 
     /**

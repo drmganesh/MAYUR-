@@ -9,6 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -27,7 +30,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Comprehensive verification test suite covering all 11 required APK update verification scenarios:
+ * Comprehensive verification test suite covering all 12 required APK update verification scenarios:
  * 1. Valid APK signed with the same release key (real cryptographic APK Signature Scheme v2 & v3)
  * 2. Unsigned APK
  * 3. APK signed with a different key
@@ -39,7 +42,10 @@ import java.util.zip.ZipOutputStream
  * 9. Wrong package name
  * 10. Debug-to-release and release-to-debug signing mismatch
  * 11. Android 8 (API 26) through Android 16 (API 36) compatibility (minSdk, ABI, v2/v3 schemes)
+ * 12. MAYUR- repo config, mayur-update.json validation, multi-asset ABI selection, missing APK, and SHA-256 checks
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [36])
 class ApkUpdateVerificationSuiteTest {
 
     @get:Rule
@@ -593,9 +599,203 @@ class ApkUpdateVerificationSuiteTest {
             name = "app-release-unsigned.apk",
             sizeBytes = 10_000_000L,
             contentType = "application/vnd.android.package-archive",
-            downloadUrl = "https://github.com/drmganesh/SONORA-/releases/download/v1.4.5/app-release-unsigned.apk"
+            downloadUrl = "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/app-release-unsigned.apk"
         )
         assertFalse(GitHubReleaseParser.isApkAssetCandidate(unsignedCandidate))
+    }
+
+    // =========================================================================
+    // 12. drmganesh/MAYUR- repository config, mayur-update.json validation,
+    //     release with no APK, multiple APK assets, and incorrect SHA-256
+    // =========================================================================
+
+    @Test
+    fun scenario12_mayurRepoConfig_metadataValidation_multipleAssets_noApk_andBadSha256() {
+        // Official repository endpoints must strictly target drmganesh/MAYUR-
+        assertEquals("drmganesh", domain.update.SonoraGitHubUpdateConfig.REPOSITORY_OWNER)
+        assertEquals("MAYUR-", domain.update.SonoraGitHubUpdateConfig.REPOSITORY_NAME)
+        assertEquals(
+            "https://api.github.com/repos/drmganesh/MAYUR-/releases/latest",
+            domain.update.SonoraGitHubUpdateConfig.LATEST_RELEASE_API_URL
+        )
+        assertTrue(
+            domain.update.GitHubReleaseUrlValidator.isValidOfficialApiUrl(
+                "https://api.github.com/repos/drmganesh/MAYUR-/releases/latest"
+            )
+        )
+        assertFalse(
+            domain.update.GitHubReleaseUrlValidator.isValidOfficialApiUrl(
+                "https://api.github.com/repos/drmganesh/SONORA-/releases/latest"
+            )
+        )
+        assertTrue(
+            domain.update.GitHubReleaseUrlValidator.isValidOfficialRepositoryWebUrl(
+                "https://github.com/drmganesh/MAYUR-"
+            )
+        )
+        assertTrue(
+            domain.update.GitHubReleaseUrlValidator.isValidOfficialRepositoryWebUrl(
+                "https://github.com/drmganesh/MAYUR-/releases"
+            )
+        )
+
+        // Valid mayur-update.json
+        val validSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val validMetaJson = """
+            {
+              "versionName": "1.4.5",
+              "versionCode": 12,
+              "packageName": "$mayurPackageName",
+              "minimumSdk": 26,
+              "apkAssetName": "MAYUR-v1.4.5-arm64-v8a.apk",
+              "sha256": "$validSha",
+              "releaseNotes": "Smoother updates"
+            }
+        """.trimIndent()
+        val parsedMeta = GitHubReleaseParser.parseMayurUpdateMetadata(validMetaJson, mayurPackageName)
+        assertTrue(parsedMeta is domain.update.MayurUpdateMetadataResult.Valid)
+        val meta = (parsedMeta as domain.update.MayurUpdateMetadataResult.Valid).metadata
+        assertEquals(12L, meta.versionCode)
+        assertEquals("MAYUR-v1.4.5-arm64-v8a.apk", meta.apkAssetName)
+        assertEquals(validSha, meta.sha256)
+
+        // Wrong packageName in mayur-update.json -> PackageMismatch
+        val wrongPkgMeta = GitHubReleaseParser.parseMayurUpdateMetadata(
+            validMetaJson.replace(mayurPackageName, "com.impostor.music"),
+            mayurPackageName
+        )
+        assertTrue(wrongPkgMeta is domain.update.MayurUpdateMetadataResult.PackageMismatch)
+
+        // Invalid metadata: bad SHA-256, non-positive versionCode, malformed JSON, path traversal
+        assertTrue(
+            GitHubReleaseParser.parseMayurUpdateMetadata(
+                validMetaJson.replace(validSha, "not-a-sha256"),
+                mayurPackageName
+            ) is domain.update.MayurUpdateMetadataResult.Invalid
+        )
+        assertTrue(
+            GitHubReleaseParser.parseMayurUpdateMetadata(
+                validMetaJson.replace("12", "0"),
+                mayurPackageName
+            ) is domain.update.MayurUpdateMetadataResult.Invalid
+        )
+        assertTrue(
+            GitHubReleaseParser.parseMayurUpdateMetadata("{broken json", mayurPackageName)
+                is domain.update.MayurUpdateMetadataResult.Invalid
+        )
+        assertTrue(
+            GitHubReleaseParser.parseMayurUpdateMetadata(
+                validMetaJson.replace("MAYUR-v1.4.5-arm64-v8a.apk", "../evil.apk"),
+                mayurPackageName
+            ) is domain.update.MayurUpdateMetadataResult.Invalid
+        )
+
+        // Release with NO APK (only source ZIP, mapping.txt, and metadata)
+        val noApkRelease = requireNotNull(
+            GitHubReleaseParser.parseReleaseJson(
+                """
+                {
+                  "id": 7001,
+                  "tag_name": "v1.4.5",
+                  "name": "MAYUR v1.4.5",
+                  "body": "versionCode: 12",
+                  "draft": false,
+                  "prerelease": false,
+                  "html_url": "https://github.com/drmganesh/MAYUR-/releases/tag/v1.4.5",
+                  "assets": [
+                    {
+                      "id": 1,
+                      "name": "source-code.zip",
+                      "size": 10000,
+                      "content_type": "application/zip",
+                      "browser_download_url": "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/source-code.zip"
+                    },
+                    {
+                      "id": 2,
+                      "name": "mapping.txt",
+                      "size": 4000,
+                      "content_type": "text/plain",
+                      "browser_download_url": "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/mapping.txt"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        val noApkSelection = GitHubReleaseParser.selectCompatibleApkAsset(noApkRelease, listOf("arm64-v8a"))
+        assertTrue(noApkSelection is domain.update.AssetSelectionResult.NoCompatibleApk)
+        assertEquals(
+            "No compatible APK is available in this GitHub release.",
+            (noApkSelection as domain.update.AssetSelectionResult.NoCompatibleApk).message
+        )
+
+        // Multiple APK assets: preferred apkAssetName from mayur-update.json honored when ABI compatible
+        val multiApkRelease = requireNotNull(
+            GitHubReleaseParser.parseReleaseJson(
+                """
+                {
+                  "id": 7002,
+                  "tag_name": "v1.4.5",
+                  "name": "MAYUR v1.4.5",
+                  "body": "versionCode: 12",
+                  "draft": false,
+                  "prerelease": false,
+                  "html_url": "https://github.com/drmganesh/MAYUR-/releases/tag/v1.4.5",
+                  "assets": [
+                    {
+                      "id": 10,
+                      "name": "MAYUR-v1.4.5-armeabi-v7a.apk",
+                      "size": 20000000,
+                      "content_type": "application/vnd.android.package-archive",
+                      "browser_download_url": "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/MAYUR-v1.4.5-armeabi-v7a.apk"
+                    },
+                    {
+                      "id": 11,
+                      "name": "MAYUR-v1.4.5-arm64-v8a.apk",
+                      "size": 22000000,
+                      "content_type": "application/vnd.android.package-archive",
+                      "browser_download_url": "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/MAYUR-v1.4.5-arm64-v8a.apk"
+                    },
+                    {
+                      "id": 12,
+                      "name": "MAYUR-v1.4.5-universal.apk",
+                      "size": 30000000,
+                      "content_type": "application/vnd.android.package-archive",
+                      "browser_download_url": "https://github.com/drmganesh/MAYUR-/releases/download/v1.4.5/MAYUR-v1.4.5-universal.apk"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        val preferredChoice = GitHubReleaseParser.selectCompatibleApkAsset(
+            release = multiApkRelease,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a"),
+            preferredApkAssetName = "MAYUR-v1.4.5-arm64-v8a.apk"
+        ) as domain.update.AssetSelectionResult.Selected
+        assertEquals("MAYUR-v1.4.5-arm64-v8a.apk", preferredChoice.asset.name)
+
+        // Incorrect SHA-256 checksum rejected strictly even for a validly signed APK
+        val releaseKey = generateTestSigningIdentity("MAYUR Release Key")
+        val signedApk = signApkWithScheme(createUnsignedApkFile("bad_sha_test.apk"), releaseKey, useV3 = false)
+        val badShaVerifier = ApkPackageVerifier(
+            inspector = FakeInspector(
+                installed = InspectedPackageIdentity(mayurPackageName, 11L, "1.4.4", setOf(releaseKey.certSha256Hex), false),
+                archiveProvider = {
+                    InspectedPackageIdentity(mayurPackageName, 12L, "1.4.5", setOf(releaseKey.certSha256Hex), false, 26)
+                }
+            ),
+            deviceSdkInt = 35,
+            supportedAbis = listOf("arm64-v8a")
+        )
+        val badShaResult = badShaVerifier.verifyDownloadedApk(
+            apkFile = signedApk,
+            expectedSizeBytes = signedApk.length(),
+            expectedSha256Hex = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            fallbackInstalledPackageName = mayurPackageName,
+            fallbackInstalledVersionCode = 11L
+        ) as ApkVerificationResult.Invalid
+        assertEquals(UpdateErrorKind.CHECKSUM_MISMATCH, badShaResult.kind)
     }
 
     // =========================================================================

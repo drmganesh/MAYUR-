@@ -1670,7 +1670,18 @@ fun SonoraApp(
                         runCatching { unknownSourcesSettingsLauncher.launch(settingsIntent) }
                     }
                 },
-                onDismiss = { viewModel.dismissAppUpdateDialog() }
+                onDismiss = { viewModel.dismissAppUpdateDialog() },
+                onOpenUrl = { url ->
+                    if (domain.update.GitHubReleaseUrlValidator.isValidOfficialRepositoryWebUrl(url)) {
+                        runCatching {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(url)
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        }
+                    }
+                }
             )
 
             // One-time Post-Update Security Reminder (shown once after verified successful update)

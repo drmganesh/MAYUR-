@@ -103,7 +103,7 @@ class OkHttpApkBinaryDownloader(
                 val request = Request.Builder()
                     .url(currentUrl)
                     .header("Accept", "application/octet-stream")
-                    .header("User-Agent", "SONORA-Android-Updater")
+                    .header("User-Agent", "MAYUR-Android-Updater")
                     .get()
                     .build()
 
