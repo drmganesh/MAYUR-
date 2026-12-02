@@ -189,33 +189,21 @@ fun OnlineMusicScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
+                            Text(
+                                text = "Online Music",
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = titleFontSize,
+                                letterSpacing = (-0.6).sp,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp)
-                            ) {
-                                Text(
-                                    text = "Online Music",
-                                    fontFamily = OutfitFontFamily,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = titleFontSize,
-                                    letterSpacing = (-0.6).sp,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("online_music_title")
-                                )
-                                Text(
-                                    text = "Powered by NewPipe Extractor • Unified Audio Studio",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("online_music_subtitle")
-                                )
-                            }
+                                    .testTag("online_music_title")
+                            )
 
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -249,7 +237,7 @@ fun OnlineMusicScreen(
                     } else {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -284,18 +272,6 @@ fun OnlineMusicScreen(
                                     )
                                 }
                             }
-
-                            Text(
-                                text = "Powered by NewPipe Extractor • Unified Audio Studio",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("online_music_subtitle")
-                            )
 
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),

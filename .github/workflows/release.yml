@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v1.4.5)"
+        description: "Release tag (e.g. v1.4.6)"
         required: true
-        default: "v1.4.5"
+        default: "v1.4.6"
         type: string
       release_name:
         description: "Release title (optional)"
         required: false
-        default: "MAYUR v1.4.5 — Upgraded GitHub App Updater & Verified APK Signing"
+        default: "MAYUR v1.4.6 — Cleaner Online Music Header & Refined Layout"
         type: string
       draft:
         description: "Create as a Draft release"

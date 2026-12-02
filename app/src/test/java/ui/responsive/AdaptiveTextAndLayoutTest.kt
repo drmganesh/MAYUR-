@@ -299,21 +299,13 @@ class AdaptiveTextAndLayoutTest {
         }
 
         val titleNode = composeRule.onNodeWithTag("online_music_title").assertIsDisplayed()
-        val subtitleNode = composeRule.onNodeWithTag("online_music_subtitle").assertIsDisplayed()
+        composeRule.onNodeWithTag("online_music_subtitle").assertDoesNotExist()
         val regionNode = composeRule.onNodeWithTag("online_region_button").assertIsDisplayed()
         val qualityNode = composeRule.onNodeWithTag("online_quality_button").assertIsDisplayed()
         val refreshNode = composeRule.onNodeWithTag("online_refresh_discovery_button").assertIsDisplayed()
 
         // "Online Music" must NEVER stack into individual letters: verify lineCount == 1
         titleNode.assertSingleLineTextLayout("Online Music")
-        // Verify subtitle stays at most 2 lines (never a 10-line vertical column)
-        val subtitleResults = mutableListOf<TextLayoutResult>()
-        subtitleNode.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(subtitleResults)
-        assertTrue("Expected subtitle TextLayoutResult", subtitleResults.isNotEmpty())
-        assertTrue(
-            "Online Music subtitle wrapped into too many lines at $expectedScreenWidth: lineCount=${subtitleResults.first().lineCount}",
-            subtitleResults.first().lineCount <= 2
-        )
 
         val titleBounds = titleNode.getUnclippedBoundsInRoot()
         val regionBounds = regionNode.getUnclippedBoundsInRoot()
