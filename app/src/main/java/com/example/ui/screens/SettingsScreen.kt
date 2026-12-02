@@ -2,6 +2,13 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +41,7 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.BluetoothConnected
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -41,13 +50,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Downloading
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinearScale
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -71,6 +81,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,6 +89,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,10 +100,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -145,12 +160,15 @@ fun SettingsScreen(
     onOpenOnlineMusic: () -> Unit = {},
     onOpenOnlineLibrary: () -> Unit = {},
     onOpenPetWardrobe: () -> Unit = {},
+    onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalEditorialColors.current
     val context = LocalContext.current
     val userProfile by viewModel.userProfile.collectAsState()
+    val authSessionState by viewModel.authSessionState.collectAsState()
+    val analyticsConsentState by viewModel.analyticsConsentState.collectAsState()
 
     val homeThemeMode by viewModel.homeThemeMode.collectAsState()
     val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsState()
@@ -166,6 +184,10 @@ fun SettingsScreen(
     val dailyMixAnimationStyle by viewModel.dailyMixAnimationStyle.collectAsState()
     val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsState()
     val weatherFetchState by viewModel.weatherFetchState.collectAsState()
+    val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsState()
+    val pendingReturnFeature by viewModel.pendingReturnFeature.collectAsState()
+    val ambientMoviesSettings by viewModel.ambientMoviesSettings.collectAsState()
+    val activeMovieAmbientResolution by viewModel.activeMovieAmbientResolution.collectAsState()
 
     val gaplessEnabled by viewModel.gaplessEnabled.collectAsState()
     val crossfadeSeconds by viewModel.crossfadeSeconds.collectAsState()
@@ -216,9 +238,37 @@ fun SettingsScreen(
     var showOnlineMusicSettings by remember { mutableStateOf(false) }
     var showHomeAnimationSettings by remember { mutableStateOf(false) }
     var showAmbientEffectsSettings by remember { mutableStateOf(false) }
+    var showFestivalAtmosphereSettings by remember { mutableStateOf(false) }
+    var showAmbientMoviesSettings by remember { mutableStateOf(false) }
     var showPlayerAppearanceHub by remember { mutableStateOf(false) }
     var playerAppearanceHubInitialSection by remember { mutableStateOf(PlayerAppearanceSection.NOW_PLAYING) }
     var showSeekbarStyleScreen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(authSessionState.isSignedIn, pendingReturnFeature) {
+        val target = pendingReturnFeature ?: return@LaunchedEffect
+        if (!authSessionState.isSignedIn) return@LaunchedEffect
+        when (target) {
+            domain.auth.RestrictedFeature.VIRTUAL_PET -> {
+                showVirtualPetSettings = true
+                viewModel.consumePendingReturnFeature()
+            }
+            domain.auth.RestrictedFeature.AMBIENT_WEATHER -> {
+                showAmbientEffectsSettings = true
+                viewModel.consumePendingReturnFeature()
+            }
+            domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE -> {
+                showFestivalAtmosphereSettings = true
+                viewModel.consumePendingReturnFeature()
+            }
+            domain.auth.RestrictedFeature.SEEKBAR_CUSTOMIZATION -> {
+                showSeekbarStyleScreen = true
+                viewModel.consumePendingReturnFeature()
+            }
+            domain.auth.RestrictedFeature.ONLINE_AUDIO_DOWNLOAD -> {
+                viewModel.consumePendingReturnFeature()
+            }
+        }
+    }
     var showDynamicThemeSettings by remember { mutableStateOf(false) }
     var showInternalFolderManagement by remember { mutableStateOf(false) }
     var showInternalDownloadManager by remember { mutableStateOf(false) }
@@ -233,17 +283,8 @@ fun SettingsScreen(
     var listeningHistoryClearedNotice by remember { mutableStateOf(false) }
     var rescanRequested by remember { mutableStateOf(false) }
 
-    var appearanceExpanded by remember { mutableStateOf(true) }
-    var virtualPetExpanded by remember { mutableStateOf(true) }
-    var playbackExpanded by remember { mutableStateOf(true) }
-    var audioExpanded by remember { mutableStateOf(true) }
-    var libraryExpanded by remember { mutableStateOf(true) }
-    var onlineExpanded by remember { mutableStateOf(true) }
-    var onlineVideoExpanded by remember { mutableStateOf(true) }
-    var storageCacheExpanded by remember { mutableStateOf(true) }
-    var downloadsExpanded by remember { mutableStateOf(true) }
-    var notificationsExpanded by remember { mutableStateOf(true) }
-    var aboutExpanded by remember { mutableStateOf(true) }
+    val expandedSections by viewModel.expandedSettingsSections.collectAsState()
+    val listState = rememberLazyListState()
     val installedAppVersion = rememberInstalledAppVersion()
     val appUpdateSummary by viewModel.appUpdateSummaryState.collectAsState()
     val motionState = LocalEffectiveMotionState.current
@@ -310,29 +351,30 @@ fun SettingsScreen(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("settings_lazy_column"),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // 0. PROFILE (Local User Profile)
-                item {
+                item(key = "settings_section_profile") {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = colors.surface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(4.dp, RoundedCornerShape(24.dp), ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
-                            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                            .clip(RoundedCornerShape(24.dp))
+                            .shadow(3.dp, RoundedCornerShape(20.dp), ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
+                            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable { showProfileSettings = true }
                             .testTag("settings_profile_row")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             UserProfileAvatar(
@@ -380,14 +422,69 @@ fun SettingsScreen(
                     }
                 }
 
-                // 1. APPEARANCE
-                item {
+                // 0b. ACCOUNT & PRIVACY (Free Firebase Auth, Guest Mode & Optional Analytics Consent)
+                item(key = "settings_section_account_privacy") {
+                    val accountStatusSubtitle = if (authSessionState.isSignedIn) {
+                        "${authSessionState.provider.displayLabel} • ${authSessionState.email ?: "Signed in"}"
+                    } else {
+                        "Guest Mode • Unlimited online music & video"
+                    }
                     ExpandableSettingsSection(
+                        sectionKey = "account_privacy",
+                        icon = Icons.Rounded.VerifiedUser,
+                        title = "ACCOUNT & PRIVACY",
+                        subtitle = if (authSessionState.isSignedIn) "Signed in" else "Guest Mode",
+                        expanded = "account_privacy" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("account_privacy") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
+                    ) {
+                        SettingsLinkRow(
+                            icon = Icons.Rounded.VerifiedUser,
+                            title = if (authSessionState.isSignedIn) "Account & Sign-In" else "Sign In or Create Account",
+                            subtitle = accountStatusSubtitle,
+                            colors = colors,
+                            modifier = Modifier.testTag("settings_account_access_row"),
+                            onClick = {
+                                onOpenAuth(
+                                    if (authSessionState.isSignedIn) {
+                                        domain.auth.AuthScreenMode.ACCOUNT_MANAGEMENT
+                                    } else {
+                                        domain.auth.AuthScreenMode.SIGN_IN
+                                    }
+                                )
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        SettingsSwitchRow(
+                            title = "Optional App Analytics",
+                            subtitle = "Share anonymous app usage counts (never personal info, emails, history, or ad tracking). You can turn this off anytime.",
+                            checked = analyticsConsentState == data.preferences.AnalyticsConsentState.GRANTED,
+                            onCheckedChange = { enabled ->
+                                viewModel.setAnalyticsConsent(
+                                    if (enabled) data.preferences.AnalyticsConsentState.GRANTED
+                                    else data.preferences.AnalyticsConsentState.DENIED
+                                )
+                            },
+                            colors = colors,
+                            switchModifier = Modifier.testTag("settings_analytics_consent_switch")
+                        )
+                    }
+                }
+
+                // 1. APPEARANCE
+                item(key = "settings_section_appearance") {
+                    ExpandableSettingsSection(
+                        sectionKey = "appearance",
+                        icon = Icons.Rounded.Palette,
                         title = "APPEARANCE",
                         subtitle = homeThemeMode.displayName,
-                        expanded = appearanceExpanded,
-                        onToggle = { appearanceExpanded = !appearanceExpanded },
-                        colors = colors
+                        expanded = "appearance" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("appearance") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         Text(
                             text = "App Theme Palette (9 Themes)",
@@ -622,47 +719,104 @@ fun SettingsScreen(
                             onClick = { showHomeAnimationSettings = true }
                         )
 
-                        val ambientSubtitle = when (weatherAmbientSettings.mode) {
-                            domain.weather.WeatherEffectMode.OFF ->
-                                "Off • Weather-synced Odisha atmosphere"
-                            domain.weather.WeatherEffectMode.MANUAL ->
-                                "Manual • ${weatherAmbientSettings.manualPreset.label} (Simulated)"
-                            domain.weather.WeatherEffectMode.AUTOMATIC -> {
-                                val snap = weatherFetchState.latestSnapshot
-                                val town = weatherAmbientSettings.selectedLocation.townName
-                                if (snap != null) {
-                                    "Auto • $town • ${snap.temperatureC.toInt()}°C ${snap.conditionLabel}"
-                                } else {
-                                    "Auto • $town • Open-Meteo weather"
+                        val weatherRequiresSignIn = !authSessionState.isSignedIn
+                        val ambientSubtitle = if (weatherRequiresSignIn) {
+                            "Off • Sign in required"
+                        } else {
+                            when (weatherAmbientSettings.mode) {
+                                domain.weather.WeatherEffectMode.OFF ->
+                                    "Off • Weather-synced Odisha atmosphere"
+                                domain.weather.WeatherEffectMode.MANUAL ->
+                                    "Manual • ${weatherAmbientSettings.manualPreset.label} (Simulated)"
+                                domain.weather.WeatherEffectMode.AUTOMATIC -> {
+                                    val snap = weatherFetchState.latestSnapshot
+                                    val town = weatherAmbientSettings.selectedLocation.townName
+                                    if (snap != null) {
+                                        "Auto • $town • ${snap.temperatureC.toInt()}°C ${snap.conditionLabel}"
+                                    } else {
+                                        "Auto • $town • Open-Meteo weather"
+                                    }
                                 }
                             }
                         }
-                        val ambientIcon = when (weatherAmbientSettings.mode) {
-                            domain.weather.WeatherEffectMode.OFF -> Icons.Rounded.CloudQueue
-                            domain.weather.WeatherEffectMode.MANUAL ->
-                                ui.components.atmosphereIconForPrimary(
-                                    domain.weather.WeatherAtmosphereEngine.resolvePlan(
-                                        settings = weatherAmbientSettings,
-                                        snapshot = null,
-                                        surfaceRole = domain.weather.WeatherSurfaceRole.SettingsPreview
-                                    ).primary
-                                )
-                            domain.weather.WeatherEffectMode.AUTOMATIC -> {
-                                val snap = weatherFetchState.latestSnapshot
-                                if (snap != null) {
-                                    ui.components.weatherIconForCode(snap.weatherCode, snap.isDay)
-                                } else {
-                                    Icons.Rounded.WbSunny
+                        val ambientIcon = if (weatherRequiresSignIn) {
+                            Icons.Rounded.CloudQueue
+                        } else {
+                            when (weatherAmbientSettings.mode) {
+                                domain.weather.WeatherEffectMode.OFF -> Icons.Rounded.CloudQueue
+                                domain.weather.WeatherEffectMode.MANUAL ->
+                                    ui.components.atmosphereIconForPrimary(
+                                        domain.weather.WeatherAtmosphereEngine.resolvePlan(
+                                            settings = weatherAmbientSettings,
+                                            snapshot = null,
+                                            surfaceRole = domain.weather.WeatherSurfaceRole.SettingsPreview
+                                        ).primary
+                                    )
+                                domain.weather.WeatherEffectMode.AUTOMATIC -> {
+                                    val snap = weatherFetchState.latestSnapshot
+                                    if (snap != null) {
+                                        ui.components.weatherIconForCode(snap.weatherCode, snap.isDay)
+                                    } else {
+                                        Icons.Rounded.WbSunny
+                                    }
                                 }
                             }
                         }
                         SettingsLinkRow(
                             icon = ambientIcon,
-                            title = "Ambient Effects",
+                            title = "Ambient Weather Mode",
                             subtitle = ambientSubtitle,
                             colors = colors,
+                            requiresSignIn = weatherRequiresSignIn,
                             modifier = Modifier.testTag("settings_ambient_effects_row"),
-                            onClick = { showAmbientEffectsSettings = true }
+                            onClick = {
+                                if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) {
+                                    showAmbientEffectsSettings = true
+                                }
+                            }
+                        )
+
+                        val festivalRequiresSignIn = !authSessionState.isSignedIn
+                        val festivalSubtitle = when {
+                            festivalRequiresSignIn -> "Off • Sign in required"
+                            !festivalAtmosphereSettings.enabled -> "Off • Pan-India Hindu festival effects"
+                            else -> "On • ${festivalAtmosphereSettings.regionMode.label}"
+                        }
+                        SettingsLinkRow(
+                            icon = Icons.Rounded.Celebration,
+                            title = "Festival Atmosphere",
+                            subtitle = festivalSubtitle,
+                            colors = colors,
+                            requiresSignIn = festivalRequiresSignIn,
+                            modifier = Modifier.testTag("settings_festival_atmosphere_row"),
+                            onClick = {
+                                if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE)) {
+                                    showFestivalAtmosphereSettings = true
+                                }
+                            }
+                        )
+
+                        val ambientMoviesSubtitle = when {
+                            activeMovieAmbientResolution.isEffectActive && activeMovieAmbientResolution.activeEvent != null ->
+                                "Active Today • ${activeMovieAmbientResolution.activeEvent!!.movie.title} (IST)"
+                            ambientMoviesSettings.enabled && activeMovieAmbientResolution.nextScheduledMappedRelease != null -> {
+                                val next = activeMovieAmbientResolution.nextScheduledMappedRelease!!
+                                "On • Next: ${next.movie.title} (${next.effectiveReleaseDate})"
+                            }
+                            ambientMoviesSettings.enabled ->
+                                "On • Region IN theatrical releases (Asia/Kolkata)"
+                            ambientMoviesSettings.connectionStatus == domain.movies.TmdbConnectionStatus.NOT_CONFIGURED ->
+                                "Off • Configure TMDB API key for India theatrical effects"
+                            else ->
+                                "Off • ${ambientMoviesSettings.connectionStatus.displayLabel}"
+                        }
+                        SettingsLinkRow(
+                            icon = Icons.Rounded.Movie,
+                            title = "Ambient Movies",
+                            subtitle = ambientMoviesSubtitle,
+                            colors = colors,
+                            modifier = Modifier.testTag("settings_ambient_movies_row"),
+                            onClick = { showAmbientMoviesSettings = true }
                         )
 
                         SettingsLinkRow(
@@ -685,11 +839,18 @@ fun SettingsScreen(
                             }
                         )
 
+                        val seekbarRequiresSignIn = !authSessionState.isSignedIn
                         SettingsLinkRow(
                             icon = Icons.Rounded.LinearScale,
                             title = "Seekbar Style",
-                            subtitle = "${seekbarStyle.displayName} • 10 styles",
+                            subtitle = if (seekbarRequiresSignIn) {
+                                "${seekbarStyle.displayName} (Default) • Sign in for custom styles"
+                            } else {
+                                "${seekbarStyle.displayName} • 10 styles"
+                            },
                             colors = colors,
+                            requiresSignIn = seekbarRequiresSignIn,
+                            modifier = Modifier.testTag("settings_seekbar_style_row"),
                             onClick = { showSeekbarStyleScreen = true }
                         )
 
@@ -916,32 +1077,49 @@ fun SettingsScreen(
 
                 // VIRTUAL PET
                 item(key = "settings_virtual_pet_section") {
+                    val petRequiresSignIn = !authSessionState.isSignedIn
+                    val petSubtitle = if (petRequiresSignIn) {
+                        "Disabled • Sign in required"
+                    } else {
+                        virtualPetSettings.summarySubtitle()
+                    }
                     ExpandableSettingsSection(
+                        sectionKey = "virtual_pet",
+                        icon = Icons.Rounded.AutoAwesome,
                         title = "VIRTUAL PET",
-                        subtitle = virtualPetSettings.summarySubtitle(),
-                        expanded = virtualPetExpanded,
-                        onToggle = { virtualPetExpanded = !virtualPetExpanded },
-                        colors = colors
+                        subtitle = petSubtitle,
+                        expanded = "virtual_pet" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("virtual_pet") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.AutoAwesome,
                             title = "Mayur",
-                            subtitle = virtualPetSettings.summarySubtitle(),
+                            subtitle = petSubtitle,
                             colors = colors,
+                            requiresSignIn = petRequiresSignIn,
                             modifier = Modifier.testTag("settings_virtual_pet_mayur_row"),
-                            onClick = { showVirtualPetSettings = true }
+                            onClick = {
+                                if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.VIRTUAL_PET)) {
+                                    showVirtualPetSettings = true
+                                }
+                            }
                         )
                     }
                 }
 
                 // 2. PLAYBACK
-                item {
+                item(key = "settings_section_playback") {
                     ExpandableSettingsSection(
+                        sectionKey = "playback",
+                        icon = Icons.Rounded.PlayCircleOutline,
                         title = "PLAYBACK",
                         subtitle = "${String.format(Locale.US, "%.2fx", playbackSpeed)} • ${if (crossfadeSeconds == 0) "No crossfade" else "${crossfadeSeconds}s crossfade"}",
-                        expanded = playbackExpanded,
-                        onToggle = { playbackExpanded = !playbackExpanded },
-                        colors = colors
+                        expanded = "playback" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("playback") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1076,13 +1254,16 @@ fun SettingsScreen(
                 }
 
                 // 3. AUDIO
-                item {
+                item(key = "settings_section_audio") {
                     ExpandableSettingsSection(
+                        sectionKey = "audio",
+                        icon = Icons.Rounded.GraphicEq,
                         title = "AUDIO",
                         subtitle = if (eqSettings.isEnabled) "15-Band EQ Active" else "EQ Bypassed",
-                        expanded = audioExpanded,
-                        onToggle = { audioExpanded = !audioExpanded },
-                        colors = colors
+                        expanded = "audio" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("audio") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.GraphicEq,
@@ -1151,7 +1332,7 @@ fun SettingsScreen(
                 }
 
                 // 4. LIBRARY
-                item {
+                item(key = "settings_section_library") {
                     val folderSummary = remember(folderFilterSettings) {
                         if (folderFilterSettings.whitelistEnabled) {
                             "Whitelist Active (${folderFilterSettings.whitelistedFolders.size}) • ${folderFilterSettings.blacklistedFolders.size} hidden"
@@ -1162,11 +1343,14 @@ fun SettingsScreen(
                         }
                     }
                     ExpandableSettingsSection(
+                        sectionKey = "library",
+                        icon = Icons.Rounded.FolderSpecial,
                         title = "LIBRARY",
                         subtitle = "${allSongs.size} active tracks",
-                        expanded = libraryExpanded,
-                        onToggle = { libraryExpanded = !libraryExpanded },
-                        colors = colors
+                        expanded = "library" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("library") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.FolderSpecial,
@@ -1212,7 +1396,7 @@ fun SettingsScreen(
                 }
 
                 // 5. ONLINE MUSIC (Region, Streaming Services, Discovery & Online Library)
-                item {
+                item(key = "settings_section_online_music") {
                     val countryName = domain.online.OnlineRegionCatalog.supportedCountries
                         .firstOrNull { it.code.equals(onlineContentCountry, ignoreCase = true) }
                         ?.name ?: onlineContentCountry
@@ -1221,11 +1405,14 @@ fun SettingsScreen(
                         ?.name ?: onlineContentLanguage
                     val providerName = selectedOnlineProvider?.displayName ?: "YT Music"
                     ExpandableSettingsSection(
+                        sectionKey = "online_music",
+                        icon = Icons.Rounded.CloudQueue,
                         title = "ONLINE MUSIC",
                         subtitle = "$providerName • ${onlineContentCountry.uppercase()} • ${onlineContentLanguage.uppercase()}",
-                        expanded = onlineExpanded,
-                        onToggle = { onlineExpanded = !onlineExpanded },
-                        colors = colors
+                        expanded = "online_music" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("online_music") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.CloudQueue,
@@ -1247,13 +1434,16 @@ fun SettingsScreen(
                 }
 
                 // 5b. ONLINE VIDEO
-                item {
+                item(key = "settings_section_online_video") {
                     ExpandableSettingsSection(
+                        sectionKey = "online_video",
+                        icon = Icons.Rounded.Movie,
                         title = "ONLINE VIDEO",
                         subtitle = "${if (videoExperienceSettings.autoPipEnabled) "Auto PiP" else "PiP Off"} • ${if (videoExperienceSettings.autoVideoQualityEnabled) "Auto Quality" else "Manual Quality"} • ${videoGestureSettings.defaultAspectRatio.shortLabel}",
-                        expanded = onlineVideoExpanded,
-                        onToggle = { onlineVideoExpanded = !onlineVideoExpanded },
-                        colors = colors
+                        expanded = "online_video" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("online_video") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.Tune,
@@ -1275,16 +1465,19 @@ fun SettingsScreen(
                 }
 
                 // 5c. STORAGE & CACHE
-                item {
+                item(key = "settings_section_storage_cache") {
                     val musicUsed = formatCacheSize(cacheStorageSnapshot.musicCacheBytes)
                     val videoUsed = formatCacheSize(cacheStorageSnapshot.totalVideoAndShortsBytes)
                     val musicLimit = formatCacheLimitLabel(cacheSettings.clampedMusicLimitBytes)
                     ExpandableSettingsSection(
+                        sectionKey = "storage_cache",
+                        icon = Icons.Rounded.SdStorage,
                         title = "STORAGE & CACHE",
                         subtitle = "Music $musicUsed / $musicLimit • Video $videoUsed",
-                        expanded = storageCacheExpanded,
-                        onToggle = { storageCacheExpanded = !storageCacheExpanded },
-                        colors = colors
+                        expanded = "storage_cache" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("storage_cache") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.SdStorage,
@@ -1298,14 +1491,17 @@ fun SettingsScreen(
                 }
 
                 // 6. DOWNLOADS
-                item {
+                item(key = "settings_section_downloads") {
                     val usedSpaceText = formatByteCount(downloadStorageSummary.totalBytes).ifEmpty { "0 MB" }
                     ExpandableSettingsSection(
+                        sectionKey = "downloads",
+                        icon = Icons.Rounded.Downloading,
                         title = "DOWNLOADS",
                         subtitle = "${downloadStorageSummary.trackCount} tracks • $usedSpaceText",
-                        expanded = downloadsExpanded,
-                        onToggle = { downloadsExpanded = !downloadsExpanded },
-                        colors = colors
+                        expanded = "downloads" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("downloads") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsLinkRow(
                             icon = Icons.Rounded.FolderOpen,
@@ -1353,13 +1549,16 @@ fun SettingsScreen(
                 }
 
                 // 7. NOTIFICATIONS
-                item {
+                item(key = "settings_section_notifications") {
                     ExpandableSettingsSection(
+                        sectionKey = "notifications",
+                        icon = Icons.Rounded.Notifications,
                         title = "NOTIFICATIONS",
                         subtitle = if (showLockScreenControls) "Lock-screen enabled" else "Private lock-screen",
-                        expanded = notificationsExpanded,
-                        onToggle = { notificationsExpanded = !notificationsExpanded },
-                        colors = colors
+                        expanded = "notifications" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("notifications") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
                     ) {
                         SettingsSwitchRow(
                             title = "Lock-Screen Media Controls",
@@ -1402,13 +1601,13 @@ fun SettingsScreen(
                     }
                 }
 
-                // 8. ABOUT
-                item {
-                    ExpandableSettingsSection(
+                // 8. ABOUT (Permanently Expanded — Never Collapsible)
+                item(key = "settings_section_about") {
+                    AlwaysExpandedSettingsSection(
+                        sectionKey = "about",
+                        icon = Icons.Rounded.Info,
                         title = "ABOUT",
                         subtitle = "${installedAppVersion.compactLabel} • Dr. M. GANESWAR",
-                        expanded = aboutExpanded,
-                        onToggle = { aboutExpanded = !aboutExpanded },
                         colors = colors
                     ) {
                         SettingsAboutContent(
@@ -1507,12 +1706,15 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "${domain.branding.AppBranding.APP_NAME} collects zero telemetry, uses no advertising or tracking SDKs, never accesses GPS or device identifiers, and stores your profile name, avatar, library, playlists, listening analytics, and equalizer settings locally on your device only.\n\n" +
-                        "Optional third-party network requests occur only when you use online features:\n" +
+                    text = "${domain.branding.AppBranding.APP_NAME} stores your offline library, local playlists, favorites, profile photo, listening analytics, MAYUR pet progress, and equalizer settings privately on your device only. Advertising IDs and ad personalization are disabled.\n\n" +
+                        "Optional network services occur only when you use online features or choose to enable them:\n" +
+                        "• Account Sign-In (Optional): Free Email/Password or Google Sign-In via Firebase Authentication. Offline music and Guest Mode work without an account, and local data is never uploaded.\n" +
+                        "• Optional App Analytics: Off by default until enabled in Settings → Account & Privacy. Records only non-identifying feature counts with zero personal details or ad tracking.\n" +
                         "• Online Music, Video & Shorts: Direct HTTPS queries via NewPipe Extractor to YouTube / SoundCloud.\n" +
                         "• Synced Lyrics: Track title & artist lookup via LRCLIB (lrclib.net).\n" +
                         "• Weather Atmosphere: Optional manual town name lookup via Open-Meteo (no GPS).\n" +
                         "• Festival Calendar Sync: Public Indian festival JSON via jsDelivr CDN.\n" +
+                        "• Ambient Movies: Optional India (region IN) theatrical release lookup via official TMDB API using your own API key encrypted with Android Keystore (no GPS/location).\n" +
                         "• App Updates: Checks official public GitHub Releases at github.com/drmganesh/SONORA- over HTTPS (no personal or device IDs sent).\n" +
                         "• Optional YouTube Account Actions: Only if you explicitly connect OAuth; tokens are encrypted via Android Keystore.",
                     fontFamily = PlusJakartaFontFamily,
@@ -1671,6 +1873,28 @@ fun SettingsScreen(
             ui.settings.AmbientEffectsSettingsScreen(
                 viewModel = viewModel,
                 onBack = { showAmbientEffectsSettings = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showFestivalAtmosphereSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.settings.FestivalSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showFestivalAtmosphereSettings = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAmbientMoviesSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.settings.AmbientMoviesSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showAmbientMoviesSettings = false }
             )
         }
 
@@ -1960,63 +2184,246 @@ fun SettingsScreen(
 
 @Composable
 private fun ExpandableSettingsSection(
+    sectionKey: String,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     expanded: Boolean,
     onToggle: () -> Unit,
     colors: EditorialColors,
+    reduceAnimations: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val animDuration = if (reduceAnimations) 0 else 210
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = animDuration, easing = FastOutSlowInEasing),
+        label = "settings_section_arrow_$sectionKey"
+    )
+    val borderColor = if (expanded) colors.accentStrong.copy(alpha = 0.36f) else colors.cardBorder
+
+    val headerClipShape = if (expanded) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    } else {
+        cardShape
+    }
+
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = cardShape,
         color = colors.surface,
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(4.dp, RoundedCornerShape(24.dp), ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
-            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+            .shadow(
+                elevation = if (expanded) 4.dp else 2.dp,
+                shape = cardShape,
+                ambientColor = colors.shadowColor,
+                spotColor = colors.shadowColor
+            )
+            .border(0.75.dp, borderColor, cardShape)
+            .testTag("settings_section_card_$sectionKey")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggle() }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .heightIn(min = 58.dp)
+                    .clip(headerClipShape)
+                    .clickable(onClick = onToggle)
+                    .semantics {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }
+                    .testTag("settings_section_header_$sectionKey")
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        letterSpacing = 1.2.sp,
-                        color = colors.accentStrong
-                    )
-                    Text(
-                        text = subtitle,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.sp,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(
+                            color = if (expanded) colors.accentPill else colors.surfaceTinted,
+                            shape = RoundedCornerShape(11.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (expanded) colors.onAccentPill else colors.accentStrong,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    tint = colors.textSecondary
-                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontFamily = OutfitFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 0.5.sp,
+                        color = if (expanded) colors.accentStrong else colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = subtitle,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.size(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                        tint = if (expanded) colors.accentStrong else colors.textSecondary,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { rotationZ = arrowRotation }
+                    )
+                }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(
+                    animationSpec = tween(durationMillis = animDuration, easing = FastOutSlowInEasing),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(animationSpec = tween(durationMillis = animDuration)),
+                exit = shrinkVertically(
+                    animationSpec = tween(durationMillis = animDuration, easing = FastOutSlowInEasing),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(animationSpec = tween(durationMillis = if (reduceAnimations) 0 else 150))
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                    content = content
-                )
+                        .testTag("settings_section_content_$sectionKey")
+                ) {
+                    HorizontalDivider(
+                        color = colors.cardBorder.copy(alpha = 0.65f),
+                        thickness = 0.75.dp,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                        content = content
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlwaysExpandedSettingsSection(
+    sectionKey: String,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    colors: EditorialColors,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = cardShape,
+        color = colors.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 4.dp,
+                shape = cardShape,
+                ambientColor = colors.shadowColor,
+                spotColor = colors.shadowColor
+            )
+            .border(0.75.dp, colors.cardBorder, cardShape)
+            .testTag("settings_section_${sectionKey}_static")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .testTag("settings_section_header_$sectionKey")
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(
+                            color = colors.accentPill,
+                            shape = RoundedCornerShape(11.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.onAccentPill,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontFamily = OutfitFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 0.5.sp,
+                        color = colors.accentStrong,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = subtitle,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.65f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_section_content_$sectionKey")
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                content = content
+            )
         }
     }
 }
@@ -2070,6 +2477,7 @@ private fun SettingsLinkRow(
     title: String,
     subtitle: String,
     colors: EditorialColors,
+    requiresSignIn: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -2106,6 +2514,33 @@ private fun SettingsLinkRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (requiresSignIn) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colors.accentPill.copy(alpha = 0.65f),
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Sign in required",
+                        tint = colors.onAccentPill,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "Sign in",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp,
+                        color = colors.onAccentPill
+                    )
+                }
+            }
         }
         Icon(Icons.Rounded.ChevronRight, contentDescription = "Open $title", tint = colors.textMuted)
     }

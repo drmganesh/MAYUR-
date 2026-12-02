@@ -73,7 +73,7 @@ enum class WeatherEffectMode(val id: String, val label: String, val subtitle: St
     OFF("off", "Off", "Disable all weather ambient effects");
 
     companion object {
-        val DEFAULT = AUTOMATIC
+        val DEFAULT = OFF
         fun fromId(raw: String?): WeatherEffectMode =
             entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: DEFAULT
     }

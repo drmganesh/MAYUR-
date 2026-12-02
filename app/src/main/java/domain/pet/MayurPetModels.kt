@@ -79,7 +79,7 @@ enum class MayurAnimationQuality(
  */
 @Immutable
 data class MayurPetSettings(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val touchReactionsEnabled: Boolean = true,
     val musicDancingEnabled: Boolean = true,
     val danceIntensity: MayurDanceIntensity = MayurDanceIntensity.DEFAULT,

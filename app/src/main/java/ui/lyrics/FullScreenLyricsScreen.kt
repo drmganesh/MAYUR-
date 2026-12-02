@@ -461,6 +461,9 @@ fun FullScreenLyricsContent(
             val latestPlayNext by androidx.compose.runtime.rememberUpdatedState(onPlayNext)
             val latestPlayPrev by androidx.compose.runtime.rememberUpdatedState(onPlayPrevious)
             val latestMotion by androidx.compose.runtime.rememberUpdatedState(motionState)
+            val latestHeaderSwipeThresholdPx by androidx.compose.runtime.rememberUpdatedState(headerSwipeThresholdPx)
+            val latestHeaderVelocityThresholdPx by androidx.compose.runtime.rememberUpdatedState(headerVelocityThresholdPx)
+            val latestHeaderMaxDragPx by androidx.compose.runtime.rememberUpdatedState(headerMaxDragPx)
 
             Row(
                 modifier = Modifier
@@ -469,9 +472,9 @@ fun FullScreenLyricsContent(
                     .graphicsLayer {
                         translationX = headerVisualOffsetX
                     }
-                    .pointerInput(headerSwipeThresholdPx, headerVelocityThresholdPx) {
+                    .pointerInput(Unit) {
                         var dragX = 0f
-                        var tracker: androidx.compose.ui.input.pointer.util.VelocityTracker? = null
+                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         fun settleHeader(velX: Float = 0f) {
                             val startX = headerVisualOffsetX
                             if (startX == 0f) return
@@ -480,15 +483,13 @@ fun FullScreenLyricsContent(
                                 headerVisualOffsetX = 0f
                                 return
                             }
+                            val settleSpec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotion)
                             headerSettleJob = scope.launch {
                                 androidx.compose.animation.core.animate(
                                     initialValue = startX,
                                     targetValue = 0f,
-                                    initialVelocity = velX.coerceIn(-900f, 900f),
-                                    animationSpec = androidx.compose.animation.core.spring(
-                                        dampingRatio = 0.80f,
-                                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-                                    )
+                                    initialVelocity = velX.coerceIn(-1200f, 1200f),
+                                    animationSpec = settleSpec
                                 ) { value, _ ->
                                     headerVisualOffsetX = value
                                 }
@@ -500,31 +501,33 @@ fun FullScreenLyricsContent(
                                 headerSettleJob?.cancel()
                                 headerSettleJob = null
                                 dragX = 0f
-                                tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                                tracker.resetTracking()
                             },
                             onDragCancel = {
                                 dragX = 0f
-                                tracker = null
                                 settleHeader()
                             },
                             onDragEnd = {
-                                val velX = tracker?.calculateVelocity()?.x ?: 0f
-                                val triggered = abs(dragX) >= headerSwipeThresholdPx ||
-                                    (abs(velX) >= headerVelocityThresholdPx && abs(dragX) >= headerSwipeThresholdPx * 0.35f)
+                                val velX = tracker.calculateVelocity().x
+                                val threshold = latestHeaderSwipeThresholdPx
+                                val triggered = abs(dragX) >= threshold ||
+                                    (abs(velX) >= latestHeaderVelocityThresholdPx && abs(dragX) >= threshold * 0.35f)
                                 if (triggered) {
                                     performHaptic(HapticFeedbackType.TextHandleMove)
-                                    val isNext = if (abs(dragX) > headerSwipeThresholdPx * 0.45f) dragX < 0f else velX < 0f
+                                    val isNext = if (abs(dragX) > threshold * 0.45f) dragX < 0f else velX < 0f
                                     if (isNext) latestPlayNext() else latestPlayPrev()
                                 }
                                 dragX = 0f
-                                tracker = null
-                                settleHeader(velX * 0.2f)
+                                settleHeader(velX * 0.22f)
                             },
                             onHorizontalDrag = { change, delta ->
                                 change.consume()
                                 dragX += delta
-                                tracker?.addPosition(change.uptimeMillis, change.position)
-                                headerVisualOffsetX = ui.motion.MiniPlayerGestureMath.dampedOffset(dragX, headerMaxDragPx)
+                                tracker.addPosition(
+                                    change.uptimeMillis,
+                                    androidx.compose.ui.geometry.Offset(dragX, 0f)
+                                )
+                                headerVisualOffsetX = ui.motion.MiniPlayerGestureMath.dampedOffset(dragX, latestHeaderMaxDragPx)
                             }
                         )
                     },

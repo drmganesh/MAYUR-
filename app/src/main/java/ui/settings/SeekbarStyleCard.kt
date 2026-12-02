@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +54,7 @@ import ui.theme.LocalReduceAnimations
 fun SeekbarStyleCard(
     style: SeekbarStyle,
     isSelected: Boolean,
+    isLockedForGuest: Boolean = false,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -132,6 +134,31 @@ fun SeekbarStyleCard(
                         tint = colors.accentStrong,
                         modifier = Modifier.size(22.dp)
                     )
+                } else if (isLockedForGuest) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.accentPill.copy(alpha = 0.65f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Sign in required",
+                                tint = colors.onAccentPill,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Sign in",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.5.sp,
+                                color = colors.onAccentPill
+                            )
+                        }
+                    }
                 } else {
                     Box(
                         modifier = Modifier

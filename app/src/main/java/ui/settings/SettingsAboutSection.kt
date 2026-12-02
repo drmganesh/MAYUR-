@@ -210,6 +210,11 @@ fun SettingsAboutContent(
         // Preserved Privacy Policy & Open-Source Libraries links
         linksContent()
 
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Required TMDB Attribution & Official Logo (non-commercial use; no endorsement claimed)
+        TmdbAttributionCard(colors = colors)
+
         Spacer(modifier = Modifier.height(10.dp))
         HorizontalDivider(color = colors.cardBorder)
         Spacer(modifier = Modifier.height(12.dp))
@@ -527,3 +532,89 @@ private fun DeveloperPortraitFallback(
         )
     }
 }
+
+/**
+ * Required TMDB attribution and approved-palette brand mark displayed in MAYUR's About/Credits section.
+ * Explicitly states that MAYUR uses the TMDB API but is not endorsed or certified by TMDB.
+ */
+@Composable
+fun TmdbAttributionCard(
+    colors: EditorialColors,
+    modifier: Modifier = Modifier
+) {
+    val tmdbNavy = androidx.compose.ui.graphics.Color(0xFF0D253F)
+    val tmdbLightBlue = androidx.compose.ui.graphics.Color(0xFF01B4E4)
+    val tmdbLightGreen = androidx.compose.ui.graphics.Color(0xFF90CEA1)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceTinted.copy(alpha = 0.72f),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(16.dp))
+            .testTag("about_tmdb_attribution_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Official TMDB brand color badge (short wordmark style)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = tmdbNavy,
+                modifier = Modifier.testTag("about_tmdb_logo")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "TMDB",
+                        fontFamily = OutfitFontFamily,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp,
+                        letterSpacing = 1.1.sp,
+                        color = tmdbLightBlue
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(tmdbLightGreen, tmdbLightBlue)
+                                )
+                            )
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Movie Release Data Attribution",
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = colors.textSecondary,
+                    modifier = Modifier.testTag("about_tmdb_disclaimer_text")
+                )
+            }
+        }
+    }
+}
+

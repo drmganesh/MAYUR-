@@ -169,6 +169,8 @@ fun SonoraApp(
     var showMusicTasteScreen by remember { mutableStateOf(false) }
     var showAchievementsScreen by remember { mutableStateOf(false) }
     var showPetWardrobeScreen by remember { mutableStateOf(false) }
+    var showAuthScreen by remember { mutableStateOf(false) }
+    var authInitialMode by remember { mutableStateOf(domain.auth.AuthScreenMode.SIGN_IN) }
     var musicTasteEditMode by remember { mutableStateOf<domain.onboarding.MusicTasteEditLaunchMode?>(null) }
     var openLibraryDownloadsTrigger by remember { mutableIntStateOf(0) }
 
@@ -209,7 +211,16 @@ fun SonoraApp(
     val appUpdateDialogState by viewModel.appUpdateDialogState.collectAsState()
     val postUpdateReminder by viewModel.postUpdateReminder.collectAsState()
     val pendingAchievementNotifications by viewModel.pendingAchievementNotifications.collectAsStateWithLifecycle()
+    val authSessionState by viewModel.authSessionState.collectAsStateWithLifecycle()
+    val featureSignInPrompt by viewModel.featureSignInPrompt.collectAsStateWithLifecycle()
+    val pendingReturnFeature by viewModel.pendingReturnFeature.collectAsStateWithLifecycle()
     val appScope = rememberCoroutineScope()
+
+    LaunchedEffect(authSessionState.isSignedIn) {
+        if (authSessionState.isSignedIn && showAuthScreen && pendingReturnFeature != null) {
+            showAuthScreen = false
+        }
+    }
 
     val videoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
     val videoChannelState by viewModel.videoController.channelState.collectAsStateWithLifecycle()
@@ -279,15 +290,11 @@ fun SonoraApp(
         }
     }
 
-    val permissionsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val audioPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            results[Manifest.permission.READ_MEDIA_AUDIO] == true
-        } else {
-            results[Manifest.permission.READ_EXTERNAL_STORAGE] == true
-        }
-        if (audioPermissionGranted) {
+    // Strictly request ONLY the offline audio media permission required for local music scanning.
+    val audioMediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
             viewModel.loadLocalSongs()
         }
     }
@@ -322,21 +329,10 @@ fun SonoraApp(
             return@LaunchedEffect
         }
         viewModel.triggerAppUpdateLaunchFlow()
-        val neededPermissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                neededPermissions.add(Manifest.permission.READ_MEDIA_AUDIO)
-            }
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                neededPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        } else {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                neededPermissions.add(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-        }
-        if (neededPermissions.isNotEmpty()) {
-            permissionsLauncher.launch(neededPermissions.toTypedArray())
+        val missingMediaPermissions = domain.permissions.RequiredMediaPermissionPolicy
+            .missingRuntimePermissions(context)
+        if (missingMediaPermissions.isNotEmpty()) {
+            audioMediaPermissionLauncher.launch(missingMediaPermissions.first())
         }
     }
 
@@ -531,7 +527,8 @@ fun SonoraApp(
                 !showDynamicThemeScreen &&
                 !showMusicPlayerHubScreen &&
                 !showDownloadManagerScreen &&
-                !showSettingsScreen
+                !showSettingsScreen &&
+                !showAuthScreen
 
             Box(modifier = Modifier.fillMaxSize()) {
                 // 1. Primary Destinations (Home <-> Search <-> Library <-> Online)
@@ -569,6 +566,12 @@ fun SonoraApp(
                                 onOpenMusicTaste = { navDebounce.tryNavigate { showMusicTasteScreen = true } },
                                 onOpenAchievements = { navDebounce.tryNavigate { showAchievementsScreen = true } },
                                 onOpenPetWardrobe = { navDebounce.tryNavigate { showPetWardrobeScreen = true } },
+                                onOpenAuth = { mode ->
+                                    navDebounce.tryNavigate {
+                                        authInitialMode = mode
+                                        showAuthScreen = true
+                                    }
+                                },
                                 onNavigateToLibrary = { navDebounce.tryNavigate { currentTab = 2 } },
                                 onOpenOnlineMusic = { navDebounce.tryNavigate { currentTab = 3 } },
                                 onOpenNowPlaying = { navDebounce.tryNavigate { isNowPlayingExpanded = true } },
@@ -794,6 +797,12 @@ fun SonoraApp(
                             currentTab = 2
                         },
                         onOpenPetWardrobe = { navDebounce.tryNavigate { showPetWardrobeScreen = true } },
+                        onOpenAuth = { mode ->
+                            navDebounce.tryNavigate {
+                                authInitialMode = mode
+                                showAuthScreen = true
+                            }
+                        },
                         onBack = { showSettingsScreen = false }
                     )
                 }
@@ -1685,6 +1694,82 @@ fun SonoraApp(
                 onEquipCosmetic = { cosmeticId -> viewModel.equipPetCosmetic(cosmeticId) },
                 onDismiss = { eventId -> viewModel.dismissAchievementNotification(eventId) }
             )
+
+            // Full-screen MAYUR Authentication & Account Management Overlay (never interrupts playback)
+            AnimatedVisibility(
+                visible = showAuthScreen,
+                enter = pushEnter,
+                exit = pushExit
+            ) {
+                ui.auth.MayurAuthScreen(
+                    authState = authSessionState,
+                    initialMode = authInitialMode,
+                    onClose = {
+                        viewModel.clearAuthFeedback()
+                        showAuthScreen = false
+                    },
+                    onSignInWithEmail = { email, password ->
+                        viewModel.signInWithEmail(email, password)
+                    },
+                    onCreateAccountWithEmail = { email, password, confirmPassword, displayName ->
+                        viewModel.createAccountWithEmail(email, password, confirmPassword, displayName)
+                    },
+                    onSignInWithGoogle = {
+                        (context as? Activity)?.let { activity ->
+                            viewModel.signInWithGoogle(activity)
+                        }
+                    },
+                    onSendPasswordReset = { email ->
+                        viewModel.sendPasswordResetEmail(email)
+                    },
+                    onResendEmailVerification = {
+                        viewModel.resendEmailVerification()
+                    },
+                    onContinueAsGuest = {
+                        viewModel.continueAsGuest()
+                    },
+                    onSignOut = {
+                        viewModel.signOutToGuestMode()
+                    },
+                    onDeleteEmailAccount = { currentPassword ->
+                        viewModel.deleteEmailAccount(currentPassword)
+                    },
+                    onDeleteGoogleAccount = {
+                        (context as? Activity)?.let { activity ->
+                            viewModel.deleteGoogleAccount(activity)
+                        }
+                    },
+                    onClearFeedback = {
+                        viewModel.clearAuthFeedback()
+                    }
+                )
+            }
+
+            // Feature-Specific Sign-In Prompt (never interrupts active playback)
+            featureSignInPrompt?.let { prompt ->
+                ui.auth.FeatureSignInPromptDialog(
+                    prompt = prompt,
+                    isAuthBusy = authSessionState.isBusy,
+                    onContinueWithGoogle = {
+                        (context as? Activity)?.let { activity ->
+                            viewModel.signInWithGoogle(activity)
+                        }
+                    },
+                    onSignInWithEmail = {
+                        viewModel.dismissFeatureSignInPrompt(clearPendingReturn = false)
+                        authInitialMode = domain.auth.AuthScreenMode.SIGN_IN
+                        showAuthScreen = true
+                    },
+                    onCreateAccount = {
+                        viewModel.dismissFeatureSignInPrompt(clearPendingReturn = false)
+                        authInitialMode = domain.auth.AuthScreenMode.CREATE_ACCOUNT
+                        showAuthScreen = true
+                    },
+                    onDismiss = {
+                        viewModel.dismissFeatureSignInPrompt(clearPendingReturn = true)
+                    }
+                )
+            }
         }
     }
 }

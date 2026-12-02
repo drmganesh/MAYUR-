@@ -102,6 +102,7 @@ fun DailyMixAnimatedArtworkStage(
     mixSwitchDirection: Int = 1,
     shuffleRevision: Int = 0,
     pagerOffsetFraction: Float = 0f,
+    pagerOffsetProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier
 ) {
     val tintPrimary = Color(mix.gradientColors.firstOrNull() ?: 0xFF4A6FA5)
@@ -151,13 +152,6 @@ fun DailyMixAnimatedArtworkStage(
         }
     }
 
-    // Subtle parallax translation during SLIDE pager swipe
-    val slideArtworkShiftPx = if (motionEnabled && style == DailyMixAnimationStyle.SLIDE) {
-        (-pagerOffsetFraction * 36f * level.amplitudeScale).coerceIn(-48f, 48f)
-    } else {
-        0f
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -203,7 +197,12 @@ fun DailyMixAnimatedArtworkStage(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = slideArtworkShiftPx
+                                val offset = pagerOffsetProvider?.invoke() ?: pagerOffsetFraction
+                                translationX = if (motionEnabled && style == DailyMixAnimationStyle.SLIDE) {
+                                    (-offset * 36f * level.amplitudeScale).coerceIn(-48f, 48f)
+                                } else {
+                                    0f
+                                }
                                 val scale = pulseScaleState.value
                                 scaleX = scale
                                 scaleY = scale

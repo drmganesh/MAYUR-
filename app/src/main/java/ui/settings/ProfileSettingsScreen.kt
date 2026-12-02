@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Restore
@@ -64,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -413,21 +413,35 @@ fun ProfileSettingsScreen(
                             },
                             supportingText = {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
                                     Text(
                                         text = nameError ?: "Shown across your ${domain.branding.AppBranding.APP_NAME} home & profile",
                                         fontFamily = PlusJakartaFontFamily,
                                         fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
                                         color = if (nameError != null) MaterialTheme.colorScheme.error else colors.textSecondary,
-                                        modifier = Modifier.testTag("profile_settings_name_supporting")
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("profile_settings_name_supporting")
                                     )
                                     Text(
-                                        text = "${nameInput.trim().length}/${UserProfilePreferences.MAX_DISPLAY_NAME_LENGTH}",
+                                        text = "${nameInput.length} / ${UserProfilePreferences.MAX_DISPLAY_NAME_LENGTH}",
                                         fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Medium,
                                         fontSize = 11.5.sp,
-                                        color = colors.textMuted
+                                        lineHeight = 16.sp,
+                                        color = colors.textMuted,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier
+                                            .widthIn(min = 42.dp)
+                                            .testTag("profile_settings_name_counter")
                                     )
                                 }
                             },
@@ -481,33 +495,6 @@ fun ProfileSettingsScreen(
                                 modifier = Modifier.testTag("profile_settings_status_message")
                             )
                         }
-                    }
-                }
-
-                // Local-only privacy card
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfaceTinted,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = colors.accentStrong,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Your profile name and photo are stored privately on this device only. ${domain.branding.AppBranding.APP_NAME} never requires login, email, phone number, or cloud sync.",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = colors.textSecondary
-                        )
                     }
                 }
 

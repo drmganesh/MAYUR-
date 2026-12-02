@@ -58,6 +58,8 @@ fun SeekbarStyleScreen(
     val colors = LocalEditorialColors.current
     val currentSeekbarStyle by viewModel.seekbarStyle.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
+    val authSessionState by viewModel.authSessionState.collectAsState()
+    val isGuest = !authSessionState.isSignedIn
 
     BackHandler(onBack = onBack)
 
@@ -149,7 +151,11 @@ fun SeekbarStyleScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "10 EXPRESSIVE SEEKBAR STYLES",
+                                    text = if (isGuest) {
+                                        "DEFAULT SEEKBAR ACTIVE • SIGN IN FOR CUSTOM STYLES"
+                                    } else {
+                                        "10 EXPRESSIVE SEEKBAR STYLES"
+                                    },
                                     fontFamily = PlusJakartaFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
@@ -157,7 +163,11 @@ fun SeekbarStyleScreen(
                                     color = colors.accentStrong
                                 )
                                 Text(
-                                    text = "Updates across all Now Playing layouts with long-press fine seeking and live waveform tracking.",
+                                    text = if (isGuest) {
+                                        "The default seek bar and full seeking controls are always available in Guest Mode. Sign in to unlock custom styles."
+                                    } else {
+                                        "Updates across all Now Playing layouts with long-press fine seeking and live waveform tracking."
+                                    },
                                     fontFamily = PlusJakartaFontFamily,
                                     fontSize = 12.sp,
                                     color = colors.textSecondary
@@ -171,6 +181,7 @@ fun SeekbarStyleScreen(
                     SeekbarStyleCard(
                         style = style,
                         isSelected = style == currentSeekbarStyle,
+                        isLockedForGuest = isGuest && style != SeekbarStyle.DEFAULT,
                         onSelect = { viewModel.setSeekbarStyle(style) }
                     )
                 }

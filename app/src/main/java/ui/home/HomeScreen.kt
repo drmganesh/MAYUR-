@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -164,9 +166,13 @@ fun HomeScreen(
     onOpenMusicTaste: () -> Unit = {},
     onOpenAchievements: () -> Unit = {},
     onOpenPetWardrobe: () -> Unit = {},
+    onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {},
     screenVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(screenVisible) {
+        viewModel.onHomeVisibilityChangedForAnalytics(screenVisible)
+    }
     val motionState = LocalEffectiveMotionState.current
     val allSongs by viewModel.allSongs.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
@@ -198,6 +204,9 @@ fun HomeScreen(
     val virtualPetSettings by viewModel.virtualPetSettings.collectAsState()
     val petWardrobeLoadout by viewModel.petWardrobeLoadout.collectAsStateWithLifecycle()
     val achievementsDashboard by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
+    val authSessionState by viewModel.authSessionState.collectAsStateWithLifecycle()
+    val activeMovieAmbientResolution by viewModel.activeMovieAmbientResolution.collectAsStateWithLifecycle()
+    val ambientMoviesSettings by viewModel.ambientMoviesSettings.collectAsStateWithLifecycle()
     val appearanceMode by viewModel.dynamicAppearanceMode.collectAsState()
     val colorIntensity by viewModel.dynamicColorIntensity.collectAsState()
     val playerStyle by viewModel.playerStyle.collectAsState()
@@ -270,6 +279,12 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(screenVisible) {
+        if (screenVisible) {
+            viewModel.recalculateAmbientMoviesForCurrentIstDate()
+        }
+    }
+
     // Derived collage songs (distinct albums for artistic collage variety)
     val collageSongs = remember(allSongs, yourMixSongs) {
         val pool = (yourMixSongs + allSongs).distinctBy { it.albumId }
@@ -331,6 +346,19 @@ fun HomeScreen(
         )
     }
 
+    val offlineListState = rememberLazyListState()
+    val onlineListState = rememberLazyListState()
+    val isHomeScrolling by remember(homeMusicMode, offlineListState, onlineListState) {
+        derivedStateOf {
+            when (homeMusicMode) {
+                HomeMusicMode.OFFLINE -> offlineListState.isScrollInProgress
+                HomeMusicMode.ONLINE -> onlineListState.isScrollInProgress
+                else -> false
+            }
+        }
+    }
+    val ambientRenderActive = screenVisible && !isHomeScrolling
+
     val mayurPetSlot: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = if (virtualPetSettings.enabled) {
         { petSize ->
             ui.pet.MayurVirtualPet(
@@ -346,6 +374,7 @@ fun HomeScreen(
                 screenVisible = screenVisible,
                 size = petSize,
                 loadout = petWardrobeLoadout,
+                allowVerticalOrbitDrag = false,
                 onReactionTriggered = { viewModel.recordPetInteraction() },
                 onDanceSessionStarted = { sessionKey -> viewModel.recordPetDanceSession(sessionKey) }
             )
@@ -369,7 +398,7 @@ fun HomeScreen(
             colors = colors,
             surfaceRole = domain.weather.WeatherSurfaceRole.HomeBackground,
             isActive = coordinatedAmbient.isWeatherActive,
-            screenVisible = screenVisible,
+            screenVisible = ambientRenderActive,
             modifier = Modifier.fillMaxSize(),
             testTagName = "home_weather_atmosphere_overlay"
         )
@@ -378,9 +407,22 @@ fun HomeScreen(
         ui.components.FestivalAnimationRenderer(
             plan = coordinatedAmbient.festivalPlan,
             colors = colors,
-            screenVisible = screenVisible && coordinatedAmbient.isFestivalActive,
+            screenVisible = ambientRenderActive && coordinatedAmbient.isFestivalActive,
             modifier = Modifier.fillMaxSize(),
             testTagName = "home_festival_atmosphere_overlay"
+        )
+
+        // Ambient Movies: single shared Home-only layer active strictly on verified India theatrical release dates (IST)
+        ui.components.MovieAmbientOverlay(
+            profile = activeMovieAmbientResolution.activeProfile,
+            isActive = activeMovieAmbientResolution.isEffectActive,
+            screenVisible = ambientRenderActive,
+            reduceAnimations = reduceAnimations,
+            soundReactiveEnabled = ambientMoviesSettings.soundReactiveEnabled,
+            isMusicPlaying = playbackInfo.isPlaying,
+            visualizerFrequenciesFlow = viewModel.visualizerFrequencies,
+            modifier = Modifier.fillMaxSize(),
+            testTagName = "home_movie_ambient_overlay"
         )
 
         Column(
@@ -473,6 +515,7 @@ fun HomeScreen(
                                     .testTag("home_offline_content")
                             ) {
                                 LazyColumn(
+                                    state = offlineListState,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .testTag("home_lazy_column"),
@@ -868,7 +911,8 @@ fun HomeScreen(
                                     onOpenRecommendedArtist = { viewModel.openRecommendedArtist(it) },
                                     onOpenRecommendedAlbum = { viewModel.openRecommendedAlbum(it) },
                                     hasMusicMiniPlayer = currentSong != null,
-                                    petContent = mayurPetSlot
+                                    petContent = mayurPetSlot,
+                                    listState = onlineListState
                                 )
                             }
                         }
@@ -1231,7 +1275,9 @@ fun HomeScreen(
             onOpenMusicTaste = onOpenMusicTaste,
             achievementsDashboard = achievementsDashboard,
             onOpenAchievements = onOpenAchievements,
-            onOpenPetWardrobe = onOpenPetWardrobe
+            onOpenPetWardrobe = onOpenPetWardrobe,
+            authSessionState = authSessionState,
+            onOpenAuth = onOpenAuth
         )
     }
 

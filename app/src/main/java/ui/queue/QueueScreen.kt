@@ -115,6 +115,7 @@ import kotlinx.coroutines.launch
 import ui.components.CircularArtwork
 import ui.motion.LocalEffectiveMotionState
 import ui.motion.QueueDismissMath
+import ui.motion.SonoraMotionSpecs
 import ui.motion.SonoraTransitions
 import ui.theme.LocalEditorialColors
 import kotlin.math.abs
@@ -156,6 +157,9 @@ fun QueueScreen(
 
     val latestOnBack by rememberUpdatedState(onBack)
     val latestMotionState by rememberUpdatedState(motionState)
+    val latestDismissThresholdPx by rememberUpdatedState(dismissThresholdPx)
+    val latestDismissVelocityThresholdPx by rememberUpdatedState(dismissVelocityThresholdPx)
+    val latestMaxDismissPullPx by rememberUpdatedState(maxDismissPullPx)
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var playlistNameInput by remember { mutableStateOf("") }
@@ -175,12 +179,13 @@ fun QueueScreen(
             dismissOffsetYPx = 0f
             return
         }
+        val settleSpec = SonoraMotionSpecs.sheetDismissSettleSpring(latestMotionState)
         dismissSettleJob = scope.launch {
             androidx.compose.animation.core.animate(
                 initialValue = startY,
                 targetValue = 0f,
-                initialVelocity = initialVelocityY.coerceIn(-1200f, 1200f),
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+                initialVelocity = initialVelocityY.coerceIn(-1400f, 1400f),
+                animationSpec = settleSpec
             ) { value, _ ->
                 dismissOffsetYPx = value
             }
@@ -294,18 +299,20 @@ fun QueueScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(dismissThresholdPx, dismissVelocityThresholdPx) {
+                    .pointerInput(Unit) {
                         val touchSlop = viewConfiguration.touchSlop
+                        val velocityTracker = VelocityTracker()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             dismissSettleJob?.cancel()
                             dismissSettleJob = null
                             var totalDx = 0f
                             var totalDy = 0f
+                            var lockOriginDy = 0f
                             var lockedDown = false
                             var cancelled = false
-                            val velocityTracker = VelocityTracker()
-                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+                            velocityTracker.resetTracking()
+                            velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
 
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
@@ -319,6 +326,7 @@ fun QueueScreen(
                                 val delta = change.positionChange()
                                 totalDx += delta.x
                                 totalDy += delta.y
+                                velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
 
                                 if (!lockedDown) {
                                     val absX = abs(totalDx)
@@ -329,13 +337,13 @@ fun QueueScreen(
                                     }
                                     if (totalDy > touchSlop && absY >= absX * 1.25f) {
                                         lockedDown = true
+                                        lockOriginDy = totalDy
                                     }
                                 }
 
                                 if (lockedDown) {
                                     change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    dismissOffsetYPx = totalDy.coerceIn(0f, maxDismissPullPx)
+                                    dismissOffsetYPx = (totalDy - lockOriginDy).coerceIn(0f, latestMaxDismissPullPx)
                                 }
                             }
 
@@ -344,8 +352,8 @@ fun QueueScreen(
                                 val shouldDismiss = QueueDismissMath.shouldDismissToPlayer(
                                     dragDownPx = totalDy,
                                     velocityYPxPerSec = velocityY,
-                                    distanceThresholdPx = dismissThresholdPx,
-                                    velocityThresholdPxPerSec = dismissVelocityThresholdPx
+                                    distanceThresholdPx = latestDismissThresholdPx,
+                                    velocityThresholdPxPerSec = latestDismissVelocityThresholdPx
                                 )
                                 if (shouldDismiss) {
                                     dismissSettleJob?.cancel()
@@ -679,6 +687,8 @@ fun QueueScreen(
 
                         SwipeToDismissBox(
                             state = dismissState,
+                            enableDismissFromStartToEnd = !isReorderingItem,
+                            enableDismissFromEndToStart = !isReorderingItem,
                             backgroundContent = {
                                 Box(
                                     modifier = Modifier

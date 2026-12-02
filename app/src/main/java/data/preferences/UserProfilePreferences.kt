@@ -283,12 +283,28 @@ class UserProfilePreferences(
     private fun copyPickedAvatarIntoInternalStorage(sourceUri: Uri): String? {
         return try {
             val destFile = File(context.filesDir, "${AVATAR_FILE_PREFIX}${System.currentTimeMillis()}.jpg")
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    val copiedBytes = input.copyTo(output)
-                    if (copiedBytes <= 0L) {
-                        destFile.delete()
-                        return@use null
+            val compressedWritten = compressImageToPrivateJpeg(sourceUri, destFile)
+            if (!compressedWritten) {
+                // Safe bounded fallback (max 5 MB) for synthetic/non-bitmap test streams
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0L
+                        val maxRawBytes = 5L * 1024L * 1024L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxRawBytes) {
+                                destFile.delete()
+                                return null
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                        if (total <= 0L) {
+                            destFile.delete()
+                            return null
+                        }
                     }
                 }
             }
@@ -299,8 +315,58 @@ class UserProfilePreferences(
                 null
             }
         } catch (e: Exception) {
-            Log.w(PROFILE_PREFS_TAG, "Failed copying picked avatar into internal storage", e)
+            Log.w(PROFILE_PREFS_TAG, "Failed saving local profile photo: ${e.javaClass.simpleName}")
             null
+        }
+    }
+
+    private fun compressImageToPrivateJpeg(sourceUri: Uri, destFile: File): Boolean {
+        val maxDimensionPx = 512
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            android.graphics.BitmapFactory.decodeStream(input, null, bounds)
+        } ?: return false
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+
+        var sampleSize = 1
+        while ((bounds.outWidth / sampleSize) > maxDimensionPx * 2 ||
+            (bounds.outHeight / sampleSize) > maxDimensionPx * 2
+        ) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        val decoded = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            android.graphics.BitmapFactory.decodeStream(input, null, decodeOpts)
+        } ?: return false
+
+        val scaled = try {
+            val largestSide = maxOf(decoded.width, decoded.height)
+            if (largestSide > maxDimensionPx) {
+                val scale = maxDimensionPx.toFloat() / largestSide.toFloat()
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                android.graphics.Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+            } else {
+                decoded
+            }
+        } catch (_: Throwable) {
+            decoded
+        }
+
+        return try {
+            FileOutputStream(destFile).use { out ->
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            destFile.exists() && destFile.length() > 0L
+        } finally {
+            if (scaled !== decoded) {
+                scaled.recycle()
+            }
+            decoded.recycle()
         }
     }
 

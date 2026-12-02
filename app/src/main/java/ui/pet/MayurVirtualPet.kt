@@ -97,6 +97,7 @@ fun MayurVirtualPet(
     initialOrbitYawDeg: Float = 16f,
     initialOrbitPitchDeg: Float = 8f,
     loadout: PetWardrobeLoadout = PetWardrobeLoadout.DEFAULT,
+    allowVerticalOrbitDrag: Boolean = true,
     onReactionTriggered: ((MayurReactionEvent) -> Unit)? = null,
     onDanceSessionStarted: ((String) -> Unit)? = null,
     onOrbitChanged: ((yawDeg: Float, pitchDeg: Float) -> Unit)? = null,
@@ -385,6 +386,13 @@ fun MayurVirtualPet(
         else if (shouldDance) append(", dancing ${danceStyleRef[0].label}")
     }
 
+    val latestTouchReactionsEnabled by androidx.compose.runtime.rememberUpdatedState(settings.touchReactionsEnabled)
+    val latestAllowVerticalOrbitDrag by androidx.compose.runtime.rememberUpdatedState(allowVerticalOrbitDrag)
+    val latestCanAnimate by androidx.compose.runtime.rememberUpdatedState(canAnimate)
+    val latestDanceIntensity by androidx.compose.runtime.rememberUpdatedState(settings.danceIntensity)
+    val latestIsSleeping by androidx.compose.runtime.rememberUpdatedState(sleepResolution.isSleeping)
+    val latestOnOrbitChanged by androidx.compose.runtime.rememberUpdatedState(onOrbitChanged)
+
     Box(
         modifier = modifier
             .size(size)
@@ -394,10 +402,10 @@ fun MayurVirtualPet(
                 role = Role.Button
             }
             // Tap (Head/Body/Tail/Headphones), Double Tap (Special Happy), Long Press (360° Playful Flourish)
-            .pointerInput(settings.touchReactionsEnabled, sleepResolution.isSleeping) {
-                if (!settings.touchReactionsEnabled) return@pointerInput
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->
+                        if (!latestTouchReactionsEnabled) return@detectTapGestures
                         dispatchTap(
                             tapX = offset.x,
                             tapY = offset.y,
@@ -408,6 +416,7 @@ fun MayurVirtualPet(
                         )
                     },
                     onDoubleTap = { offset ->
+                        if (!latestTouchReactionsEnabled) return@detectTapGestures
                         dispatchTap(
                             tapX = offset.x,
                             tapY = offset.y,
@@ -418,6 +427,7 @@ fun MayurVirtualPet(
                         )
                     },
                     onLongPress = { offset ->
+                        if (!latestTouchReactionsEnabled) return@detectTapGestures
                         dispatchTap(
                             tapX = offset.x,
                             tapY = offset.y,
@@ -429,11 +439,11 @@ fun MayurVirtualPet(
                     }
                 )
             }
-            // Full 360° horizontal rotation & vertical viewing-angle tilt with smooth inertia
-            .pointerInput(settings.touchReactionsEnabled) {
-                if (!settings.touchReactionsEnabled) return@pointerInput
+            // Full 360° horizontal rotation & optional vertical viewing-angle tilt with smooth inertia
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestTouchReactionsEnabled) return@awaitEachGesture
                     var totalDx = 0f
                     var totalDy = 0f
                     var dragActive = false
@@ -451,41 +461,57 @@ fun MayurVirtualPet(
                         totalDy += delta.y
 
                         if (!dragActive && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
-                            dragActive = true
-                            rig.beginDrag()
+                            if (!latestAllowVerticalOrbitDrag) {
+                                // Yield vertical scroll immediately to parent Home LazyColumn
+                                if (abs(totalDy) > abs(totalDx)) {
+                                    break
+                                }
+                                if (abs(totalDx) >= abs(totalDy) * 1.2f) {
+                                    dragActive = true
+                                    rig.beginDrag()
+                                }
+                            } else {
+                                dragActive = true
+                                rig.beginDrag()
+                            }
                         }
 
                         if (dragActive) {
-                            change.consume()
+                            // Standalone / Wardrobe pet consumes drag exclusively; when embedded in the
+                            // Home header (allowVerticalOrbitDrag == false), rotate smoothly without
+                            // swallowing full-screen Offline <-> Online horizontal swipe navigation.
+                            if (latestAllowVerticalOrbitDrag) {
+                                change.consume()
+                            }
                             val nowMs = change.uptimeMillis
                             val dtSec = ((nowMs - lastEventTimeMs) / 1000f).coerceIn(0.008f, 0.05f)
                             lastEventTimeMs = nowMs
 
                             val deltaYaw = (delta.x / widthPx) * 240f
-                            val deltaPitch = (delta.y / heightPx) * 110f
+                            val deltaPitch = if (latestAllowVerticalOrbitDrag) (delta.y / heightPx) * 110f else 0f
                             rig.applyDragDelta(deltaYaw, deltaPitch, dtSec)
-                            if (!canAnimate) {
+                            if (!latestCanAnimate) {
                                 rig.step(
                                     dtSeconds = 0.016f,
                                     isDancing = false,
                                     danceStyle = danceStyleRef[0],
-                                    danceIntensity = settings.danceIntensity,
+                                    danceIntensity = latestDanceIntensity,
                                     telemetry = MayurAudioTelemetry.SILENT,
-                                    isSleeping = sleepResolution.isSleeping,
+                                    isSleeping = latestIsSleeping,
                                     reduceAnimations = true
                                 )
                                 frameTick++
                             }
                             if (nowMs - lastOrbitNotifyMs >= 120L) {
                                 lastOrbitNotifyMs = nowMs
-                                onOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
+                                latestOnOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
                             }
                         }
                     }
 
                     if (dragActive) {
                         rig.endDrag()
-                        onOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
+                        latestOnOrbitChanged?.invoke(rig.orbitYawDeg, rig.orbitPitchDeg)
                     }
                 }
             }

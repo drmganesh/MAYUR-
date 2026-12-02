@@ -6,6 +6,7 @@ import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -92,12 +93,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,6 +124,7 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.util.LyricsExtractor
 import com.example.viewmodel.SonoraViewModel
+import kotlinx.coroutines.launch
 import ui.components.GestureOverlay
 import ui.online.OnlineQualitySelectorSheet
 import ui.player.styles.GlassPlayer
@@ -1245,23 +1250,85 @@ private fun PlayerUtilityStrip(
     onOpenQueue: () -> Unit
 ) {
     val colors = LocalEditorialColors.current
-    var dragY by remember { mutableFloatStateOf(0f) }
+    val motionState = LocalEffectiveMotionState.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val swipeUpThresholdPx = with(density) { 44.dp.toPx() }
+    val velocityUpThresholdPx = with(density) { 480.dp.toPx() }
+    val maxPullUpPx = with(density) { 26.dp.toPx() }
+    val latestOnOpenQueue by rememberUpdatedState(onOpenQueue)
+    val latestMotionState by rememberUpdatedState(motionState)
+    val latestSwipeUpThresholdPx by rememberUpdatedState(swipeUpThresholdPx)
+    val latestVelocityUpThresholdPx by rememberUpdatedState(velocityUpThresholdPx)
+    val latestMaxPullUpPx by rememberUpdatedState(maxPullUpPx)
+    var liveDragY by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            .graphicsLayer {
+                translationY = liveDragY
+            }
             .pointerInput(Unit) {
+                var dragY = 0f
+                val tracker = VelocityTracker()
+                fun settleStrip(velY: Float = 0f) {
+                    val startY = liveDragY
+                    if (startY == 0f) return
+                    settleJob?.cancel()
+                    if (!latestMotionState.animationsEnabled) {
+                        liveDragY = 0f
+                        return
+                    }
+                    val settleSpec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                    settleJob = scope.launch {
+                        animate(
+                            initialValue = startY,
+                            targetValue = 0f,
+                            initialVelocity = velY.coerceIn(-1200f, 1200f),
+                            animationSpec = settleSpec
+                        ) { value, _ ->
+                            liveDragY = value
+                        }
+                        liveDragY = 0f
+                    }
+                }
                 detectVerticalDragGestures(
-                    onDragStart = { dragY = 0f },
-                    onDragEnd = {
-                        if (dragY < -50f) onOpenQueue()
+                    onDragStart = {
+                        settleJob?.cancel()
+                        settleJob = null
                         dragY = 0f
+                        tracker.resetTracking()
+                    },
+                    onDragCancel = {
+                        dragY = 0f
+                        settleStrip()
+                    },
+                    onDragEnd = {
+                        val velocityY = tracker.calculateVelocity().y
+                        val shouldOpen = dragY < -latestSwipeUpThresholdPx ||
+                            (velocityY < -latestVelocityUpThresholdPx && dragY < -latestSwipeUpThresholdPx * 0.35f)
+                        dragY = 0f
+                        if (shouldOpen) {
+                            settleJob?.cancel()
+                            liveDragY = 0f
+                            latestOnOpenQueue()
+                        } else {
+                            settleStrip(velocityY * 0.2f)
+                        }
                     },
                     onVerticalDrag = { change, amount ->
                         change.consume()
                         dragY += amount
+                        tracker.addPosition(change.uptimeMillis, Offset(0f, dragY))
+                        liveDragY = if (dragY < 0f) {
+                            ui.motion.MiniPlayerGestureMath.dampedOffset(dragY, latestMaxPullUpPx)
+                        } else {
+                            0f
+                        }
                     }
                 )
             },
@@ -1440,14 +1507,18 @@ private fun ArtworkFocusOverlay(
     val trackDirection = LocalTrackTransitionDirection.current
     val performHaptic = rememberMotionAwareHaptic()
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val swipeThresholdPx = with(density) { motionState.swipeThresholdDp.dp.toPx() }
     val velocityThresholdPx = with(density) { motionState.velocityThresholdDpPerSec.dp.toPx() }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    val animatedDragOffset by animateFloatAsState(
-        targetValue = if (motionState.animationsEnabled) (dragX * 0.25f).coerceIn(-68f, 68f) else 0f,
-        animationSpec = if (motionState.animationsEnabled) spring() else snap(),
-        label = "focusOverlayDrag"
-    )
+    val maxDragPx = with(density) { 88.dp.toPx() }
+    val latestMotionState by rememberUpdatedState(motionState)
+    val latestSwipeThresholdPx by rememberUpdatedState(swipeThresholdPx)
+    val latestVelocityThresholdPx by rememberUpdatedState(velocityThresholdPx)
+    val latestMaxDragPx by rememberUpdatedState(maxDragPx)
+    val latestOnPlayNext by rememberUpdatedState(onPlayNext)
+    val latestOnPlayPrevious by rememberUpdatedState(onPlayPrevious)
+    var liveDragX by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     Box(
         modifier = Modifier
@@ -1455,37 +1526,65 @@ private fun ArtworkFocusOverlay(
             .background(colors.backgroundBrush)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .pointerInput(swipeThresholdPx, velocityThresholdPx) {
-                var tracker: VelocityTracker? = null
+            .pointerInput(Unit) {
+                var dragX = 0f
+                val tracker = VelocityTracker()
+                fun settleFocusDrag(velX: Float = 0f) {
+                    val startX = liveDragX
+                    if (startX == 0f) return
+                    settleJob?.cancel()
+                    if (!latestMotionState.animationsEnabled) {
+                        liveDragX = 0f
+                        return
+                    }
+                    val settleSpec = ui.motion.SonoraMotionSpecs.artworkSwipeSettleSpring(latestMotionState)
+                    settleJob = scope.launch {
+                        animate(
+                            initialValue = startX,
+                            targetValue = 0f,
+                            initialVelocity = velX.coerceIn(-1400f, 1400f),
+                            animationSpec = settleSpec
+                        ) { value, _ ->
+                            liveDragX = value
+                        }
+                        liveDragX = 0f
+                    }
+                }
                 detectHorizontalDragGestures(
                     onDragStart = {
+                        settleJob?.cancel()
+                        settleJob = null
                         dragX = 0f
-                        tracker = VelocityTracker()
+                        tracker.resetTracking()
                     },
                     onDragCancel = {
                         dragX = 0f
-                        tracker = null
+                        settleFocusDrag()
                     },
                     onDragEnd = {
-                        val velocityX = tracker?.calculateVelocity()?.x ?: 0f
-                        val triggered = motionState.shouldTriggerSwipe(
+                        val velocityX = tracker.calculateVelocity().x
+                        val threshold = latestSwipeThresholdPx
+                        val triggered = latestMotionState.shouldTriggerSwipe(
                             dragPx = dragX,
                             velocityPxPerSec = velocityX,
-                            thresholdPx = swipeThresholdPx,
-                            velocityPxThreshold = velocityThresholdPx
+                            thresholdPx = threshold,
+                            velocityPxThreshold = latestVelocityThresholdPx
                         )
                         if (triggered) {
                             performHaptic(HapticFeedbackType.TextHandleMove)
-                            val isLeftSwipe = if (kotlin.math.abs(dragX) > swipeThresholdPx * 0.45f) dragX < 0f else velocityX < 0f
-                            if (isLeftSwipe) onPlayNext() else onPlayPrevious()
+                            val isLeftSwipe = if (kotlin.math.abs(dragX) > threshold * 0.45f) dragX < 0f else velocityX < 0f
+                            if (isLeftSwipe) latestOnPlayNext() else latestOnPlayPrevious()
                         }
                         dragX = 0f
-                        tracker = null
+                        settleFocusDrag(velocityX * 0.25f)
                     },
                     onHorizontalDrag = { change, amount ->
                         change.consume()
                         dragX += amount
-                        tracker?.addPosition(change.uptimeMillis, change.position)
+                        tracker.addPosition(change.uptimeMillis, Offset(dragX, 0f))
+                        if (latestMotionState.animationsEnabled) {
+                            liveDragX = ui.motion.MiniPlayerGestureMath.dampedOffset(dragX, latestMaxDragPx)
+                        }
                     }
                 )
             },
@@ -1534,7 +1633,7 @@ private fun ArtworkFocusOverlay(
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .graphicsLayer {
-                        translationX = animatedDragOffset
+                        translationX = liveDragX
                     }
                     .shadow(22.dp, RoundedCornerShape(36.dp), ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
                     .clip(RoundedCornerShape(36.dp))

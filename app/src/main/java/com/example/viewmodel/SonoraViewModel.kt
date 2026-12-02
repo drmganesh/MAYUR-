@@ -254,11 +254,56 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             domain.analytics.ListeningAnalyticsDashboardState()
         )
 
+    // --- Authentication, Guest Mode, Encrypted Local Auth Preferences & Privacy-First Analytics ---
+    val mayurAuthPreferences = data.preferences.MayurAuthPreferences(application)
+    val mayurAnalyticsManager = data.analytics.MayurAnalyticsManager(
+        authPreferences = mayurAuthPreferences,
+        sink = data.analytics.FirebaseMayurAnalyticsSink(application),
+        scope = viewModelScope
+    )
+    val mayurAuthRepository = data.auth.MayurAuthRepository(
+        appContext = application,
+        authPreferences = mayurAuthPreferences,
+        analyticsManager = mayurAnalyticsManager,
+        scope = viewModelScope
+    )
+    val authSessionState: StateFlow<domain.auth.AuthSessionState> = mayurAuthRepository.authState
+    val featureAccessManager = domain.auth.FeatureAccessManager(authSessionState)
+    val analyticsConsentState: StateFlow<data.preferences.AnalyticsConsentState> =
+        mayurAnalyticsManager.consentState
+
+    private val _featureSignInPrompt = MutableStateFlow<domain.auth.FeatureSignInPromptState?>(null)
+    val featureSignInPrompt: StateFlow<domain.auth.FeatureSignInPromptState?> =
+        _featureSignInPrompt.asStateFlow()
+
+    private val _pendingReturnFeature = MutableStateFlow<domain.auth.RestrictedFeature?>(null)
+    val pendingReturnFeature: StateFlow<domain.auth.RestrictedFeature?> =
+        _pendingReturnFeature.asStateFlow()
+
+    // --- Settings Collapsible Sections (Session-Persistent State) ---
+    private val _expandedSettingsSections = MutableStateFlow<Set<String>>(emptySet())
+    val expandedSettingsSections: StateFlow<Set<String>> = _expandedSettingsSections.asStateFlow()
+
+    fun toggleSettingsSection(sectionKey: String) {
+        _expandedSettingsSections.update { current ->
+            if (sectionKey in current) current - sectionKey else current + sectionKey
+        }
+    }
+
+    fun setSettingsSectionExpanded(sectionKey: String, expanded: Boolean) {
+        _expandedSettingsSections.update { current ->
+            if (expanded) current + sectionKey else current - sectionKey
+        }
+    }
+
     // --- Achievements, Profile Badges & Virtual Pet Wardrobe Rewards Engine ---
     val achievementPreferences = data.preferences.AchievementPreferences(application)
     val achievementRepository = data.achievements.AchievementRepository(
         dao = db.achievementDao(),
-        preferences = achievementPreferences
+        preferences = achievementPreferences,
+        onAchievementFirstUnlocked = { achievementId, category ->
+            mayurAnalyticsManager.logAchievementUnlocked(achievementId, category)
+        }
     )
 
     val achievementsDashboard: StateFlow<domain.achievements.AchievementsDashboardState> =
@@ -435,7 +480,12 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     val weatherRepository = data.weather.WeatherRepository(ambientEffectsPrefs)
 
     val weatherAmbientSettings: StateFlow<data.preferences.WeatherAmbientSettings> =
-        ambientEffectsPrefs.weatherAmbientSettingsFlow.stateIn(
+        combine(
+            ambientEffectsPrefs.weatherAmbientSettingsFlow,
+            authSessionState
+        ) { settings, auth ->
+            if (auth.isSignedIn) settings else settings.copy(mode = domain.weather.WeatherEffectMode.OFF)
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = data.preferences.WeatherAmbientSettings.DEFAULT
@@ -448,6 +498,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         weatherRepository.cachedSnapshotsByLocation
 
     fun selectWeatherLocation(location: domain.weather.OdishaWeatherLocation) {
+        if (!requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) return
         viewModelScope.launch(Dispatchers.IO) {
             ambientEffectsPrefs.updateWeatherSettings { it.copy(selectedLocation = location) }
             weatherRepository.selectAndRefreshLocation(location = location, force = false)
@@ -457,8 +508,15 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun updateWeatherAmbientSettings(
         transform: (data.preferences.WeatherAmbientSettings) -> data.preferences.WeatherAmbientSettings
     ) {
+        val previousSettings = weatherAmbientSettings.value
+        val previewUpdated = transform(previousSettings)
+        if (!featureAccessManager.canAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) {
+            if (previewUpdated.mode != domain.weather.WeatherEffectMode.OFF || previewUpdated != previousSettings) {
+                requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val previousSettings = weatherAmbientSettings.value
             val updated = transform(previousSettings)
             ambientEffectsPrefs.updateWeatherSettings(transform)
             if (updated.mode == domain.weather.WeatherEffectMode.AUTOMATIC &&
@@ -508,7 +566,12 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         festivalRepository.syncUiState
 
     val festivalAtmosphereSettings: StateFlow<data.preferences.FestivalAtmosphereSettings> =
-        festivalAtmospherePrefs.settingsFlow.stateIn(
+        combine(
+            festivalAtmospherePrefs.settingsFlow,
+            authSessionState
+        ) { settings, auth ->
+            if (auth.isSignedIn) settings else settings.copy(enabled = false)
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = data.preferences.FestivalAtmosphereSettings.DEFAULT
@@ -571,6 +634,14 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun updateFestivalAtmosphereSettings(
         transform: (data.preferences.FestivalAtmosphereSettings) -> data.preferences.FestivalAtmosphereSettings
     ) {
+        val current = festivalAtmosphereSettings.value
+        val previewUpdated = transform(current)
+        if (!featureAccessManager.canAccess(domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE)) {
+            if (previewUpdated.enabled || previewUpdated != current) {
+                requestFeatureAccess(domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE)
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             festivalAtmospherePrefs.updateSettings(transform)
         }
@@ -617,6 +688,179 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 }.getOrDefault(true)
                 festivalRepository.syncOnAppOpenIfNeeded(automaticDailySyncEnabled = autoEnabled)
             }
+        }
+    }
+
+    // --- Ambient Movies: India Theatrical Release Ambient Effects (Separate Event Provider, Zero GPS) ---
+    val ambientMoviesPreferences = data.preferences.AmbientMoviesPreferences(application)
+    val tmdbCredentialVault = data.movies.TmdbCredentialVault(application)
+    val ambientMoviesRepository = data.movies.AmbientMoviesRepository(
+        dao = db.movieAmbientDao(),
+        preferences = ambientMoviesPreferences,
+        credentialVault = tmdbCredentialVault,
+        isNetworkAvailable = { isNetworkOnline.value }
+    )
+
+    val ambientMoviesSettings: StateFlow<data.preferences.AmbientMoviesSettings> =
+        ambientMoviesRepository.settingsFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = data.preferences.AmbientMoviesSettings.DEFAULT
+        )
+
+    val ambientMoviesSyncState: StateFlow<domain.movies.AmbientMoviesSyncState> =
+        ambientMoviesRepository.syncState
+
+    val ambientMoviesCredentialSnapshot: StateFlow<data.movies.AmbientMoviesRepository.CredentialUiSnapshot> =
+        ambientMoviesRepository.credentialSnapshot
+
+    private val _ambientMoviesStatusNotice = MutableStateFlow<String?>(null)
+    val ambientMoviesStatusNotice: StateFlow<String?> = _ambientMoviesStatusNotice.asStateFlow()
+
+    private val _movieAmbientReferenceDateIst = MutableStateFlow(
+        domain.movies.MovieAmbientEventResolver.currentIndiaDate()
+    )
+
+    val activeMovieAmbientResolution: StateFlow<domain.movies.ActiveMovieAmbientResolution> =
+        combine(
+            combine(
+                ambientMoviesRepository.cachedMoviesFlow,
+                ambientMoviesRepository.dateOverridesFlow,
+                ambientMoviesRepository.customProfilesFlow
+            ) { movies, overrides, customProfiles ->
+                Triple(movies, overrides, customProfiles)
+            },
+            ambientMoviesSettings,
+            _movieAmbientReferenceDateIst,
+            isNetworkOnline
+        ) { (movies, overrides, customProfiles), settings, dateIst, online ->
+            domain.movies.MovieAmbientEventResolver.resolve(
+                cachedMovies = movies,
+                overrides = overrides,
+                customProfiles = customProfiles,
+                todayIst = dateIst,
+                isEnabled = settings.enabled,
+                selectedActiveMovieId = settings.selectedActiveMovieId,
+                isUsingOfflineCache = !online && movies.isNotEmpty()
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = domain.movies.ActiveMovieAmbientResolution.inactive()
+        )
+
+    fun recalculateAmbientMoviesForCurrentIstDate() {
+        val currentIst = domain.movies.MovieAmbientEventResolver.currentIndiaDate()
+        if (_movieAmbientReferenceDateIst.value != currentIst) {
+            _movieAmbientReferenceDateIst.value = currentIst
+        }
+    }
+
+    fun onAppForegroundedForMovieAmbient() {
+        recalculateAmbientMoviesForCurrentIstDate()
+        viewModelScope.launch(Dispatchers.IO) {
+            startupDeferredWorkGate.await()
+            runCatching {
+                recalculateAmbientMoviesForCurrentIstDate()
+                if (tmdbCredentialVault.hasCredential()) {
+                    ambientMoviesRepository.syncMovies(force = false)
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "Ambient Movies stale sync skipped: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun setAmbientMoviesEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            recalculateAmbientMoviesForCurrentIstDate()
+            ambientMoviesRepository.setEnabled(enabled)
+        }
+    }
+
+    fun setAmbientMoviesSoundReactive(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMoviesRepository.setSoundReactiveEnabled(enabled)
+        }
+    }
+
+    fun saveTmdbApiCredential(rawInput: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = ambientMoviesRepository.saveApiCredential(rawInput)
+            _ambientMoviesStatusNotice.value = result.message
+            if (result.saved) {
+                data.movies.AmbientMoviesRepository.scheduleDailyBackgroundSync(getApplication())
+            }
+        }
+    }
+
+    fun testTmdbApiCredential(overrideRawInput: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = ambientMoviesRepository.testApiCredential(overrideRawInput)
+            _ambientMoviesStatusNotice.value = result.message
+        }
+    }
+
+    fun clearTmdbApiCredential() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMoviesRepository.clearApiCredential()
+            _ambientMoviesStatusNotice.value = "TMDB credential removed and Ambient Movies disabled."
+        }
+    }
+
+    fun syncAmbientMoviesNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            recalculateAmbientMoviesForCurrentIstDate()
+            when (val result = ambientMoviesRepository.syncMovies(force = true)) {
+                is domain.movies.AmbientMoviesSyncState.Success -> {
+                    _ambientMoviesStatusNotice.value =
+                        "Synced ${result.syncedCount} India releases (${result.verifiedIndiaCount} verified theatrical)."
+                }
+                is domain.movies.AmbientMoviesSyncState.OfflineUsingCache -> {
+                    _ambientMoviesStatusNotice.value =
+                        "Offline — using ${result.cachedCount} cached India release records."
+                }
+                is domain.movies.AmbientMoviesSyncState.MissingCredential -> {
+                    _ambientMoviesStatusNotice.value = result.message
+                }
+                is domain.movies.AmbientMoviesSyncState.Error -> {
+                    _ambientMoviesStatusNotice.value = result.message
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun clearCachedAmbientMovies() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMoviesRepository.clearCachedMovieData()
+            _ambientMoviesStatusNotice.value = "Cached India movie data cleared."
+        }
+    }
+
+    fun selectActiveAmbientMovieForToday(tmdbMovieId: Int?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMoviesRepository.selectActiveMovieForToday(tmdbMovieId)
+        }
+    }
+
+    fun saveManualMovieDateOverride(tmdbMovieId: Int, isoDate: String, note: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = ambientMoviesRepository.saveManualDateOverride(tmdbMovieId, isoDate, note)
+            recalculateAmbientMoviesForCurrentIstDate()
+            _ambientMoviesStatusNotice.value = if (ok) {
+                "Saved India release date override ($isoDate)."
+            } else {
+                "Invalid date format. Use YYYY-MM-DD."
+            }
+        }
+    }
+
+    fun removeManualMovieDateOverride(tmdbMovieId: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ambientMoviesRepository.removeManualDateOverride(tmdbMovieId)
+            recalculateAmbientMoviesForCurrentIstDate()
+            _ambientMoviesStatusNotice.value = "Restored TMDB India release date."
         }
     }
 
@@ -1273,10 +1517,29 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     // Seekbar Style System (9 Premium Styles, default = BLOCKS)
     private val seekbarPrefs = SeekbarPreferences(application)
-    private val _seekbarStyle = MutableStateFlow(preferences.seekbarStyle)
-    val seekbarStyle: StateFlow<SeekbarStyle> = _seekbarStyle.asStateFlow()
+    private val _seekbarStyle = MutableStateFlow(
+        if (authSessionState.value.isSignedIn) preferences.seekbarStyle else SeekbarStyle.DEFAULT
+    )
+    val seekbarStyle: StateFlow<SeekbarStyle> = combine(
+        _seekbarStyle,
+        authSessionState
+    ) { style, auth ->
+        if (auth.isSignedIn) style else SeekbarStyle.DEFAULT
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = SeekbarStyle.DEFAULT
+    )
 
     fun setSeekbarStyle(style: SeekbarStyle) {
+        if (style != SeekbarStyle.DEFAULT &&
+            !requestFeatureAccess(
+                feature = domain.auth.RestrictedFeature.SEEKBAR_CUSTOMIZATION,
+                detailNote = style.displayName
+            )
+        ) {
+            return
+        }
         _seekbarStyle.value = style
         preferences.seekbarStyle = style
         viewModelScope.launch(Dispatchers.IO) {
@@ -1285,7 +1548,11 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetSeekbarStyleToDefault() {
-        setSeekbarStyle(SeekbarStyle.DEFAULT)
+        _seekbarStyle.value = SeekbarStyle.DEFAULT
+        preferences.seekbarStyle = SeekbarStyle.DEFAULT
+        viewModelScope.launch(Dispatchers.IO) {
+            seekbarPrefs.setSeekbarStyle(SeekbarStyle.DEFAULT)
+        }
     }
 
     // Dynamic Album Art-Based Theme Engine
@@ -1395,8 +1662,21 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     val motionConfig: StateFlow<domain.motion.GlobalMotionConfig> = _motionConfig.asStateFlow()
 
     private val virtualPetPrefs = data.preferences.VirtualPetPreferences(application)
-    private val _virtualPetSettings = MutableStateFlow(virtualPetPrefs.getInitialSettings())
-    val virtualPetSettings: StateFlow<domain.pet.MayurPetSettings> = _virtualPetSettings.asStateFlow()
+    private val _virtualPetSettings = MutableStateFlow(
+        virtualPetPrefs.getInitialSettings().let { initial ->
+            if (authSessionState.value.isSignedIn) initial else initial.copy(enabled = false)
+        }
+    )
+    val virtualPetSettings: StateFlow<domain.pet.MayurPetSettings> = combine(
+        _virtualPetSettings,
+        authSessionState
+    ) { settings, auth ->
+        if (auth.isSignedIn) settings else settings.copy(enabled = false)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = domain.pet.MayurPetSettings.DEFAULT
+    )
 
     private val _trackTransitionDirection = MutableStateFlow(0)
     val trackTransitionDirection: StateFlow<Int> = _trackTransitionDirection.asStateFlow()
@@ -1949,9 +2229,15 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun updateVirtualPetSettings(
         transform: (domain.pet.MayurPetSettings) -> domain.pet.MayurPetSettings
     ) {
-        val previous = _virtualPetSettings.value
+        val previous = virtualPetSettings.value
         val updated = transform(previous)
-        if (updated == previous) return
+        if (!featureAccessManager.canAccess(domain.auth.RestrictedFeature.VIRTUAL_PET)) {
+            if (updated.enabled || updated != previous) {
+                requestFeatureAccess(domain.auth.RestrictedFeature.VIRTUAL_PET)
+            }
+            return
+        }
+        if (updated == _virtualPetSettings.value) return
         _virtualPetSettings.value = updated
         viewModelScope.launch(Dispatchers.IO) {
             virtualPetPrefs.saveSettings(updated)
@@ -1969,6 +2255,13 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun equipPetCosmetic(cosmeticId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { achievementRepository.equipCosmetic(cosmeticId) }
+                .onSuccess { equipped ->
+                    if (equipped) {
+                        val slot = domain.achievements.AchievementCatalog.cosmeticsById[cosmeticId]
+                            ?.slot?.name?.lowercase() ?: "outfit"
+                        mayurAnalyticsManager.logCosmeticEquipped(slot = slot, cosmeticId = cosmeticId)
+                    }
+                }
                 .onFailure { e -> Log.w(TAG, "Failed equipping pet cosmetic $cosmeticId: ${e.message}") }
         }
     }
@@ -1999,6 +2292,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun recordPetInteraction() {
+        if (!featureAccessManager.canAccess(domain.auth.RestrictedFeature.VIRTUAL_PET)) return
+        mayurAnalyticsManager.logPetInteraction("tap")
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { achievementRepository.onPetInteracted() }
                 .onFailure { e -> Log.w(TAG, "Failed recording pet interaction: ${e.message}") }
@@ -2006,10 +2301,168 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun recordPetDanceSession(sessionKey: String) {
+        if (!featureAccessManager.canAccess(domain.auth.RestrictedFeature.VIRTUAL_PET)) return
+        mayurAnalyticsManager.logPetInteraction("dance")
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { achievementRepository.onPetDanceSessionQualified(sessionKey) }
                 .onFailure { e -> Log.w(TAG, "Failed recording pet dance session: ${e.message}") }
         }
+    }
+
+    // --- Authentication, Guest Mode & Privacy-First Analytics Actions ---
+
+    fun onAppForegroundedForAuthAndAnalytics() {
+        mayurAnalyticsManager.logAppOpenIfNewSession(isSignedIn = authSessionState.value.isSignedIn)
+        viewModelScope.launch(Dispatchers.IO) {
+            mayurAuthRepository.refreshSessionIfSignedIn()
+        }
+    }
+
+    fun onHomeVisibilityChangedForAnalytics(visible: Boolean) {
+        mayurAnalyticsManager.onHomeVisibilityChanged(visible)
+    }
+
+    fun setAnalyticsConsent(consentState: data.preferences.AnalyticsConsentState) {
+        mayurAnalyticsManager.applyConsentImmediate(consentState)
+    }
+
+    fun requestFeatureAccess(
+        feature: domain.auth.RestrictedFeature,
+        detailNote: String? = null
+    ): Boolean {
+        return when (val decision = featureAccessManager.evaluate(feature, detailNote)) {
+            domain.auth.FeatureAccessDecision.Allowed -> true
+            is domain.auth.FeatureAccessDecision.RequiresSignIn -> {
+                _pendingReturnFeature.value = feature
+                _featureSignInPrompt.value = decision.prompt
+                false
+            }
+        }
+    }
+
+    fun dismissFeatureSignInPrompt(clearPendingReturn: Boolean = true) {
+        _featureSignInPrompt.value = null
+        if (clearPendingReturn) {
+            _pendingReturnFeature.value = null
+        }
+    }
+
+    fun consumePendingReturnFeature() {
+        _pendingReturnFeature.value = null
+    }
+
+    fun clearAuthFeedback() {
+        mayurAuthRepository.clearFeedbackMessages()
+    }
+
+    fun continueAsGuest() {
+        viewModelScope.launch(Dispatchers.IO) {
+            mayurAuthRepository.continueAsGuest()
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String) {
+        viewModelScope.launch {
+            val result = mayurAuthRepository.signInWithEmail(email, password)
+            if (result is domain.auth.AuthActionResult.Success) {
+                onAuthenticatedSuccessfully()
+            }
+        }
+    }
+
+    fun createAccountWithEmail(
+        email: String,
+        password: String,
+        confirmPassword: String,
+        displayName: String
+    ) {
+        viewModelScope.launch {
+            val fallbackName = displayName.trim().ifBlank { userProfile.value.displayName }
+            val result = mayurAuthRepository.createAccountWithEmail(
+                rawEmail = email,
+                password = password,
+                confirmPassword = confirmPassword,
+                localDisplayName = fallbackName
+            )
+            if (result is domain.auth.AuthActionResult.Success) {
+                onAuthenticatedSuccessfully()
+            }
+        }
+    }
+
+    fun signInWithGoogle(activity: android.app.Activity) {
+        viewModelScope.launch {
+            val result = mayurAuthRepository.signInWithGoogle(activity)
+            if (result is domain.auth.AuthActionResult.Success) {
+                onAuthenticatedSuccessfully()
+            }
+        }
+    }
+
+    fun sendPasswordResetEmail(email: String) {
+        viewModelScope.launch {
+            mayurAuthRepository.sendPasswordResetEmail(email)
+        }
+    }
+
+    fun resendEmailVerification() {
+        viewModelScope.launch {
+            mayurAuthRepository.resendEmailVerification()
+        }
+    }
+
+    fun signOutToGuestMode() {
+        viewModelScope.launch {
+            disableRestrictedFeaturesForGuest()
+            mayurAuthRepository.signOutToGuestMode()
+        }
+    }
+
+    fun deleteEmailAccount(currentPassword: String) {
+        viewModelScope.launch {
+            val result = mayurAuthRepository.deleteEmailAccount(currentPassword)
+            if (result is domain.auth.AuthActionResult.Success) {
+                disableRestrictedFeaturesForGuest()
+            }
+        }
+    }
+
+    fun deleteGoogleAccount(activity: android.app.Activity) {
+        viewModelScope.launch {
+            val result = mayurAuthRepository.deleteGoogleAccount(activity)
+            if (result is domain.auth.AuthActionResult.Success) {
+                disableRestrictedFeaturesForGuest()
+            }
+        }
+    }
+
+    /**
+     * Disables only the sign-in-restricted feature toggles upon sign-out or session expiration,
+     * while preserving all local user data (playlists, likes, profile, history, achievements,
+     * unlocked cosmetics, and non-restricted settings) intact on device.
+     */
+    private fun disableRestrictedFeaturesForGuest() {
+        _pendingReturnFeature.value = null
+        val disabledPet = _virtualPetSettings.value.copy(enabled = false)
+        _virtualPetSettings.value = disabledPet
+        _seekbarStyle.value = SeekbarStyle.DEFAULT
+        preferences.seekbarStyle = SeekbarStyle.DEFAULT
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { virtualPetPrefs.saveSettings(disabledPet) }
+            runCatching {
+                ambientEffectsPrefs.updateWeatherSettings { it.copy(mode = domain.weather.WeatherEffectMode.OFF) }
+            }
+            runCatching {
+                festivalAtmospherePrefs.updateSettings { it.copy(enabled = false) }
+            }
+            runCatching { seekbarPrefs.setSeekbarStyle(SeekbarStyle.DEFAULT) }
+        }
+    }
+
+    private fun onAuthenticatedSuccessfully() {
+        // Dismiss sign-in prompt and keep _pendingReturnFeature so UI returns the user to
+        // the feature they attempted to access without auto-enabling it or interrupting playback.
+        _featureSignInPrompt.value = null
     }
 
     fun updateMotionConfig(
@@ -2695,7 +3148,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     newQueue = req.queue,
                     startIndex = req.index,
                     manualStreamId = req.manualStreamId,
-                    resumePositionMs = req.resumePositionMs
+                    resumePositionMs = req.resumePositionMs,
+                    isBackgroundResumption = req.isBackgroundResumption
                 )
             } ?: run {
                 if (pendingTogglePlayOnConnect) {
@@ -2725,7 +3179,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         val queue: List<Song>?,
         val index: Int,
         val manualStreamId: String? = null,
-        val resumePositionMs: Long = 0L
+        val resumePositionMs: Long = 0L,
+        val isBackgroundResumption: Boolean = false
     )
 
     private var pendingPlayRequest: PendingPlayRequest? = null
@@ -2920,7 +3375,24 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 .catch { e -> Log.w(TAG, "Virtual pet DataStore stream error", e) }
                 .take(1)
                 .collect { saved ->
-                    _virtualPetSettings.value = saved
+                    _virtualPetSettings.value = if (authSessionState.value.isSignedIn) {
+                        saved
+                    } else {
+                        saved.copy(enabled = false)
+                    }
+                }
+        }
+        // Automatically enforce guest restrictions when an active session expires or signs out
+        viewModelScope.launch {
+            var previouslySignedIn = authSessionState.value.isSignedIn
+            authSessionState
+                .map { it.isSignedIn }
+                .distinctUntilChanged()
+                .collect { signedIn ->
+                    if (previouslySignedIn && !signedIn) {
+                        disableRestrictedFeaturesForGuest()
+                    }
+                    previouslySignedIn = signedIn
                 }
         }
         // Deferred Achievements initialization & real history backfill (never blocks first frame)
@@ -3098,6 +3570,25 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 festivalRepository.syncOnAppOpenIfNeeded(automaticDailySyncEnabled = autoEnabled)
             }.onFailure { e ->
                 Log.w(TAG, "Festival calendar initialization deferred: ${e.message}")
+            }
+        }
+        // Defer Ambient Movies daily WorkManager scheduling, stale sync, and IST midnight rollover watcher
+        viewModelScope.launch(Dispatchers.IO) {
+            startupDeferredWorkGate.await()
+            runCatching {
+                recalculateAmbientMoviesForCurrentIstDate()
+                if (tmdbCredentialVault.hasCredential()) {
+                    data.movies.AmbientMoviesRepository.scheduleDailyBackgroundSync(getApplication())
+                    ambientMoviesRepository.syncMovies(force = false)
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "Ambient Movies startup init skipped: ${e.javaClass.simpleName}")
+            }
+            // Keep IST release-day lifecycle accurate even if the app remains open overnight
+            while (true) {
+                val waitMs = domain.movies.MovieAmbientEventResolver.millisUntilNextIndiaMidnight() + 750L
+                delay(waitMs)
+                recalculateAmbientMoviesForCurrentIstDate()
             }
         }
     }
@@ -3408,8 +3899,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         startIndex: Int = -1,
         manualStreamId: String? = null,
         resumePositionMs: Long = 0L,
-        transitionDirection: Int = 0
+        transitionDirection: Int = 0,
+        isBackgroundResumption: Boolean = false
     ) {
+        // Online music and online video playback are completely unlimited for guests.
         videoController.pauseForAudioHandoff()
         _trackTransitionDirection.value = transitionDirection
         crossfadeToken++
@@ -3491,7 +3984,9 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         val engine = musicService?.audioEngine
         val controller = unifiedPlaybackController
         if (engine == null || controller == null) {
-            pendingPlayRequest = PendingPlayRequest(hydratedSong, q, idx, manualStreamId, resumePositionMs)
+            pendingPlayRequest = PendingPlayRequest(
+                hydratedSong, q, idx, manualStreamId, resumePositionMs, isBackgroundResumption
+            )
             if (!isBound) bindMusicService()
             return
         }
@@ -3714,7 +4209,13 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 if (cur.isOnline) {
                     onlineRepository.invalidateStreamCache(cur.contentUrl.ifBlank { cur.uri.toString() })
                 }
-                playSong(cur, _queue.value, _queueIndex.value, resumePositionMs = restoredPos)
+                playSong(
+                    cur,
+                    _queue.value,
+                    _queueIndex.value,
+                    resumePositionMs = restoredPos,
+                    isBackgroundResumption = true
+                )
             }
         } else if (_allSongs.value.isNotEmpty()) {
             playSong(_allSongs.value.first())
@@ -3833,6 +4334,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun onAppBackgrounded(isChangingConfigurations: Boolean) {
         if (isChangingConfigurations) return
+        mayurAnalyticsManager.onAppBackgrounded(isChangingConfigurations = false)
         val currentlyPlaying = _playbackInfo.value.isPlaying
         val currentPos = musicService?.audioEngine?.currentPosition ?: _playbackInfo.value.currentPositionMs
         recordListeningEventAsync(listeningTimeTracker.checkpointIfPlaying(minElapsedMs = 1_000L))
@@ -5326,6 +5828,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun createPlaylist(name: String) {
         viewModelScope.launch(Dispatchers.IO) {
             dao.insertPlaylist(PlaylistEntity(name = name))
+            mayurAnalyticsManager.logPlaylistCreated(isOnlinePlaylist = false)
         }
     }
 
@@ -6195,6 +6698,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             onlineLibraryRepository.createOnlinePlaylist(name)
                 .onSuccess { newId ->
+                    mayurAnalyticsManager.logPlaylistCreated(isOnlinePlaylist = true)
                     if (initialTrack != null) {
                         onlineLibraryRepository.addTrackToOnlinePlaylist(newId, initialTrack)
                     }
@@ -6434,6 +6938,13 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun requestDownloadTrack(track: OnlineTrack) {
+        if (!requestFeatureAccess(
+                feature = domain.auth.RestrictedFeature.ONLINE_AUDIO_DOWNLOAD,
+                detailNote = track.title
+            )
+        ) {
+            return
+        }
         viewModelScope.launch {
             when (val check = downloadCoordinator.checkDownloadability(track)) {
                 is domain.download.DownloadabilityResult.AlreadyDownloaded -> {
@@ -6525,6 +7036,15 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         video: domain.video.OnlineVideoItem,
         option: data.download.VideoDownloadOption
     ) {
+        if (option.mediaType == domain.download.DownloadMediaType.AUDIO &&
+            !requestFeatureAccess(
+                feature = domain.auth.RestrictedFeature.ONLINE_AUDIO_DOWNLOAD,
+                detailNote = video.title
+            )
+        ) {
+            _pendingVideoDownload.value = null
+            return
+        }
         _pendingVideoDownload.value = null
         viewModelScope.launch {
             val config = downloadCoordinator.preferences.getLocationConfig()
@@ -7151,6 +7671,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        mayurAuthRepository.dispose()
         lyricsLoadJob?.cancel()
         lyricsSearchJob?.cancel()
         lyricsPositionJob?.cancel()

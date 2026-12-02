@@ -34,9 +34,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,14 +92,16 @@ fun MiniPlayerView(
     } else 0f
 
     val palette = ui.theme.LocalDynamicColorPalette.current
+    val motionState = ui.motion.LocalEffectiveMotionState.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val dragOffsetX = remember { Animatable(0f) }
-    val dragOffsetY = remember { Animatable(0f) }
-    val horizontalThresholdPx = with(density) { 56.dp.toPx() }
-    val verticalUpThresholdPx = with(density) { 42.dp.toPx() }
-    val verticalDownThresholdPx = with(density) { 44.dp.toPx() }
-    val velocityThresholdPx = with(density) { 560.dp.toPx() }
+    var liveDragX by remember { mutableFloatStateOf(0f) }
+    var liveDragY by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val horizontalThresholdPx = with(density) { 52.dp.toPx() }
+    val verticalUpThresholdPx = with(density) { 36.dp.toPx() }
+    val verticalDownThresholdPx = with(density) { 40.dp.toPx() }
+    val velocityThresholdPx = with(density) { 480.dp.toPx() }
     val maxHorizontalDragPx = with(density) { 78.dp.toPx() }
     val maxVerticalDragPx = with(density) { 62.dp.toPx() }
 
@@ -104,32 +109,79 @@ fun MiniPlayerView(
     val latestOnPlayPrevious by rememberUpdatedState(onPlayPrevious)
     val latestOnSwipeUpExpand by rememberUpdatedState(onSwipeUpExpand)
     val latestOnSwipeDownDismiss by rememberUpdatedState(onSwipeDownDismiss)
+    val latestMotionState by rememberUpdatedState(motionState)
+    val latestHorizontalThresholdPx by rememberUpdatedState(horizontalThresholdPx)
+    val latestVerticalUpThresholdPx by rememberUpdatedState(verticalUpThresholdPx)
+    val latestVerticalDownThresholdPx by rememberUpdatedState(verticalDownThresholdPx)
+    val latestVelocityThresholdPx by rememberUpdatedState(velocityThresholdPx)
+    val latestMaxHorizontalDragPx by rememberUpdatedState(maxHorizontalDragPx)
+    val latestMaxVerticalDragPx by rememberUpdatedState(maxVerticalDragPx)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .graphicsLayer {
-                translationX = dragOffsetX.value
-                translationY = dragOffsetY.value
+                translationX = liveDragX
+                translationY = liveDragY
             }
             .shadow(12.dp, RoundedCornerShape(20.dp), spotColor = palette.glowColor.copy(alpha = 0.35f))
             .border(1.dp, palette.cardBorder, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .pointerInput(horizontalThresholdPx, verticalUpThresholdPx, verticalDownThresholdPx) {
+            .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
+                val velocityTracker = VelocityTracker()
                 var lastTriggerUptimeMs = Long.MIN_VALUE
+
+                fun settleToRest(initialVelX: Float = 0f, initialVelY: Float = 0f) {
+                    val startX = liveDragX
+                    val startY = liveDragY
+                    if (startX == 0f && startY == 0f) return
+                    if (!latestMotionState.animationsEnabled) {
+                        liveDragX = 0f
+                        liveDragY = 0f
+                        return
+                    }
+                    val spec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                    settleJob?.cancel()
+                    settleJob = scope.launch {
+                        if (startX != 0f) {
+                            launch {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = startX,
+                                    targetValue = 0f,
+                                    initialVelocity = initialVelX.coerceIn(-1000f, 1000f),
+                                    animationSpec = spec
+                                ) { value, _ -> liveDragX = value }
+                            }
+                        }
+                        if (startY != 0f) {
+                            launch {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = startY,
+                                    targetValue = 0f,
+                                    initialVelocity = initialVelY.coerceIn(-1000f, 1000f),
+                                    animationSpec = spec
+                                ) { value, _ -> liveDragY = value }
+                            }
+                        }
+                    }
+                }
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
+                    settleJob?.cancel()
+                    settleJob = null
                     var totalDx = 0f
                     var totalDy = 0f
+                    var lockOriginDx = 0f
+                    var lockOriginDy = 0f
                     var axisLock = GestureAxisLock.NONE
                     var cancelled = false
                     var lastUptimeMs = down.uptimeMillis
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    velocityTracker.resetTracking()
+                    velocityTracker.addPosition(down.uptimeMillis, androidx.compose.ui.geometry.Offset.Zero)
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
@@ -146,18 +198,32 @@ fun MiniPlayerView(
                         totalDy += delta.y
 
                         if (axisLock == GestureAxisLock.NONE) {
-                            axisLock = MiniPlayerGestureMath.resolveAxisLock(totalDx, totalDy, touchSlop)
+                            val candidate = MiniPlayerGestureMath.resolveAxisLock(totalDx, totalDy, touchSlop)
+                            if (candidate != GestureAxisLock.NONE) {
+                                axisLock = candidate
+                                lockOriginDx = totalDx
+                                lockOriginDy = totalDy
+                            }
                         }
 
                         if (axisLock != GestureAxisLock.NONE) {
                             change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            velocityTracker.addPosition(
+                                change.uptimeMillis,
+                                androidx.compose.ui.geometry.Offset(totalDx, totalDy)
+                            )
                             if (axisLock == GestureAxisLock.HORIZONTAL) {
-                                val dampedX = MiniPlayerGestureMath.dampedOffset(totalDx, maxHorizontalDragPx)
-                                scope.launch { dragOffsetX.snapTo(dampedX) }
+                                liveDragX = MiniPlayerGestureMath.dampedOffset(
+                                    totalDx - lockOriginDx,
+                                    latestMaxHorizontalDragPx
+                                )
+                                if (liveDragY != 0f) liveDragY = 0f
                             } else {
-                                val dampedY = MiniPlayerGestureMath.dampedOffset(totalDy, maxVerticalDragPx)
-                                scope.launch { dragOffsetY.snapTo(dampedY) }
+                                liveDragY = MiniPlayerGestureMath.dampedOffset(
+                                    totalDy - lockOriginDy,
+                                    latestMaxVerticalDragPx
+                                )
+                                if (liveDragX != 0f) liveDragX = 0f
                             }
                         }
                     }
@@ -172,10 +238,10 @@ fun MiniPlayerView(
                             totalDy = totalDy,
                             velocityX = velocity.x,
                             velocityY = velocity.y,
-                            horizontalThresholdPx = horizontalThresholdPx,
-                            verticalUpThresholdPx = verticalUpThresholdPx,
-                            verticalDownThresholdPx = verticalDownThresholdPx,
-                            velocityThresholdPx = velocityThresholdPx,
+                            horizontalThresholdPx = latestHorizontalThresholdPx,
+                            verticalUpThresholdPx = latestVerticalUpThresholdPx,
+                            verticalDownThresholdPx = latestVerticalDownThresholdPx,
+                            velocityThresholdPx = latestVelocityThresholdPx,
                             allowExpandUp = true,
                             allowCollapseOrDismissDown = latestOnSwipeDownDismiss != null
                         )
@@ -190,25 +256,24 @@ fun MiniPlayerView(
                     when (decision) {
                         MiniPlayerGestureAction.SKIP_NEXT -> {
                             latestOnPlayNext()
-                            scope.launch { dragOffsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                            settleToRest(initialVelX = velocity.x * 0.25f)
                         }
                         MiniPlayerGestureAction.SKIP_PREVIOUS -> {
                             latestOnPlayPrevious()
-                            scope.launch { dragOffsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                            settleToRest(initialVelX = velocity.x * 0.25f)
                         }
                         MiniPlayerGestureAction.EXPAND_FULL_PLAYER -> {
-                            scope.launch { dragOffsetY.snapTo(0f) }
+                            liveDragX = 0f
+                            liveDragY = 0f
                             latestOnSwipeUpExpand()
                         }
                         MiniPlayerGestureAction.COLLAPSE_OR_DISMISS -> {
-                            scope.launch { dragOffsetY.snapTo(0f) }
+                            liveDragX = 0f
+                            liveDragY = 0f
                             latestOnSwipeDownDismiss?.invoke()
                         }
                         MiniPlayerGestureAction.NONE -> {
-                            scope.launch {
-                                launch { dragOffsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
-                                launch { dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
-                            }
+                            settleToRest(initialVelX = velocity.x * 0.2f, initialVelY = velocity.y * 0.2f)
                         }
                     }
                 }

@@ -160,8 +160,44 @@ object SonoraMotionSpecs {
     fun gestureSpringSpec(motion: EffectiveMotionState): FiniteAnimationSpec<Float> {
         if (!motion.animationsEnabled) return snap()
         return spring(
-            dampingRatio = if (motion.allowLargeScaleMovement) Spring.DampingRatioMediumBouncy else Spring.DampingRatioNoBouncy,
+            dampingRatio = if (motion.allowLargeScaleMovement) Spring.DampingRatioNoBouncy else Spring.DampingRatioNoBouncy,
             stiffness = if (motion.allowLargeScaleMovement) Spring.StiffnessMedium else Spring.StiffnessMediumLow
+        )
+    }
+
+    /** Crisp, controlled settle spring for mini-player horizontal skip and vertical snap-back. */
+    fun miniPlayerSettleSpring(motion: EffectiveMotionState): FiniteAnimationSpec<Float> {
+        if (!motion.animationsEnabled) return snap()
+        return spring(
+            dampingRatio = 0.84f,
+            stiffness = 620f
+        )
+    }
+
+    /** Smooth, low-overshoot settle spring for floating PiP and circular medallion positioning. */
+    fun floatingPipSettleSpring(motion: EffectiveMotionState): FiniteAnimationSpec<Float> {
+        if (!motion.animationsEnabled) return snap()
+        return spring(
+            dampingRatio = 0.86f,
+            stiffness = 520f
+        )
+    }
+
+    /** Zero-bounce controlled settle spring for Queue & modal swipe-to-dismiss retraction. */
+    fun sheetDismissSettleSpring(motion: EffectiveMotionState): FiniteAnimationSpec<Float> {
+        if (!motion.animationsEnabled) return snap()
+        return spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 580f
+        )
+    }
+
+    /** Natural damped settle spring for full-player artwork swipe release. */
+    fun artworkSwipeSettleSpring(motion: EffectiveMotionState): FiniteAnimationSpec<Float> {
+        if (!motion.animationsEnabled) return snap()
+        return spring(
+            dampingRatio = 0.82f,
+            stiffness = 560f
         )
     }
 }
@@ -761,19 +797,25 @@ fun Modifier.horizontalSwipeNavigation(
     val edgeExclusionPx = with(density) { 24.dp.toPx() }
 
     val latestEnabled by rememberUpdatedState(enabled && motion.swipeNavigationEnabled)
+    val latestMotion by rememberUpdatedState(motion)
+    val latestThresholdPx by rememberUpdatedState(thresholdPx)
+    val latestVelocityThresholdPx by rememberUpdatedState(velocityThresholdPx)
+    val latestEdgeExclusionPx by rememberUpdatedState(edgeExclusionPx)
     val latestHapticEnabled by rememberUpdatedState(motion.hapticEnabled)
     val latestOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val latestOnSwipeRight by rememberUpdatedState(onSwipeRight)
 
-    this.pointerInput(enabled, motion.swipeNavigationEnabled, thresholdPx, velocityThresholdPx) {
-        if (!latestEnabled) return@pointerInput
+    this.pointerInput(Unit) {
         val touchSlop = viewConfiguration.touchSlop
+        val velocityTracker = VelocityTracker()
         var lastTriggerUptimeMs = Long.MIN_VALUE
 
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true)
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!latestEnabled) return@awaitEachGesture
             val width = size.width.toFloat()
-            if (down.position.x < edgeExclusionPx || down.position.x > (width - edgeExclusionPx)) {
+            val edgePx = latestEdgeExclusionPx
+            if (down.position.x < edgePx || down.position.x > (width - edgePx)) {
                 return@awaitEachGesture
             }
 
@@ -782,8 +824,8 @@ fun Modifier.horizontalSwipeNavigation(
             var lockedHorizontal = false
             var cancelled = false
             var lastEventUptimeMs = down.uptimeMillis
-            val velocityTracker = VelocityTracker()
-            velocityTracker.addPosition(down.uptimeMillis, down.position)
+            velocityTracker.resetTracking()
+            velocityTracker.addPosition(down.uptimeMillis, androidx.compose.ui.geometry.Offset.Zero)
 
             while (true) {
                 val event = awaitPointerEvent()
@@ -811,30 +853,35 @@ fun Modifier.horizontalSwipeNavigation(
                         cancelled = true
                         break
                     }
-                    if (absX > touchSlop && absX > absY * 1.35f) {
+                    if (absX > touchSlop && absX > absY * 1.30f) {
                         lockedHorizontal = true
                     }
                 }
 
                 if (lockedHorizontal) {
                     change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    velocityTracker.addPosition(
+                        change.uptimeMillis,
+                        androidx.compose.ui.geometry.Offset(totalDx, totalDy)
+                    )
                 }
             }
 
-            if (!cancelled && lockedHorizontal) {
+            if (!cancelled && lockedHorizontal && latestEnabled) {
                 val velocityX = velocityTracker.calculateVelocity().x
-                val triggered = motion.shouldTriggerSwipe(
+                val curThresholdPx = latestThresholdPx
+                val curVelocityThresholdPx = latestVelocityThresholdPx
+                val triggered = latestMotion.shouldTriggerSwipe(
                     dragPx = totalDx,
                     velocityPxPerSec = velocityX,
-                    thresholdPx = thresholdPx,
-                    velocityPxThreshold = velocityThresholdPx
+                    thresholdPx = curThresholdPx,
+                    velocityPxThreshold = curVelocityThresholdPx
                 )
                 val cooldownElapsed = lastTriggerUptimeMs == Long.MIN_VALUE ||
                     (lastEventUptimeMs - lastTriggerUptimeMs) >= 160L
                 if (triggered && cooldownElapsed) {
                     lastTriggerUptimeMs = lastEventUptimeMs
-                    val goingLeft = if (abs(totalDx) > thresholdPx * 0.45f) totalDx < 0f else velocityX < 0f
+                    val goingLeft = if (abs(totalDx) > curThresholdPx * 0.45f) totalDx < 0f else velocityX < 0f
                     if (latestHapticEnabled) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }

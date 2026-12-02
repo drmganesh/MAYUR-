@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -82,6 +83,7 @@ import ui.motion.GestureAxisLock
 import ui.motion.LocalEffectiveMotionState
 import ui.motion.MiniPlayerGestureAction
 import ui.motion.MiniPlayerGestureMath
+import ui.motion.SonoraMotionSpecs
 import ui.motion.SonoraTransitions
 import ui.motion.rememberMotionAwareHaptic
 import ui.theme.EditorialColors
@@ -149,6 +151,7 @@ fun FloatingMiniPlayer(
 
     var liveDragX by remember { mutableFloatStateOf(0f) }
     var liveDragY by remember { mutableFloatStateOf(0f) }
+    var isDraggingMiniPlayer by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val horizontalThresholdPx = with(density) { 52.dp.toPx() }
     val verticalUpThresholdPx = with(density) { 32.dp.toPx() }
@@ -156,6 +159,12 @@ fun FloatingMiniPlayer(
     val velocityThresholdPx = with(density) { 480.dp.toPx() }
     val maxHorizontalDragPx = with(density) { 78.dp.toPx() }
     val maxVerticalDragPx = with(density) { 62.dp.toPx() }
+    val latestHorizontalThresholdPx by rememberUpdatedState(horizontalThresholdPx)
+    val latestVerticalUpThresholdPx by rememberUpdatedState(verticalUpThresholdPx)
+    val latestVerticalDownThresholdPx by rememberUpdatedState(verticalDownThresholdPx)
+    val latestVelocityThresholdPx by rememberUpdatedState(velocityThresholdPx)
+    val latestMaxHorizontalDragPx by rememberUpdatedState(maxHorizontalDragPx)
+    val latestMaxVerticalDragPx by rememberUpdatedState(maxVerticalDragPx)
 
     val isCompactFloatingStyle = miniPlayerStyle == MiniPlayerStyle.CIRCULAR_PLAYER ||
         miniPlayerStyle == MiniPlayerStyle.FLOATING_CORNER_PLAYER
@@ -276,9 +285,10 @@ fun FloatingMiniPlayer(
                 }
                 customActions = actions
             }
-            .pointerInput(horizontalThresholdPx, verticalUpThresholdPx, verticalDownThresholdPx) {
+            .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
                 var lastTriggerUptimeMs = Long.MIN_VALUE
+                val velocityTracker = VelocityTracker()
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -289,11 +299,13 @@ fun FloatingMiniPlayer(
 
                     var totalDx = 0f
                     var totalDy = 0f
+                    var lockOriginDx = 0f
+                    var lockOriginDy = 0f
                     var axisLock = GestureAxisLock.NONE
                     var cancelled = false
                     var lastUptimeMs = down.uptimeMillis
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    velocityTracker.resetTracking()
+                    velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
@@ -308,6 +320,7 @@ fun FloatingMiniPlayer(
                         val delta = change.positionChange()
                         totalDx += delta.x
                         totalDy += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
 
                         if (axisLock == GestureAxisLock.NONE) {
                             val candidate = MiniPlayerGestureMath.resolveAxisLock(
@@ -322,28 +335,38 @@ fun FloatingMiniPlayer(
                                     break
                                 }
                                 axisLock = GestureAxisLock.HORIZONTAL
+                                lockOriginDx = totalDx
+                                isDraggingMiniPlayer = true
                             } else if (candidate == GestureAxisLock.VERTICAL) {
                                 // Vertical swipe-up/down works smoothly even if gesture started near bottom seekbar edge
                                 if (!latestIsSeekbarScrubbing || abs(totalDy) > abs(totalDx) * 1.6f) {
                                     axisLock = GestureAxisLock.VERTICAL
+                                    lockOriginDy = totalDy
+                                    isDraggingMiniPlayer = true
                                 }
                             }
                         }
 
                         if (axisLock != GestureAxisLock.NONE) {
                             change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            // Synchronous state write: zero per-move coroutine dispatch lag
+                            // Synchronous state write minus lock origin: zero jump on lock & zero per-move coroutine lag
                             if (axisLock == GestureAxisLock.HORIZONTAL) {
-                                liveDragX = MiniPlayerGestureMath.dampedOffset(totalDx, maxHorizontalDragPx)
+                                liveDragX = MiniPlayerGestureMath.dampedOffset(
+                                    totalDx - lockOriginDx,
+                                    latestMaxHorizontalDragPx
+                                )
                                 if (liveDragY != 0f) liveDragY = 0f
                             } else {
-                                liveDragY = MiniPlayerGestureMath.dampedOffset(totalDy, maxVerticalDragPx)
+                                liveDragY = MiniPlayerGestureMath.dampedOffset(
+                                    totalDy - lockOriginDy,
+                                    latestMaxVerticalDragPx
+                                )
                                 if (liveDragX != 0f) liveDragX = 0f
                             }
                         }
                     }
 
+                    isDraggingMiniPlayer = false
                     val velocity = velocityTracker.calculateVelocity()
                     val cooldownElapsed = lastTriggerUptimeMs == Long.MIN_VALUE ||
                         (lastUptimeMs - lastTriggerUptimeMs) >= 180L
@@ -355,10 +378,10 @@ fun FloatingMiniPlayer(
                             totalDy = totalDy,
                             velocityX = velocity.x,
                             velocityY = velocity.y,
-                            horizontalThresholdPx = horizontalThresholdPx,
-                            verticalUpThresholdPx = verticalUpThresholdPx,
-                            verticalDownThresholdPx = verticalDownThresholdPx,
-                            velocityThresholdPx = velocityThresholdPx,
+                            horizontalThresholdPx = latestHorizontalThresholdPx,
+                            verticalUpThresholdPx = latestVerticalUpThresholdPx,
+                            verticalDownThresholdPx = latestVerticalDownThresholdPx,
+                            velocityThresholdPx = latestVelocityThresholdPx,
                             allowExpandUp = true,
                             allowCollapseOrDismissDown = latestOnSwipeDownAction != null
                         )
@@ -379,6 +402,7 @@ fun FloatingMiniPlayer(
                             liveDragY = 0f
                             return
                         }
+                        val settleSpec = SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
                         settleJob?.cancel()
                         settleJob = scope.launch {
                             if (startX != 0f) {
@@ -386,8 +410,8 @@ fun FloatingMiniPlayer(
                                     androidx.compose.animation.core.animate(
                                         initialValue = startX,
                                         targetValue = 0f,
-                                        initialVelocity = initialVelX.coerceIn(-900f, 900f),
-                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+                                        initialVelocity = initialVelX.coerceIn(-1200f, 1200f),
+                                        animationSpec = settleSpec
                                     ) { value, _ ->
                                         liveDragX = value
                                     }
@@ -398,8 +422,8 @@ fun FloatingMiniPlayer(
                                     androidx.compose.animation.core.animate(
                                         initialValue = startY,
                                         targetValue = 0f,
-                                        initialVelocity = initialVelY.coerceIn(-900f, 900f),
-                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+                                        initialVelocity = initialVelY.coerceIn(-1200f, 1200f),
+                                        animationSpec = settleSpec
                                     ) { value, _ ->
                                         liveDragY = value
                                     }
@@ -432,7 +456,7 @@ fun FloatingMiniPlayer(
                             latestOnSwipeDownAction?.invoke()
                         }
                         MiniPlayerGestureAction.NONE -> {
-                            settleToRest(initialVelX = velocity.x * 0.2f, initialVelY = velocity.y * 0.2f)
+                            settleToRest(initialVelX = velocity.x * 0.22f, initialVelY = velocity.y * 0.22f)
                         }
                     }
                 }
@@ -452,7 +476,7 @@ fun FloatingMiniPlayer(
                     colors = colors,
                     surfaceRole = domain.weather.WeatherSurfaceRole.MiniPlayer(miniPlayerStyle),
                     isActive = true,
-                    screenVisible = true,
+                    screenVisible = !isDraggingMiniPlayer,
                     modifier = Modifier.matchParentSize(),
                     testTagName = "mini_player_weather_atmosphere_overlay"
                 )

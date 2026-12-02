@@ -40,9 +40,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         data.achievements.AchievementProgressEntity::class,
         data.achievements.UnlockedCosmeticEntity::class,
         data.achievements.AchievementActivityStatsEntity::class,
-        data.achievements.DiscoveredMusicKeyEntity::class
+        data.achievements.DiscoveredMusicKeyEntity::class,
+        data.movies.CachedIndiaMovieEntity::class,
+        data.movies.MovieDateOverrideEntity::class,
+        data.movies.CustomMovieAmbientProfileEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -50,6 +53,7 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun festivalCalendarDao(): data.festival.FestivalCalendarDao
     abstract fun playlistImportDao(): data.playlistimport.PlaylistImportDao
     abstract fun achievementDao(): data.achievements.AchievementDao
+    abstract fun movieAmbientDao(): data.movies.MovieAmbientDao
 
     companion object {
         @Volatile
@@ -739,6 +743,60 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_india_movies` (
+                        `tmdbMovieId` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `originalTitle` TEXT NOT NULL,
+                        `indiaTheatricalDateIso` TEXT,
+                        `releaseType` INTEGER NOT NULL,
+                        `isVerifiedIndiaTheatrical` INTEGER NOT NULL,
+                        `genresCsv` TEXT NOT NULL,
+                        `keywordsCsv` TEXT NOT NULL,
+                        `posterPath` TEXT,
+                        `overview` TEXT NOT NULL,
+                        `popularity` REAL NOT NULL,
+                        `syncedAtEpochMs` INTEGER NOT NULL,
+                        `sourceRegion` TEXT NOT NULL,
+                        PRIMARY KEY(`tmdbMovieId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cached_india_movies_indiaTheatricalDateIso` ON `cached_india_movies` (`indiaTheatricalDateIso`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cached_india_movies_isVerifiedIndiaTheatrical` ON `cached_india_movies` (`isVerifiedIndiaTheatrical`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `movie_date_overrides` (
+                        `tmdbMovieId` INTEGER NOT NULL,
+                        `correctedIndiaDateIso` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`tmdbMovieId`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_movie_ambient_profiles` (
+                        `tmdbMovieId` INTEGER NOT NULL,
+                        `movieTitle` TEXT NOT NULL,
+                        `effectProfileId` TEXT NOT NULL,
+                        `profileJson` TEXT NOT NULL,
+                        `priority` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`tmdbMovieId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_custom_movie_ambient_profiles_priority` ON `custom_movie_ambient_profiles` (`priority`)")
+            }
+        }
+
         fun getDatabase(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -760,7 +818,8 @@ abstract class SonoraDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
                     .build()

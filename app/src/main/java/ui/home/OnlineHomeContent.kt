@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -134,6 +135,7 @@ fun OnlineHomeContent(
     onOpenRecommendedAlbum: (OnlineTrack) -> Unit = {},
     hasMusicMiniPlayer: Boolean = currentSong != null,
     petContent: (@Composable (Dp) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val onlineYourMix = remember(discoverSections, recentlyPlayedOnline, savedOnlineTracks, recommendationProfile, countryCode) {
@@ -160,6 +162,7 @@ fun OnlineHomeContent(
         onlineYourMix.songs.any { it.id == currentSong.id }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("home_lazy_column"),

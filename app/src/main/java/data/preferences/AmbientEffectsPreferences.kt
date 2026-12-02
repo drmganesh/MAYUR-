@@ -140,7 +140,7 @@ data class SnowfallSettings(
  */
 data class WeatherAmbientSettings(
     val selectedLocation: OdishaWeatherLocation = OdishaWeatherLocation.PAIKAMAL,
-    val mode: WeatherEffectMode = WeatherEffectMode.AUTOMATIC,
+    val mode: WeatherEffectMode = WeatherEffectMode.OFF,
     val manualPreset: ManualAtmospherePreset = ManualAtmospherePreset.RAIN,
     val effectIntensity: AtmosphereIntensityPreset = AtmosphereIntensityPreset.MEDIUM,
     val particleDensity: Float = 0.72f,

@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,17 +49,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -81,11 +85,16 @@ import com.example.ui.theme.PlusJakartaFontFamily
 import domain.video.VideoAspectRatioCalculator
 import domain.video.VideoPlaybackProgress
 import domain.video.VideoPlayerUiState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import ui.motion.FloatingPipLayoutMath
 import ui.motion.FloatingPipRectPx
+import ui.motion.LocalEffectiveMotionState
+import ui.motion.SonoraMotionSpecs
 import ui.theme.EditorialColors
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -169,11 +178,30 @@ fun FloatingVideoMiniPlayer(
     }
     var normalizedX by rememberSaveable { mutableFloatStateOf(initialNormalizedX.coerceIn(0f, 1f)) }
     var normalizedY by rememberSaveable { mutableFloatStateOf(initialNormalizedY.coerceIn(0f, 1f)) }
+    val scope = rememberCoroutineScope()
+    val motionState = LocalEffectiveMotionState.current
+    val latestMotionState by rememberUpdatedState(motionState)
+
     // Live drag delta read strictly inside .offset {} so 1-finger drag causes 0 recompositions
     var liveDragDeltaX by remember { mutableFloatStateOf(0f) }
     var liveDragDeltaY by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     var isPinching by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
+
+    // Deduplicate & defer system PiP sourceRectHint updates while actively dragging/pinching
+    // so main-thread WindowManager Binder IPC never runs at 60-120Hz mid-gesture.
+    val lastEmittedBounds = remember { arrayOfNulls<Rect>(1) }
+    val pendingBounds = remember { arrayOfNulls<Rect>(1) }
+    LaunchedEffect(isDragging, isPinching) {
+        if (!isDragging && !isPinching) {
+            val latest = pendingBounds[0]
+            if (latest != null && latest != lastEmittedBounds[0]) {
+                lastEmittedBounds[0] = latest
+                latestOnVideoViewportBoundsChanged?.invoke(latest)
+            }
+        }
+    }
 
     // Auto-hide controls shortly after inactivity while playing smoothly (pause timer while dragging/pinching)
     LaunchedEffect(
@@ -282,7 +310,12 @@ fun FloatingVideoMiniPlayer(
                         val r = b.right.roundToInt()
                         val bt = b.bottom.roundToInt()
                         if (r > l && bt > t) {
-                            cb(Rect(l, t, r, bt))
+                            val rect = Rect(l, t, r, bt)
+                            pendingBounds[0] = rect
+                            if (!isDragging && !isPinching && rect != lastEmittedBounds[0]) {
+                                lastEmittedBounds[0] = rect
+                                cb(rect)
+                            }
                         }
                     }
                     .testTag("floating_pip_video_surface")
@@ -319,22 +352,28 @@ fun FloatingVideoMiniPlayer(
                             }
                         )
                     }
-                    .pointerInput(video.videoId) {
+                    .pointerInput(Unit) {
                         val touchSlop = viewConfiguration.touchSlop
+                        val velocityTracker = VelocityTracker()
 
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            settleJob?.cancel()
+                            settleJob = null
                             val firstDownConsumedByChild = firstDown.isConsumed
                             var mode = 0 // 0=undecided/tap, 1=oneFingerDrag, 2=twoFingerPinch
                             var accumDx = 0f
                             var accumDy = 0f
 
                             // Live working coordinates for smooth multi-frame drag/pinch without drift
-                            var workingX = latestOffsetX
-                            var workingY = latestOffsetY
+                            var workingX = latestOffsetX + liveDragDeltaX
+                            var workingY = latestOffsetY + liveDragDeltaY
                             var workingW = latestPipWidth
                             var workingH = latestPipHeight
                             var workingFraction = widthFraction
+
+                            velocityTracker.resetTracking()
+                            velocityTracker.addPosition(firstDown.uptimeMillis, Offset(workingX, workingY))
 
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
@@ -344,15 +383,18 @@ fun FloatingVideoMiniPlayer(
                                 if (activeChanges.size >= 2) {
                                     // Two-finger pinch-to-resize ALWAYS takes precedence over 1-finger drag/tap
                                     if (mode != 2) {
-                                        if (mode == 1 && (liveDragDeltaX != 0f || liveDragDeltaY != 0f)) {
+                                        if (liveDragDeltaX != 0f || liveDragDeltaY != 0f) {
+                                            workingX = latestOffsetX + liveDragDeltaX
+                                            workingY = latestOffsetY + liveDragDeltaY
                                             liveDragDeltaX = 0f
                                             liveDragDeltaY = 0f
+                                        } else {
+                                            workingX = latestOffsetX
+                                            workingY = latestOffsetY
                                         }
                                         mode = 2
                                         isDragging = false
                                         isPinching = true
-                                        workingX = latestOffsetX
-                                        workingY = latestOffsetY
                                         workingW = latestPipWidth
                                         workingH = latestPipHeight
                                         workingFraction = widthFraction
@@ -385,7 +427,9 @@ fun FloatingVideoMiniPlayer(
                                         workingH = updated.height
                                         workingFraction = updated.widthFraction
 
-                                        widthFraction = workingFraction
+                                        if (abs(widthFraction - workingFraction) > 0.0004f) {
+                                            widthFraction = workingFraction
+                                        }
                                         if (latestHasBoundedHeight) {
                                             val (nx, ny) = FloatingPipLayoutMath.toNormalizedPosition(
                                                 x = workingX,
@@ -398,8 +442,8 @@ fun FloatingVideoMiniPlayer(
                                                 topMarginPx = latestTopMargin,
                                                 bottomMarginPx = latestBottomMargin
                                             )
-                                            normalizedX = nx
-                                            normalizedY = ny
+                                            if (abs(normalizedX - nx) > 0.0004f) normalizedX = nx
+                                            if (abs(normalizedY - ny) > 0.0004f) normalizedY = ny
                                         }
                                     }
                                     event.changes.forEach { it.consume() }
@@ -422,10 +466,12 @@ fun FloatingVideoMiniPlayer(
                                         if (moved > touchSlop) {
                                             mode = 1
                                             isDragging = true
-                                            workingX = latestOffsetX
-                                            workingY = latestOffsetY
+                                            workingX = latestOffsetX + liveDragDeltaX
+                                            workingY = latestOffsetY + liveDragDeltaY
                                             workingW = latestPipWidth
                                             workingH = latestPipHeight
+                                            velocityTracker.resetTracking()
+                                            velocityTracker.addPosition(change.uptimeMillis, Offset(workingX, workingY))
                                         }
                                     }
 
@@ -444,6 +490,7 @@ fun FloatingVideoMiniPlayer(
                                         )
                                         workingX = clampedX
                                         workingY = clampedY
+                                        velocityTracker.addPosition(change.uptimeMillis, Offset(workingX, workingY))
                                         // Update placement-only delta so 1-finger drag runs at display refresh rate with 0 recompositions
                                         liveDragDeltaX = workingX - latestOffsetX
                                         liveDragDeltaY = workingY - latestOffsetY
@@ -452,10 +499,26 @@ fun FloatingVideoMiniPlayer(
                             }
 
                             val finishedMode = mode
+                            isPinching = false
+                            isDragging = false
+
                             if (finishedMode == 1 && latestHasBoundedHeight) {
+                                val velocity = velocityTracker.calculateVelocity()
+                                // Project gentle momentum safely clamped inside screen bounds
+                                val (targetX, targetY) = FloatingPipLayoutMath.clampOffsetPx(
+                                    x = workingX + velocity.x * 0.10f,
+                                    y = workingY + velocity.y * 0.10f,
+                                    widthPx = workingW,
+                                    heightPx = workingH,
+                                    viewportWidthPx = latestViewportW,
+                                    viewportHeightPx = latestViewportH,
+                                    edgeMarginPx = latestEdgeMargin,
+                                    topMarginPx = latestTopMargin,
+                                    bottomMarginPx = latestBottomMargin
+                                )
                                 val (nx, ny) = FloatingPipLayoutMath.toNormalizedPosition(
-                                    x = workingX,
-                                    y = workingY,
+                                    x = targetX,
+                                    y = targetY,
                                     widthPx = workingW,
                                     heightPx = workingH,
                                     viewportWidthPx = latestViewportW,
@@ -466,11 +529,54 @@ fun FloatingVideoMiniPlayer(
                                 )
                                 normalizedX = nx
                                 normalizedY = ny
+
+                                val startDeltaX = workingX - targetX
+                                val startDeltaY = workingY - targetY
+                                if (latestMotionState.animationsEnabled &&
+                                    (abs(startDeltaX) > 0.5f || abs(startDeltaY) > 0.5f)
+                                ) {
+                                    liveDragDeltaX = startDeltaX
+                                    liveDragDeltaY = startDeltaY
+                                    val settleSpec = SonoraMotionSpecs.floatingPipSettleSpring(latestMotionState)
+                                    settleJob?.cancel()
+                                    settleJob = scope.launch {
+                                        if (abs(startDeltaX) > 0.5f) {
+                                            launch {
+                                                animate(
+                                                    initialValue = startDeltaX,
+                                                    targetValue = 0f,
+                                                    initialVelocity = velocity.x.coerceIn(-1600f, 1600f),
+                                                    animationSpec = settleSpec
+                                                ) { value, _ ->
+                                                    liveDragDeltaX = value
+                                                }
+                                            }
+                                        } else {
+                                            liveDragDeltaX = 0f
+                                        }
+                                        if (abs(startDeltaY) > 0.5f) {
+                                            launch {
+                                                animate(
+                                                    initialValue = startDeltaY,
+                                                    targetValue = 0f,
+                                                    initialVelocity = velocity.y.coerceIn(-1600f, 1600f),
+                                                    animationSpec = settleSpec
+                                                ) { value, _ ->
+                                                    liveDragDeltaY = value
+                                                }
+                                            }
+                                        } else {
+                                            liveDragDeltaY = 0f
+                                        }
+                                    }
+                                } else {
+                                    liveDragDeltaX = 0f
+                                    liveDragDeltaY = 0f
+                                }
+                            } else {
+                                liveDragDeltaX = 0f
+                                liveDragDeltaY = 0f
                             }
-                            liveDragDeltaX = 0f
-                            liveDragDeltaY = 0f
-                            isPinching = false
-                            isDragging = false
 
                             when (finishedMode) {
                                 0 -> {

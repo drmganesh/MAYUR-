@@ -115,7 +115,11 @@ fun AmbientEffectsSettingsScreen(
             FestivalCalendarScreen(
                 viewModel = viewModel,
                 onBack = { subScreen = AmbientEffectsSubScreen.MAIN },
-                onOpenFestivalAtmosphere = { subScreen = AmbientEffectsSubScreen.FESTIVAL_ATMOSPHERE },
+                onOpenFestivalAtmosphere = {
+                    if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE)) {
+                        subScreen = AmbientEffectsSubScreen.FESTIVAL_ATMOSPHERE
+                    }
+                },
                 modifier = modifier
             )
         }
@@ -160,7 +164,11 @@ fun AmbientEffectsSettingsScreen(
                 onUpdateSettings = { transform -> viewModel.updateWeatherAmbientSettings(transform) },
                 onRefreshWeather = { viewModel.refreshSelectedWeather(force = true) },
                 onResetSettings = { viewModel.resetWeatherAmbientSettings() },
-                onOpenFestivalAtmosphere = { subScreen = AmbientEffectsSubScreen.FESTIVAL_ATMOSPHERE },
+                onOpenFestivalAtmosphere = {
+                    if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.FESTIVAL_ATMOSPHERE)) {
+                        subScreen = AmbientEffectsSubScreen.FESTIVAL_ATMOSPHERE
+                    }
+                },
                 festivalAtmosphereSubtitle = festivalSummary,
                 onOpenFestivalCalendar = { subScreen = AmbientEffectsSubScreen.FESTIVAL_CALENDAR },
                 festivalCalendarSubtitle = festivalCalendarSummary,

@@ -163,6 +163,14 @@ fun CircularFloatingMiniPlayer(
             }
         }
 
+        val latestMinX by rememberUpdatedState(minX)
+        val latestMaxX by rememberUpdatedState(maxX)
+        val latestMinY by rememberUpdatedState(minY)
+        val latestMaxY by rememberUpdatedState(maxY)
+        val latestDismissThresholdPx by rememberUpdatedState(dismissThresholdPx)
+        val latestRestoreThresholdPx by rememberUpdatedState(restoreThresholdPx)
+        val latestVelocityThresholdPx by rememberUpdatedState(velocityThresholdPx)
+
         Box(
             modifier = Modifier
                 .offset {
@@ -202,8 +210,9 @@ fun CircularFloatingMiniPlayer(
                         }
                     )
                 }
-                .pointerInput(minX, maxX, minY, maxY, dismissThresholdPx, restoreThresholdPx) {
+                .pointerInput(Unit) {
                     val touchSlop = viewConfiguration.touchSlop
+                    val velocityTracker = VelocityTracker()
                     var lastActionUptimeMs = Long.MIN_VALUE
 
                     awaitEachGesture {
@@ -212,11 +221,12 @@ fun CircularFloatingMiniPlayer(
                         settleJob = null
                         var totalDx = 0f
                         var totalDy = 0f
+                        var lockOriginDy = 0f
                         var gestureMode = 0 // 0=undecided/tap, 1=dismissDown, 2=restoreUp, 3=reposition
                         var cancelled = false
                         var lastUptimeMs = down.uptimeMillis
-                        val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        velocityTracker.resetTracking()
+                        velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
 
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -231,7 +241,7 @@ fun CircularFloatingMiniPlayer(
                             val delta = change.positionChange()
                             totalDx += delta.x
                             totalDy += delta.y
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
 
                             if (gestureMode == 0) {
                                 val dist = kotlin.math.hypot(totalDx.toDouble(), totalDy.toDouble()).toFloat()
@@ -241,9 +251,13 @@ fun CircularFloatingMiniPlayer(
                                     gestureMode = when {
                                         totalDy > 0f && absY >= absX * 1.20f -> {
                                             isDraggingDownToDismiss = true
+                                            lockOriginDy = totalDy
                                             1
                                         }
-                                        totalDy < 0f && absY >= absX * 1.45f -> 2
+                                        totalDy < 0f && absY >= absX * 1.45f -> {
+                                            lockOriginDy = totalDy
+                                            2
+                                        }
                                         else -> 3
                                     }
                                 }
@@ -254,29 +268,32 @@ fun CircularFloatingMiniPlayer(
                                 1 -> {
                                     change.consume()
                                     dismissDragYPx = MiniPlayerGestureMath.dampedOffset(
-                                        rawPx = totalDy.coerceAtLeast(0f),
-                                        maxTravelPx = dismissThresholdPx * 2.2f
+                                        rawPx = (totalDy - lockOriginDy).coerceAtLeast(0f),
+                                        maxTravelPx = latestDismissThresholdPx * 2.2f
                                     )
                                 }
                                 2 -> {
                                     change.consume()
                                     dismissDragYPx = MiniPlayerGestureMath.dampedOffset(
-                                        rawPx = totalDy.coerceAtMost(0f),
-                                        maxTravelPx = restoreThresholdPx * 1.4f
+                                        rawPx = (totalDy - lockOriginDy).coerceAtMost(0f),
+                                        maxTravelPx = latestRestoreThresholdPx * 1.4f
                                     )
                                 }
                                 3 -> {
                                     change.consume()
-                                    offsetXPx = (offsetXPx + delta.x).coerceIn(minX, maxX)
-                                    offsetYPx = (offsetYPx + delta.y).coerceIn(minY, maxY)
+                                    offsetXPx = (offsetXPx + delta.x).coerceIn(latestMinX, latestMaxX)
+                                    offsetYPx = (offsetYPx + delta.y).coerceIn(latestMinY, latestMaxY)
                                 }
                             }
                         }
 
-                        isDraggingDownToDismiss = false
+                        if (isDraggingDownToDismiss) isDraggingDownToDismiss = false
                         val velocity = velocityTracker.calculateVelocity()
                         val cooldownReady = lastActionUptimeMs == Long.MIN_VALUE ||
                             (lastUptimeMs - lastActionUptimeMs) >= 180L
+                        val curDismissThreshold = latestDismissThresholdPx
+                        val curRestoreThreshold = latestRestoreThresholdPx
+                        val curVelocityThreshold = latestVelocityThresholdPx
 
                         fun springDismissDragToZero(initialVelY: Float = 0f) {
                             val startY = dismissDragYPx
@@ -285,13 +302,14 @@ fun CircularFloatingMiniPlayer(
                                 dismissDragYPx = 0f
                                 return
                             }
+                            val settleSpec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
                             settleJob?.cancel()
                             settleJob = scope.launch {
                                 androidx.compose.animation.core.animate(
                                     initialValue = startY,
                                     targetValue = 0f,
                                     initialVelocity = initialVelY.coerceIn(-900f, 900f),
-                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                                    animationSpec = settleSpec
                                 ) { value, _ ->
                                     dismissDragYPx = value
                                 }
@@ -310,8 +328,8 @@ fun CircularFloatingMiniPlayer(
                                 }
                             }
                             gestureMode == 1 -> {
-                                val shouldDismiss = totalDy >= dismissThresholdPx ||
-                                    (velocity.y >= velocityThresholdPx && totalDy >= dismissThresholdPx * 0.35f)
+                                val shouldDismiss = totalDy >= curDismissThreshold ||
+                                    (velocity.y >= curVelocityThreshold && totalDy >= curDismissThreshold * 0.35f)
                                 if (shouldDismiss && cooldownReady) {
                                     lastActionUptimeMs = lastUptimeMs
                                     performHaptic(HapticFeedbackType.LongPress)
@@ -321,8 +339,8 @@ fun CircularFloatingMiniPlayer(
                                         if (latestMotionState.animationsEnabled) {
                                             androidx.compose.animation.core.animate(
                                                 initialValue = startY,
-                                                targetValue = dismissThresholdPx * 1.8f,
-                                                animationSpec = tween(120)
+                                                targetValue = curDismissThreshold * 1.8f,
+                                                animationSpec = tween(115)
                                             ) { value, _ ->
                                                 dismissDragYPx = value
                                             }
@@ -335,8 +353,8 @@ fun CircularFloatingMiniPlayer(
                                 }
                             }
                             gestureMode == 2 -> {
-                                val shouldRestore = -totalDy >= restoreThresholdPx ||
-                                    (-velocity.y >= velocityThresholdPx && -totalDy >= restoreThresholdPx * 0.35f)
+                                val shouldRestore = -totalDy >= curRestoreThreshold ||
+                                    (-velocity.y >= curVelocityThreshold && -totalDy >= curRestoreThreshold * 0.35f)
                                 if (shouldRestore && cooldownReady) {
                                     lastActionUptimeMs = lastUptimeMs
                                     performHaptic(HapticFeedbackType.TextHandleMove)
@@ -347,28 +365,50 @@ fun CircularFloatingMiniPlayer(
                                 }
                             }
                             gestureMode == 3 -> {
-                                // Snap smoothly to nearest left or right safe edge while keeping clamped Y
-                                val midX = (minX + maxX) / 2f
-                                val targetEdgeX = if (offsetXPx >= midX) maxX else minX
-                                val clampedY = offsetYPx.coerceIn(minY, maxY)
-                                val spanX = (maxX - minX).coerceAtLeast(1f)
-                                val spanY = (maxY - minY).coerceAtLeast(1f)
-                                normalizedX = ((targetEdgeX - minX) / spanX).coerceIn(0f, 1f)
-                                normalizedY = ((clampedY - minY) / spanY).coerceIn(0f, 1f)
+                                // Project fling velocity naturally to snap to the intended left or right safe edge
+                                val curMinX = latestMinX
+                                val curMaxX = latestMaxX
+                                val curMinY = latestMinY
+                                val curMaxY = latestMaxY
+                                val midX = (curMinX + curMaxX) / 2f
+                                val projectedX = offsetXPx + velocity.x * 0.14f
+                                val targetEdgeX = if (projectedX >= midX) curMaxX else curMinX
+                                val projectedY = (offsetYPx + velocity.y * 0.08f).coerceIn(curMinY, curMaxY)
+                                val spanX = (curMaxX - curMinX).coerceAtLeast(1f)
+                                val spanY = (curMaxY - curMinY).coerceAtLeast(1f)
+                                normalizedX = ((targetEdgeX - curMinX) / spanX).coerceIn(0f, 1f)
+                                normalizedY = ((projectedY - curMinY) / spanY).coerceIn(0f, 1f)
                                 val startX = offsetXPx
+                                val startY = offsetYPx
+                                val settleSpec = ui.motion.SonoraMotionSpecs.floatingPipSettleSpring(latestMotionState)
                                 settleJob?.cancel()
                                 settleJob = scope.launch {
                                     if (latestMotionState.animationsEnabled) {
-                                        androidx.compose.animation.core.animate(
-                                            initialValue = startX,
-                                            targetValue = targetEdgeX,
-                                            initialVelocity = velocity.x.coerceIn(-1200f, 1200f),
-                                            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
-                                        ) { value, _ ->
-                                            offsetXPx = value
+                                        launch {
+                                            androidx.compose.animation.core.animate(
+                                                initialValue = startX,
+                                                targetValue = targetEdgeX,
+                                                initialVelocity = velocity.x.coerceIn(-1600f, 1600f),
+                                                animationSpec = settleSpec
+                                            ) { value, _ ->
+                                                offsetXPx = value
+                                            }
+                                        }
+                                        if (abs(projectedY - startY) > 1f) {
+                                            launch {
+                                                androidx.compose.animation.core.animate(
+                                                    initialValue = startY,
+                                                    targetValue = projectedY,
+                                                    initialVelocity = velocity.y.coerceIn(-1200f, 1200f),
+                                                    animationSpec = settleSpec
+                                                ) { value, _ ->
+                                                    offsetYPx = value
+                                                }
+                                            }
                                         }
                                     } else {
                                         offsetXPx = targetEdgeX
+                                        offsetYPx = projectedY
                                     }
                                 }
                             }

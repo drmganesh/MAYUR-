@@ -14,11 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 /**
  * Provides subtle touch-responsive depth parallax without registering hardware sensors
@@ -39,12 +38,10 @@ fun ParallaxArtwork(
 
     var targetNormX by remember { mutableFloatStateOf(0f) }
     var targetNormY by remember { mutableFloatStateOf(0f) }
-    var boxSize by remember { mutableFloatStateOf(1f) }
-    var intSize by remember { mutableFloatStateOf(1f) }
-    var measuredWidth by remember { mutableFloatStateOf(1f) }
-    var measuredHeight by remember { mutableFloatStateOf(1f) }
 
-    val animX by animateFloatAsState(
+    // Keep as State<Float> and read strictly inside graphicsLayer so child music cards
+    // never recompose during touch or scroll gestures.
+    val animXState = animateFloatAsState(
         targetValue = if (enabled) targetNormX else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioLowBouncy,
@@ -52,7 +49,7 @@ fun ParallaxArtwork(
         ),
         label = "parallax_x"
     )
-    val animY by animateFloatAsState(
+    val animYState = animateFloatAsState(
         targetValue = if (enabled) targetNormY else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioLowBouncy,
@@ -62,30 +59,25 @@ fun ParallaxArtwork(
     )
 
     val pointerModifier = if (enabled && maxOffsetPx > 0.25f) {
-        Modifier
-            .onSizeChanged { s: IntSize ->
-                measuredWidth = s.width.toFloat().coerceAtLeast(1f)
-                measuredHeight = s.height.toFloat().coerceAtLeast(1f)
-                boxSize = measuredWidth
-                intSize = measuredHeight
-            }
-            .pointerInput(enabled) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val active = event.changes.firstOrNull { it.pressed }
-                        if (active != null) {
-                            val nx = (((active.position.x / measuredWidth) - 0.5f) * 2f).coerceIn(-1f, 1f)
-                            val ny = (((active.position.y / measuredHeight) - 0.5f) * 2f).coerceIn(-1f, 1f)
-                            targetNormX = nx
-                            targetNormY = ny
-                        } else {
-                            targetNormX = 0f
-                            targetNormY = 0f
-                        }
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val active = event.changes.firstOrNull { it.pressed }
+                    if (active != null) {
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val height = size.height.toFloat().coerceAtLeast(1f)
+                        val nx = (((active.position.x / width) - 0.5f) * 2f).coerceIn(-1f, 1f)
+                        val ny = (((active.position.y / height) - 0.5f) * 2f).coerceIn(-1f, 1f)
+                        if (abs(targetNormX - nx) > 0.01f) targetNormX = nx
+                        if (abs(targetNormY - ny) > 0.01f) targetNormY = ny
+                    } else {
+                        if (targetNormX != 0f) targetNormX = 0f
+                        if (targetNormY != 0f) targetNormY = 0f
                     }
                 }
             }
+        }
     } else {
         Modifier
     }
@@ -94,10 +86,12 @@ fun ParallaxArtwork(
         modifier = modifier
             .then(pointerModifier)
             .graphicsLayer {
-                translationX = animX * maxOffsetPx
-                translationY = animY * maxOffsetPx
-                rotationY = animX * tiltRange
-                rotationX = -animY * tiltRange
+                val ax = animXState.value
+                val ay = animYState.value
+                translationX = ax * maxOffsetPx
+                translationY = ay * maxOffsetPx
+                rotationY = ax * tiltRange
+                rotationX = -ay * tiltRange
                 cameraDistance = 16f * density.density
             },
         content = content

@@ -159,6 +159,7 @@ fun PlayerAppearanceHubScreen(
     val appearance by viewModel.playerAppearance.collectAsState()
     val gestureConfig by viewModel.playerGestureConfig.collectAsState()
     val seekbarStyle by viewModel.seekbarStyle.collectAsState()
+    val authSessionState by viewModel.authSessionState.collectAsState()
     val visualizerStyle by viewModel.visualizerStyle.collectAsState()
 
     val currentSong by viewModel.currentSong.collectAsState()
@@ -818,10 +819,22 @@ fun PlayerAppearanceHubScreen(
                             )
                         }
                         item {
+                            val isGuest = !authSessionState.isSignedIn
                             HubChipGroupCard(
                                 title = "Progress Bar Style",
-                                subtitle = "Choose from ${domain.branding.AppBranding.APP_NAME}'s custom interactive seekbar designs",
-                                options = SeekbarStyle.entries.map { it to it.displayName },
+                                subtitle = if (isGuest) {
+                                    "Default seek bar active • Sign in required to customize seek bar styles"
+                                } else {
+                                    "Choose from ${domain.branding.AppBranding.APP_NAME}'s custom interactive seekbar designs"
+                                },
+                                options = SeekbarStyle.entries.map { style ->
+                                    val label = if (isGuest && style != SeekbarStyle.DEFAULT) {
+                                        "${style.displayName} 🔒"
+                                    } else {
+                                        style.displayName
+                                    }
+                                    style to label
+                                },
                                 selected = seekbarStyle,
                                 onSelect = { viewModel.setSeekbarStyle(it) }
                             )

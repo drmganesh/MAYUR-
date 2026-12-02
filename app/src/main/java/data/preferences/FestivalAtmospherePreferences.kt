@@ -36,7 +36,7 @@ private val Context.festivalAtmosphereDataStore: DataStore<Preferences> by prefe
  * - Battery Saver: On
  */
 data class FestivalAtmosphereSettings(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val automaticDetection: Boolean = true,
     val regionMode: FestivalRegionMode = FestivalRegionMode.ALL_INDIA,
     val selectedState: IndianFestivalRegion = IndianFestivalRegion.ODISHA,

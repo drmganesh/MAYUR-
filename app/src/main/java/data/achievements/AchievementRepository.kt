@@ -37,7 +37,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class AchievementRepository(
     private val dao: AchievementDao,
-    private val preferences: AchievementPreferences
+    private val preferences: AchievementPreferences,
+    private val onAchievementFirstUnlocked: ((achievementId: String, category: String) -> Unit)? = null
 ) {
     private val evaluationMutex = Mutex()
     private val notificationIdGen = AtomicLong(1L)
@@ -538,6 +539,7 @@ class AchievementRepository(
                         }
                     }
                     if (emitNotifications) {
+                        onAchievementFirstUnlocked?.invoke(def.id, def.category.name.lowercase())
                         newlyUnlockedNotifications += RewardUnlockNotification(
                             eventId = notificationIdGen.getAndIncrement(),
                             achievement = def,

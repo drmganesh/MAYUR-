@@ -98,7 +98,7 @@ class VirtualPetPreferences(private val context: Context) {
             return MayurPetSettings.DEFAULT
         }
         return MayurPetSettings(
-            enabled = cachePrefs.getBoolean(CACHE_ENABLED, true),
+            enabled = cachePrefs.getBoolean(CACHE_ENABLED, false),
             touchReactionsEnabled = cachePrefs.getBoolean(CACHE_TOUCH, true),
             musicDancingEnabled = cachePrefs.getBoolean(CACHE_DANCE, true),
             danceIntensity = MayurDanceIntensity.fromId(cachePrefs.getString(CACHE_INTENSITY, null)),

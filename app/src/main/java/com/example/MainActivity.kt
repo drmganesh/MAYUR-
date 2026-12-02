@@ -73,6 +73,19 @@ class MainActivity : ComponentActivity() {
 
     private var pipReceiverRegistered = false
 
+    private val dateChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_DATE_CHANGED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED -> {
+                    viewModel.recalculateAmbientMoviesForCurrentIstDate()
+                }
+            }
+        }
+    }
+    private var dateReceiverRegistered = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -94,6 +107,7 @@ class MainActivity : ComponentActivity() {
         configureRecentAppsBranding()
         enableEdgeToEdge()
         registerPipControlReceiver()
+        registerDateChangeReceiver()
         observePipParameters()
         handleNotificationVideoIntent(intent)
         handlePlaylistImportIntent(intent)
@@ -199,6 +213,10 @@ class MainActivity : ComponentActivity() {
             runCatching { unregisterReceiver(pipActionReceiver) }
             pipReceiverRegistered = false
         }
+        if (dateReceiverRegistered) {
+            runCatching { unregisterReceiver(dateChangeReceiver) }
+            dateReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
@@ -244,6 +262,26 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.onAppForegroundedForFestivalSync()
+        viewModel.onAppForegroundedForMovieAmbient()
+        viewModel.onAppForegroundedForAuthAndAnalytics()
+    }
+
+    private fun registerDateChangeReceiver() {
+        if (dateReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                dateChangeReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            dateReceiverRegistered = true
+        }
     }
 
     override fun onStop() {

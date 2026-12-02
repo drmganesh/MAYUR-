@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -181,23 +182,15 @@ fun DailyMixSection(
                 .testTag("daily_mix_pager")
         ) { pageIndex ->
             val mix = mixes[pageIndex]
-            val pageOffset = ((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-            val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+            val isActivePage by remember(pagerState, pageIndex) {
+                derivedStateOf { pagerState.currentPage == pageIndex }
+            }
+            val pageOffsetProvider = remember(pagerState, pageIndex) {
+                { (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction }
+            }
 
             val isMixPlaying = isPlaying && currentPlayingSongId != null &&
                 mix.songs.any { it.id == currentPlayingSongId }
-
-            // Smooth page focus scale & fade curve tailored to the active DailyMixAnimationStyle
-            val cardScale = when {
-                !motionEnabled -> 1f
-                animationStyle == DailyMixAnimationStyle.SLIDE -> 1f - (0.055f * absOffset)
-                else -> 1f - (0.03f * absOffset)
-            }
-            val cardAlpha = when {
-                !motionEnabled -> 1f
-                animationStyle == DailyMixAnimationStyle.FADE -> 1f - (0.48f * absOffset)
-                else -> 1f - (0.14f * absOffset)
-            }
 
             DailyMixEditorialCard(
                 mix = mix,
@@ -206,8 +199,8 @@ fun DailyMixSection(
                 level = animationLevel,
                 motionEnabled = motionEnabled,
                 isMixPlaying = isMixPlaying,
-                isActivePage = pagerState.currentPage == pageIndex,
-                pageOffsetFraction = pageOffset,
+                isActivePage = isActivePage,
+                pageOffsetProvider = pageOffsetProvider,
                 mixSwitchDirection = switchDirection,
                 shuffleRevision = shuffleRevision,
                 onClick = { onMixClick(mix) },
@@ -219,6 +212,17 @@ fun DailyMixSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        val absOffset = pageOffsetProvider().absoluteValue.coerceIn(0f, 1f)
+                        val cardScale = when {
+                            !motionEnabled -> 1f
+                            animationStyle == DailyMixAnimationStyle.SLIDE -> 1f - (0.055f * absOffset)
+                            else -> 1f - (0.03f * absOffset)
+                        }
+                        val cardAlpha = when {
+                            !motionEnabled -> 1f
+                            animationStyle == DailyMixAnimationStyle.FADE -> 1f - (0.48f * absOffset)
+                            else -> 1f - (0.14f * absOffset)
+                        }
                         scaleX = cardScale
                         scaleY = cardScale
                         alpha = cardAlpha
@@ -238,7 +242,7 @@ private fun DailyMixEditorialCard(
     motionEnabled: Boolean,
     isMixPlaying: Boolean,
     isActivePage: Boolean,
-    pageOffsetFraction: Float,
+    pageOffsetProvider: () -> Float,
     mixSwitchDirection: Int,
     shuffleRevision: Int,
     onClick: () -> Unit,
@@ -276,13 +280,6 @@ private fun DailyMixEditorialCard(
         label = "daily_mix_shuffle_scale"
     )
 
-    // Subtle text fade separation when FADE animation style is selected
-    val textFadeAlpha = if (motionEnabled && style == DailyMixAnimationStyle.FADE) {
-        (1f - pageOffsetFraction.absoluteValue * 1.45f).coerceIn(0f, 1f)
-    } else {
-        1f
-    }
-
     Box(
         modifier = modifier
             .height(228.dp)
@@ -306,7 +303,7 @@ private fun DailyMixEditorialCard(
             isPlaying = isMixPlaying,
             mixSwitchDirection = mixSwitchDirection,
             shuffleRevision = shuffleRevision,
-            pagerOffsetFraction = pageOffsetFraction,
+            pagerOffsetProvider = pageOffsetProvider,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -330,7 +327,13 @@ private fun DailyMixEditorialCard(
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .padding(14.dp)
-                .graphicsLayer { alpha = textFadeAlpha },
+                .graphicsLayer {
+                    alpha = if (motionEnabled && style == DailyMixAnimationStyle.FADE) {
+                        (1f - pageOffsetProvider().absoluteValue * 1.45f).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+                },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -383,7 +386,13 @@ private fun DailyMixEditorialCard(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 10.dp)
-                    .graphicsLayer { alpha = textFadeAlpha }
+                    .graphicsLayer {
+                        alpha = if (motionEnabled && style == DailyMixAnimationStyle.FADE) {
+                            (1f - pageOffsetProvider().absoluteValue * 1.45f).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                    }
             ) { targetMix ->
                 Column {
                     Text(

@@ -104,7 +104,9 @@ fun UserProfileSheet(
     onOpenMusicTaste: () -> Unit = {},
     achievementsDashboard: domain.achievements.AchievementsDashboardState = domain.achievements.AchievementsDashboardState.EMPTY,
     onOpenAchievements: () -> Unit = {},
-    onOpenPetWardrobe: () -> Unit = {}
+    onOpenPetWardrobe: () -> Unit = {},
+    authSessionState: domain.auth.AuthSessionState = domain.auth.AuthSessionState(),
+    onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -167,6 +169,104 @@ fun UserProfileSheet(
                         contentDescription = "Close profile",
                         tint = colors.textSecondary
                     )
+                }
+            }
+
+            // Account & Guest Mode Card (strictly preserves local profile photo & music data)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.75.dp, colors.cardBorder, RoundedCornerShape(20.dp))
+                    .testTag("profile_account_status_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (authSessionState.isSignedIn) {
+                                    "Signed in • ${authSessionState.provider.displayLabel}"
+                                } else {
+                                    "Guest Mode • Unlimited Music & Video"
+                                },
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (authSessionState.isSignedIn) {
+                                    authSessionState.email ?: "All MAYUR account features unlocked"
+                                } else {
+                                    "Sign in to unlock Virtual Pet Mayur, audio downloads, weather & festival modes, and custom seek bars"
+                                },
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 12.sp,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (authSessionState.isSignedIn) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAuth(domain.auth.AuthScreenMode.ACCOUNT_MANAGEMENT)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_manage_account_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Manage Account")
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAuth(domain.auth.AuthScreenMode.SIGN_IN)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_sign_in_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accentStrong,
+                                    contentColor = colors.onAccentStrong
+                                )
+                            ) {
+                                Text("Sign In", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAuth(domain.auth.AuthScreenMode.CREATE_ACCOUNT)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_create_account_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Create Account")
+                            }
+                        }
+                    }
                 }
             }
 
