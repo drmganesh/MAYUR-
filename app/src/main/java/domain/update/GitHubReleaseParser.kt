@@ -245,7 +245,11 @@ object GitHubReleaseParser {
             return AssetSelectionResult.NoCompatibleApk()
         }
 
-        val classified = validApkAssets.map { asset ->
+        // Prefer release APKs over any debug-labeled APK if both exist in a release
+        val releaseOnlyAssets = validApkAssets.filterNot { isDebugNamedApk(it.name) }
+        val candidatePool = if (releaseOnlyAssets.isNotEmpty()) releaseOnlyAssets else validApkAssets
+
+        val classified = candidatePool.map { asset ->
             asset to classifyApkAbi(asset.name)
         }
 
@@ -324,7 +328,13 @@ object GitHubReleaseParser {
         if (SOURCE_ARCHIVE_EXTENSIONS.any { lowerName.endsWith(it) }) return false
         if (!lowerName.endsWith(".apk")) return false
         if (lowerName.endsWith(".apk.sha256") || lowerName.endsWith(".apk.sig")) return false
+        if (lowerName.contains("unsigned")) return false
         return true
+    }
+
+    private fun isDebugNamedApk(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        return Regex("(^|[-_.])debug([-_.]|\\.apk$)").containsMatchIn(lower)
     }
 
     fun formatReleaseDate(isoTimestamp: String): String {

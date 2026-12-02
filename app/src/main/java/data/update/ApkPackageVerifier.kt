@@ -1,10 +1,12 @@
 package data.update
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
+import domain.branding.AppBranding
 import domain.update.ApkVerificationResult
 import domain.update.GitHubReleaseParser
 import domain.update.UpdateErrorKind
@@ -19,13 +21,16 @@ data class InspectedPackageIdentity(
     val packageName: String,
     val versionCode: Long,
     val versionName: String,
-    val signingCertSha256Digests: Set<String>
+    val signingCertSha256Digests: Set<String>,
+    val isDebuggable: Boolean? = null,
+    val minSdkVersion: Int? = null,
+    val signatureFailureReason: String? = null
 )
 
 /**
  * Abstraction over Android PackageManager archive & installed package inspection so every
- * security check (corrupt APK, wrong package, downgrade, mismatched signing cert) can be
- * verified deterministically in JVM/Robolectric tests as well as on real devices.
+ * security check (corrupt APK, wrong package, downgrade, mismatched signing cert, debug vs release)
+ * can be verified deterministically in JVM/Robolectric tests as well as on real devices.
  */
 interface ApkPackageInspector {
     fun inspectInstalledApp(): InspectedPackageIdentity?
@@ -40,7 +45,18 @@ class AndroidApkPackageInspector(private val context: Context) : ApkPackageInspe
         return runCatching {
             val pm = appContext.packageManager
             val pkgInfo = getPackageInfoWithSignatures(pm, appContext.packageName) ?: return null
-            toIdentity(pkgInfo)
+            var digests = extractSigningCertificateSha256Digests(pkgInfo)
+            // Fallback for Android 8 (API 26-27) or OEM quirks where PackageManager omits v2/v3 certs
+            if (digests.isEmpty()) {
+                val sourceApk = pkgInfo.applicationInfo?.sourceDir?.let { File(it) }
+                if (sourceApk != null && sourceApk.isFile && sourceApk.canRead()) {
+                    val verified = ApkSignatureVerifier.verifyApkSignatures(sourceApk, Build.VERSION.SDK_INT)
+                    if (verified is ApkCryptoSignatureResult.Verified) {
+                        digests = verified.certSha256Digests
+                    }
+                }
+            }
+            toIdentity(pkgInfo, digests, signatureFailureReason = null)
         }.getOrNull()
     }
 
@@ -49,19 +65,42 @@ class AndroidApkPackageInspector(private val context: Context) : ApkPackageInspe
         return runCatching {
             val pm = appContext.packageManager
             val pkgInfo = getArchiveInfoWithSignatures(pm, apkFile.absolutePath) ?: return null
-            toIdentity(pkgInfo)
+            val pmDigests = extractSigningCertificateSha256Digests(pkgInfo)
+
+            // Always cryptographically verify APK Signature Scheme v2/v3 (and v1 fallback)
+            // so Android 8 (API 26-27) v2-only APKs and Android 9-14 OEM PackageManager bugs
+            // verify cleanly without ever accepting unsigned or tampered APKs.
+            val cryptoResult = ApkSignatureVerifier.verifyApkSignatures(apkFile, Build.VERSION.SDK_INT)
+            val (resolvedDigests, failureReason) = when (cryptoResult) {
+                is ApkCryptoSignatureResult.Verified -> {
+                    if (pmDigests.isEmpty()) {
+                        cryptoResult.certSha256Digests to null
+                    } else if (pmDigests.intersect(cryptoResult.certSha256Digests).isNotEmpty()) {
+                        (pmDigests + cryptoResult.certSha256Digests) to null
+                    } else {
+                        emptySet<String>() to "APK signature block does not match PackageManager certificates."
+                    }
+                }
+                ApkCryptoSignatureResult.Unsigned -> emptySet<String>() to null
+                is ApkCryptoSignatureResult.InvalidSignature -> emptySet<String>() to cryptoResult.reason
+                ApkCryptoSignatureResult.NotAZipArchive -> emptySet<String>() to "Downloaded file is not a valid ZIP/APK archive."
+            }
+
+            toIdentity(pkgInfo, resolvedDigests, signatureFailureReason = failureReason)
         }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
     private fun getPackageInfoWithSignatures(pm: PackageManager, packageName: String): PackageInfo? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong() or
+                PackageManager.GET_SIGNATURES.toLong()
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pm.getPackageInfo(
                 packageName,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         } else {
             pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
         }
@@ -70,24 +109,35 @@ class AndroidApkPackageInspector(private val context: Context) : ApkPackageInspe
     @Suppress("DEPRECATION")
     private fun getArchiveInfoWithSignatures(pm: PackageManager, archivePath: String): PackageInfo? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong() or
+                PackageManager.GET_SIGNATURES.toLong()
+            pm.getPackageArchiveInfo(archivePath, PackageManager.PackageInfoFlags.of(flags))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pm.getPackageArchiveInfo(
                 archivePath,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageArchiveInfo(archivePath, PackageManager.GET_SIGNING_CERTIFICATES)
         } else {
             pm.getPackageArchiveInfo(archivePath, PackageManager.GET_SIGNATURES)
         }
     }
 
-    private fun toIdentity(pkgInfo: PackageInfo): InspectedPackageIdentity {
-        val digests = extractSigningCertificateSha256Digests(pkgInfo)
+    private fun toIdentity(
+        pkgInfo: PackageInfo,
+        digests: Set<String>,
+        signatureFailureReason: String?
+    ): InspectedPackageIdentity {
+        val appInfo = pkgInfo.applicationInfo
+        val isDebuggable = appInfo?.let { (it.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+        val minSdkVersion = appInfo?.minSdkVersion?.takeIf { it > 0 }
         return InspectedPackageIdentity(
             packageName = pkgInfo.packageName.orEmpty(),
             versionCode = PackageInfoCompat.getLongVersionCode(pkgInfo),
             versionName = pkgInfo.versionName.orEmpty(),
-            signingCertSha256Digests = digests
+            signingCertSha256Digests = digests.map { it.lowercase(Locale.ROOT) }.toSet(),
+            isDebuggable = isDebuggable,
+            minSdkVersion = minSdkVersion,
+            signatureFailureReason = signatureFailureReason
         )
     }
 
@@ -120,16 +170,23 @@ class AndroidApkPackageInspector(private val context: Context) : ApkPackageInspe
 }
 
 /**
- * Verifies every downloaded APK before SONORA ever hands it to Android's PackageInstaller:
- * 1. Non-empty file matching expected size (when provided)
- * 2. Valid ZIP/APK container containing AndroidManifest.xml
- * 3. Constant-time SHA-256 checksum verification when a trusted checksum is available
- * 4. Package name strictly matches installed SONORA package
- * 5. Archive versionCode strictly exceeds installed versionCode (prevents downgrade/reinstall)
- * 6. Signing certificate matches installed SONORA signing certificate
+ * Verifies every downloaded APK before MAYUR hands it to Android's PackageInstaller:
+ * 1. Complete, non-empty file matching expected size (when provided)
+ * 2. Not an HTML or text error page
+ * 3. Valid ZIP/APK container containing AndroidManifest.xml
+ * 4. Constant-time SHA-256 checksum verification when a trusted checksum is available
+ * 5. Valid package metadata and cryptographic APK signature integrity
+ * 6. Package name strictly matches installed MAYUR applicationId
+ * 7. Compatible with device Android API level (minSdkVersion) and CPU architecture (ABI)
+ * 8. Archive versionCode strictly exceeds installed versionCode (distinguishes older vs same)
+ * 9. Signed APK whose certificate matches the installed MAYUR signing certificate (and optional
+ *    configured trusted release certificate pin), with clear diagnostics for debug/release mismatch
  */
 class ApkPackageVerifier(
-    private val inspector: ApkPackageInspector
+    private val inspector: ApkPackageInspector,
+    private val trustedReleaseCertSha256: String? = null,
+    private val deviceSdkInt: Int = Build.VERSION.SDK_INT,
+    private val supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty()
 ) {
 
     fun verifyDownloadedApk(
@@ -141,16 +198,24 @@ class ApkPackageVerifier(
     ): ApkVerificationResult {
         if (!apkFile.isFile || apkFile.length() <= 0L) {
             return ApkVerificationResult.Invalid(
+                UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+                "The downloaded APK is incomplete. Please download again."
+            )
+        }
+
+        // Detect accidentally downloaded HTML/JSON/XML error pages before size or ZIP checks
+        if (ApkSignatureVerifier.isHtmlOrTextErrorPayload(apkFile)) {
+            return ApkVerificationResult.Invalid(
                 UpdateErrorKind.INVALID_APK,
-                "Downloaded update file is empty or missing."
+                "The downloaded file is not a valid APK."
             )
         }
 
         val actualSize = apkFile.length()
         if (expectedSizeBytes > 0L && actualSize != expectedSizeBytes) {
             return ApkVerificationResult.Invalid(
-                UpdateErrorKind.DOWNLOAD_FAILED,
-                "Downloaded APK size did not match the release file size."
+                UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+                "The downloaded APK is incomplete. Please download again."
             )
         }
 
@@ -158,7 +223,7 @@ class ApkPackageVerifier(
         if (!hasValidApkZipStructure(apkFile)) {
             return ApkVerificationResult.Invalid(
                 UpdateErrorKind.INVALID_APK,
-                "Downloaded file is not a valid Android APK package."
+                "The downloaded file is not a valid APK."
             )
         }
 
@@ -166,7 +231,7 @@ class ApkPackageVerifier(
         val actualSha256 = computeFileSha256Hex(apkFile)
             ?: return ApkVerificationResult.Invalid(
                 UpdateErrorKind.INVALID_APK,
-                "Unable to compute APK SHA-256 checksum."
+                "The downloaded file is not a valid APK."
             )
 
         val normalizedExpectedSha256 = expectedSha256Hex?.trim()?.lowercase(Locale.ROOT)
@@ -178,17 +243,24 @@ class ApkPackageVerifier(
             if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
                 return ApkVerificationResult.Invalid(
                     UpdateErrorKind.CHECKSUM_MISMATCH,
-                    "APK checksum verification failed. The download was rejected for your safety."
+                    "APK checksum verification failed. The downloaded file may be corrupted."
                 )
             }
         }
 
-        // Inspect Android package metadata & signing certificates
+        // Inspect Android package metadata & cryptographic signing certificates
         val archiveIdentity = inspector.inspectApkArchive(apkFile)
             ?: return ApkVerificationResult.Invalid(
                 UpdateErrorKind.INVALID_APK,
-                "Android could not parse the downloaded APK package."
+                "The downloaded file is not a valid APK."
             )
+
+        if (!archiveIdentity.signatureFailureReason.isNullOrBlank()) {
+            return ApkVerificationResult.Invalid(
+                UpdateErrorKind.INVALID_APK,
+                "The downloaded file is not a valid APK."
+            )
+        }
 
         val installedIdentity = inspector.inspectInstalledApp()
         val expectedPackageName = installedIdentity?.packageName?.takeIf { it.isNotBlank() }
@@ -199,30 +271,101 @@ class ApkPackageVerifier(
         if (archiveIdentity.packageName != expectedPackageName) {
             return ApkVerificationResult.Invalid(
                 UpdateErrorKind.PACKAGE_MISMATCH,
-                "Update package ID does not match ${domain.branding.AppBranding.APP_NAME}. Installation blocked."
+                "The update package does not match ${AppBranding.APP_NAME}."
             )
         }
 
-        if (archiveIdentity.versionCode <= installedVersionCode) {
+        // Verify device Android version compatibility
+        val archiveMinSdk = archiveIdentity.minSdkVersion
+        if (archiveMinSdk != null && archiveMinSdk > deviceSdkInt) {
+            return ApkVerificationResult.Invalid(
+                UpdateErrorKind.INCOMPATIBLE_DEVICE,
+                "This update requires Android API $archiveMinSdk or newer and is not compatible with this device."
+            )
+        }
+
+        // Verify native CPU architecture compatibility when the APK includes native libraries
+        val apkNativeAbis = ApkSignatureVerifier.extractNativeAbis(apkFile)
+        if (apkNativeAbis.isNotEmpty() && supportedAbis.isNotEmpty()) {
+            val normalizedDeviceAbis = supportedAbis.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+            val hasCompatibleAbi = apkNativeAbis.any { it.trim().lowercase(Locale.ROOT) in normalizedDeviceAbis }
+            if (!hasCompatibleAbi) {
+                return ApkVerificationResult.Invalid(
+                    UpdateErrorKind.INCOMPATIBLE_DEVICE,
+                    "This update is built for a different CPU architecture and is not compatible with this device."
+                )
+            }
+        }
+
+        // Verify strictly newer versionCode (distinguishing older vs same version)
+        if (archiveIdentity.versionCode < installedVersionCode) {
             return ApkVerificationResult.Invalid(
                 UpdateErrorKind.DOWNGRADE_REJECTED,
-                "This APK is not newer than your installed version of ${domain.branding.AppBranding.APP_NAME}."
+                "This update is older than the installed version."
+            )
+        }
+        if (archiveIdentity.versionCode == installedVersionCode) {
+            return ApkVerificationResult.Invalid(
+                UpdateErrorKind.SAME_VERSION_INSTALLED,
+                "This update is already installed on your device."
             )
         }
 
-        // Verify signing certificate compatibility
-        val installedCerts = installedIdentity?.signingCertSha256Digests.orEmpty()
+        // Verify APK signing certificate against the installed app and any configured release pin
         val archiveCerts = archiveIdentity.signingCertSha256Digests
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
         if (archiveCerts.isEmpty()) {
             return ApkVerificationResult.Invalid(
-                UpdateErrorKind.SIGNATURE_MISMATCH,
-                "Update APK is unsigned or its signing certificate could not be verified."
+                UpdateErrorKind.APK_UNSIGNED,
+                "The APK is not signed."
             )
         }
+
+        val installedCerts = installedIdentity?.signingCertSha256Digests
+            .orEmpty()
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val installedIsDebuggable = installedIdentity?.isDebuggable
+        val archiveIsDebuggable = archiveIdentity.isDebuggable
+
+        // Optional build-time trusted release certificate fingerprint pin (never supplied by the APK)
+        val normalizedTrustedPin = normalizeCertFingerprint(trustedReleaseCertSha256)
+        if (normalizedTrustedPin != null && installedIsDebuggable != true) {
+            if (normalizedTrustedPin !in archiveCerts) {
+                if (installedIsDebuggable == false && archiveIsDebuggable == true) {
+                    return ApkVerificationResult.Invalid(
+                        UpdateErrorKind.DEBUG_RELEASE_MISMATCH,
+                        "This device is running a release build of ${AppBranding.APP_NAME}, while the downloaded APK is a debug build signed with a different certificate. Debug builds cannot replace an official release build."
+                    )
+                }
+                return ApkVerificationResult.Invalid(
+                    UpdateErrorKind.SIGNATURE_MISMATCH,
+                    "This update is signed with a different certificate."
+                )
+            }
+        }
+
         if (installedCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {
+            if (installedIsDebuggable == true && archiveIsDebuggable == false) {
+                return ApkVerificationResult.Invalid(
+                    UpdateErrorKind.DEBUG_RELEASE_MISMATCH,
+                    "This device is running a debug build of ${AppBranding.APP_NAME}, while the downloaded update is a release build signed with a different certificate. Android cannot update a debug build directly with a release APK. Your data has not been modified."
+                )
+            }
+            if (installedIsDebuggable == false && archiveIsDebuggable == true) {
+                return ApkVerificationResult.Invalid(
+                    UpdateErrorKind.DEBUG_RELEASE_MISMATCH,
+                    "This device is running a release build of ${AppBranding.APP_NAME}, while the downloaded APK is a debug build signed with a different certificate. Debug builds cannot replace an official release build."
+                )
+            }
             return ApkVerificationResult.Invalid(
                 UpdateErrorKind.SIGNATURE_MISMATCH,
-                "Update signing certificate does not match the installed ${domain.branding.AppBranding.APP_NAME} app."
+                "This update is signed with a different certificate."
             )
         }
 
@@ -260,6 +403,12 @@ class ApkPackageVerifier(
     }
 
     companion object {
+        fun normalizeCertFingerprint(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val cleaned = raw.trim().replace(":", "").replace(" ", "").lowercase(Locale.ROOT)
+            return cleaned.takeIf { GitHubReleaseParser.isValidSha256Hex(it) }
+        }
+
         fun computeFileSha256Hex(file: File): String? {
             return runCatching {
                 val digest = MessageDigest.getInstance("SHA-256")

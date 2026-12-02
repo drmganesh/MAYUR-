@@ -19,6 +19,13 @@ android {
     versionCode = 11
     versionName = "1.4.4"
 
+    val trustedReleaseCert = (System.getenv("MAYUR_RELEASE_CERT_SHA256") ?: "")
+      .trim()
+      .replace(":", "")
+      .replace(" ", "")
+      .replace("\"", "")
+    buildConfigField("String", "TRUSTED_RELEASE_CERT_SHA256", "\"$trustedReleaseCert\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

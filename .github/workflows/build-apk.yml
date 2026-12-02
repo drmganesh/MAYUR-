@@ -201,7 +201,8 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "$RELEASE_TITLE" \
             --notes "$RELEASE_NOTES" \
-            --latest
+            --prerelease \
+            --latest=false
 
       - name: Report APK download result
         if: ${{ always() && steps.upload_artifact.outcome == 'success' }}

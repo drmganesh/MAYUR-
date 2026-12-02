@@ -111,7 +111,9 @@ class ApkInstallerLauncher(
             val dir = File(appContext.cacheDir, SonoraGitHubUpdateConfig.UPDATE_CACHE_DIR_NAME)
             if (dir.isDirectory) {
                 dir.listFiles()?.forEach { child ->
-                    if (child.isFile) {
+                    if (child.isDirectory) {
+                        child.deleteRecursively()
+                    } else {
                         child.delete()
                     }
                 }

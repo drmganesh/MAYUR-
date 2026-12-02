@@ -53,9 +53,15 @@ class AppUpdateManager(
     private val installedPackageNameProvider: () -> String = { context.applicationContext.packageName },
     private val supportedAbisProvider: () -> List<String> = { Build.SUPPORTED_ABIS?.toList().orEmpty() },
     private val networkAvailableProvider: () -> Boolean = { isDeviceNetworkConnected(context) },
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val trustedReleaseCertSha256: String? = com.example.BuildConfig.TRUSTED_RELEASE_CERT_SHA256
 ) {
-    private val verifier = ApkPackageVerifier(packageInspector)
+    private fun createVerifier(): ApkPackageVerifier = ApkPackageVerifier(
+        inspector = packageInspector,
+        trustedReleaseCertSha256 = trustedReleaseCertSha256,
+        deviceSdkInt = Build.VERSION.SDK_INT,
+        supportedAbis = supportedAbisProvider()
+    )
 
     private val _summaryState = MutableStateFlow(buildInitialSummary())
     val summaryState: StateFlow<AppUpdateSummaryState> = _summaryState.asStateFlow()
@@ -518,13 +524,15 @@ class AppUpdateManager(
         val safeToken = (release.versionCode?.takeIf { it > 0L }?.toString()
             ?: release.releaseId.takeIf { it > 0L }?.toString()
             ?: "latest")
-        val destinationApk = File(cacheDir, "sonora-update-$safeToken.apk")
+        val destinationApk = File(cacheDir, "mayur-update-$safeToken.apk")
+        val stagingFile = File(cacheDir, "staging-$safeToken-${System.nanoTime()}.apk.tmp")
+        if (stagingFile.exists()) stagingFile.delete()
 
         val transferResult = try {
             binaryDownloader.downloadToFile(
                 assetUrl = selected.downloadUrl,
                 expectedSizeBytes = selected.sizeBytes,
-                destinationFile = destinationApk
+                destinationFile = stagingFile
             ) { downloaded, total ->
                 _dialogState.value = AppUpdateDialogState.Downloading(
                     release = release,
@@ -535,17 +543,21 @@ class AppUpdateManager(
                 )
             }
         } catch (ce: CancellationException) {
-            destinationApk.delete()
+            stagingFile.delete()
             _dialogState.value = AppUpdateDialogState.None
             throw ce
         }
 
         when (transferResult) {
             is ApkDownloadTransferResult.Failed -> {
-                destinationApk.delete()
+                stagingFile.delete()
+                val dialogTitle = when (transferResult.kind) {
+                    UpdateErrorKind.INVALID_APK -> "Invalid Update File"
+                    else -> "Download Failed"
+                }
                 _dialogState.value = AppUpdateDialogState.Error(
                     kind = transferResult.kind,
-                    title = "Download Failed",
+                    title = dialogTitle,
                     message = transferResult.message,
                     releaseForRetry = release
                 )
@@ -559,7 +571,7 @@ class AppUpdateManager(
                 )
                 val installed = installedVersionProvider()
                 val verification = withContext(Dispatchers.IO) {
-                    verifier.verifyDownloadedApk(
+                    createVerifier().verifyDownloadedApk(
                         apkFile = transferResult.file,
                         expectedSizeBytes = selected.sizeBytes,
                         expectedSha256Hex = trustedSha256,
@@ -571,23 +583,82 @@ class AppUpdateManager(
                 when (verification) {
                     is ApkVerificationResult.Invalid -> {
                         transferResult.file.delete()
+                        val (title, allowRetry) = errorDialogPresentationFor(verification.kind)
                         _dialogState.value = AppUpdateDialogState.Error(
                             kind = verification.kind,
-                            title = "Verification Failed",
+                            title = title,
                             message = verification.message,
-                            releaseForRetry = release
+                            releaseForRetry = if (allowRetry) release else null
                         )
+                        return verification
                     }
 
                     is ApkVerificationResult.Valid -> {
+                        val promotedFile = withContext(Dispatchers.IO) {
+                            promoteStagedApk(transferResult.file, destinationApk)
+                        }
+                        if (promotedFile == null) {
+                            transferResult.file.delete()
+                            val msg = "Unable to prepare the verified APK for installation. Please try again."
+                            _dialogState.value = AppUpdateDialogState.Error(
+                                kind = UpdateErrorKind.INSTALL_FAILED,
+                                title = "Installation Failed",
+                                message = msg,
+                                releaseForRetry = release
+                            )
+                            return ApkVerificationResult.Invalid(UpdateErrorKind.INSTALL_FAILED, msg)
+                        }
+                        val promotedInfo = verification.info.copy(apkFile = promotedFile)
                         _dialogState.value = AppUpdateDialogState.ReadyToInstall(
                             release = release,
-                            verifiedApk = verification.info
+                            verifiedApk = promotedInfo
                         )
+                        return ApkVerificationResult.Valid(promotedInfo)
                     }
                 }
-                return verification
             }
+        }
+    }
+
+    private fun promoteStagedApk(stagedFile: File, destinationApk: File): File? {
+        return runCatching {
+            destinationApk.parentFile?.mkdirs()
+            if (destinationApk.exists()) {
+                destinationApk.delete()
+            }
+            if (!stagedFile.renameTo(destinationApk)) {
+                stagedFile.copyTo(destinationApk, overwrite = true)
+                stagedFile.delete()
+            }
+            destinationApk.takeIf { it.isFile && it.length() > 0L }
+        }.getOrNull()
+    }
+
+    private fun errorDialogPresentationFor(kind: UpdateErrorKind): Pair<String, Boolean> {
+        return when (kind) {
+            UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+            UpdateErrorKind.DOWNLOAD_FAILED,
+            UpdateErrorKind.HTTP_ERROR,
+            UpdateErrorKind.OFFLINE,
+            UpdateErrorKind.TIMEOUT,
+            UpdateErrorKind.RATE_LIMITED -> "Download Failed" to true
+
+            UpdateErrorKind.DEBUG_RELEASE_MISMATCH -> "Incompatible Build Type" to false
+
+            UpdateErrorKind.DOWNGRADE_REJECTED,
+            UpdateErrorKind.SAME_VERSION_INSTALLED,
+            UpdateErrorKind.INCOMPATIBLE_DEVICE -> "Update Not Compatible" to false
+
+            UpdateErrorKind.PERMISSION_DENIED -> "Installation Permission Needed" to false
+
+            UpdateErrorKind.CHECKSUM_MISMATCH,
+            UpdateErrorKind.INVALID_APK -> "Verification Failed" to true
+
+            UpdateErrorKind.APK_UNSIGNED,
+            UpdateErrorKind.SIGNATURE_MISMATCH,
+            UpdateErrorKind.PACKAGE_MISMATCH -> "Verification Failed" to false
+
+            else -> "Update Error" to true
         }
     }
 

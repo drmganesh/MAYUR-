@@ -132,14 +132,27 @@ class OkHttpApkBinaryDownloader(
 
                         if (code !in 200..299) {
                             return@withContext ApkDownloadTransferResult.Failed(
-                                UpdateErrorKind.DOWNLOAD_FAILED,
-                                "Download failed with HTTP $code."
+                                UpdateErrorKind.HTTP_ERROR,
+                                "Download failed with HTTP $code. Please try again."
+                            )
+                        }
+
+                        val contentType = response.header("Content-Type")?.lowercase(java.util.Locale.ROOT).orEmpty()
+                        if (contentType.contains("text/html") ||
+                            contentType.contains("text/plain") ||
+                            contentType.contains("application/json") ||
+                            contentType.contains("application/xml") ||
+                            contentType.contains("text/xml")
+                        ) {
+                            return@withContext ApkDownloadTransferResult.Failed(
+                                UpdateErrorKind.INVALID_APK,
+                                "The downloaded file is not a valid APK."
                             )
                         }
 
                         val body = response.body ?: return@withContext ApkDownloadTransferResult.Failed(
-                            UpdateErrorKind.DOWNLOAD_FAILED,
-                            "Empty APK download response."
+                            UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+                            "The downloaded APK is incomplete. Please download again."
                         )
 
                         val declaredLength = body.contentLength()
@@ -157,6 +170,7 @@ class OkHttpApkBinaryDownloader(
 
                         var downloaded = 0L
                         var lastReported = 0L
+                        var inspectedHeader = false
                         onProgress(0L, totalBytes)
 
                         body.byteStream().use { input ->
@@ -166,6 +180,17 @@ class OkHttpApkBinaryDownloader(
                                     currentCoroutineContext().ensureActive()
                                     val read = input.read(buffer)
                                     if (read == -1) break
+                                    if (!inspectedHeader) {
+                                        inspectedHeader = true
+                                        if (ApkSignatureVerifier.isHtmlOrTextErrorBytes(buffer, read)) {
+                                            output.flush()
+                                            partFile.delete()
+                                            return@withContext ApkDownloadTransferResult.Failed(
+                                                UpdateErrorKind.INVALID_APK,
+                                                "The downloaded file is not a valid APK."
+                                            )
+                                        }
+                                    }
                                     downloaded += read
                                     if (downloaded > SonoraGitHubUpdateConfig.MAX_APK_SIZE_BYTES) {
                                         throw IOException("Downloaded APK exceeded safe size limit.")
@@ -182,11 +207,14 @@ class OkHttpApkBinaryDownloader(
 
                         onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
 
-                        if (declaredLength > 0L && downloaded != declaredLength) {
+                        if (downloaded <= 0L ||
+                            (declaredLength > 0L && downloaded != declaredLength) ||
+                            (expectedSizeBytes > 0L && downloaded != expectedSizeBytes)
+                        ) {
                             partFile.delete()
                             return@withContext ApkDownloadTransferResult.Failed(
-                                UpdateErrorKind.DOWNLOAD_FAILED,
-                                "APK download was interrupted before completion."
+                                UpdateErrorKind.INCOMPLETE_DOWNLOAD,
+                                "The downloaded APK is incomplete. Please download again."
                             )
                         }
 
