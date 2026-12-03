@@ -261,6 +261,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        viewModel.refreshWeatherIfStaleOnAppActive()
         viewModel.onAppForegroundedForFestivalSync()
         viewModel.onAppForegroundedForMovieAmbient()
         viewModel.onAppForegroundedForAuthAndAnalytics()

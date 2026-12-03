@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v1.4.6)"
+        description: "Release tag (e.g. v1.4.7)"
         required: true
-        default: "v1.4.6"
+        default: "v1.4.7"
         type: string
       release_name:
         description: "Release title (optional)"
         required: false
-        default: "MAYUR v1.4.6 — Cleaner Online Music Header & Refined Layout"
+        default: "MAYUR v1.4.7 — All-India Ambient Weather Mode & Location Search"
         type: string
       draft:
         description: "Create as a Draft release"

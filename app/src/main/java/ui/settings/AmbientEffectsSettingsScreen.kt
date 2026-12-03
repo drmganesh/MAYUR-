@@ -82,6 +82,8 @@ fun AmbientEffectsSettingsScreen(
     val weatherSettings by viewModel.weatherAmbientSettings.collectAsState()
     val weatherFetchState by viewModel.weatherFetchState.collectAsState()
     val locationSummaries by viewModel.locationWeatherSummaries.collectAsState()
+    val locationSearchState by viewModel.indiaLocationSearchState.collectAsState()
+    val authSessionState by viewModel.authSessionState.collectAsState()
     val festivalSettings by viewModel.festivalAtmosphereSettings.collectAsState()
     val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsState()
     val festivalSyncStatus by viewModel.festivalSyncStatus.collectAsState()
@@ -93,7 +95,7 @@ fun AmbientEffectsSettingsScreen(
     }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        viewModel.prefetchAllOdishaLocationWeather()
+        viewModel.prefetchSavedIndiaLocationWeather()
     }
 
     when (subScreen) {
@@ -161,6 +163,17 @@ fun AmbientEffectsSettingsScreen(
                 locationSummaries = locationSummaries,
                 colors = colors,
                 onSelectLocation = { location -> viewModel.selectWeatherLocation(location) },
+                onSaveLocation = { location -> viewModel.saveAndSelectWeatherLocation(location) },
+                onRemoveLocation = { locationId -> viewModel.removeSavedWeatherLocation(locationId) },
+                locationSearchState = locationSearchState,
+                onSearchLocations = { query, stateFilter ->
+                    viewModel.searchIndiaWeatherLocations(query, stateFilter)
+                },
+                onClearLocationSearch = { viewModel.clearIndiaLocationSearch() },
+                isSignedIn = authSessionState.isSignedIn,
+                onRequestSignIn = {
+                    viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)
+                },
                 onUpdateSettings = { transform -> viewModel.updateWeatherAmbientSettings(transform) },
                 onRefreshWeather = { viewModel.refreshSelectedWeather(force = true) },
                 onResetSettings = { viewModel.resetWeatherAmbientSettings() },

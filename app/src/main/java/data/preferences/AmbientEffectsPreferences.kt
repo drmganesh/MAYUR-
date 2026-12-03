@@ -14,12 +14,16 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import domain.home.HomeMusicMode
 import domain.weather.AtmosphereIntensityPreset
+import domain.weather.IndianStateOrUt
 import domain.weather.ManualAtmospherePreset
 import domain.weather.OdishaWeatherLocation
 import domain.weather.WeatherEffectMode
+import domain.weather.WeatherLocation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 
 private const val AMBIENT_PREFS_TAG = "AmbientEffectsPrefs"
@@ -135,11 +139,13 @@ data class SnowfallSettings(
 }
 
 /**
- * Full Weather-Synced Ambient Effects configuration persisted in DataStore.
- * Default location: Paikamal, Bargarh (Odisha, India). Default mode: Automatic Weather.
+ * Full Weather-Synced Ambient Effects configuration persisted locally in DataStore.
+ * Supports any manually selected India location across all 28 States and 8 Union Territories,
+ * plus multiple saved favorite locations. Default mode: OFF (disabled until enabled by a signed-in user).
  */
 data class WeatherAmbientSettings(
-    val selectedLocation: OdishaWeatherLocation = OdishaWeatherLocation.PAIKAMAL,
+    val selectedLocation: WeatherLocation = WeatherLocation.DEFAULT,
+    val savedLocations: List<WeatherLocation> = WeatherLocation.DEFAULT_SAVED_PRESETS,
     val mode: WeatherEffectMode = WeatherEffectMode.OFF,
     val manualPreset: ManualAtmospherePreset = ManualAtmospherePreset.RAIN,
     val effectIntensity: AtmosphereIntensityPreset = AtmosphereIntensityPreset.MEDIUM,
@@ -223,6 +229,9 @@ data class WeatherAmbientSettings(
 class AmbientEffectsPreferences(private val context: Context) {
 
     companion object {
+        private const val CACHE_KEY_PREFIX = "weather_cache_json_"
+        private const val MAX_SAVED_LOCATIONS = 24
+
         // Legacy snowfall keys preserved for seamless migration & test compatibility
         val KEY_SNOWFALL_ENABLED = booleanPreferencesKey("snowfall_enabled")
         val KEY_SNOWFALL_INTENSITY = stringPreferencesKey("snowfall_intensity")
@@ -233,6 +242,8 @@ class AmbientEffectsPreferences(private val context: Context) {
 
         // Weather-Synced Ambient Effects keys
         val KEY_WEATHER_LOCATION = stringPreferencesKey("weather_selected_location_id")
+        val KEY_WEATHER_SELECTED_LOCATION_JSON = stringPreferencesKey("weather_selected_location_json")
+        val KEY_WEATHER_SAVED_LOCATIONS_JSON = stringPreferencesKey("weather_saved_locations_json")
         val KEY_WEATHER_MODE = stringPreferencesKey("weather_effect_mode")
         val KEY_WEATHER_MANUAL_PRESET = stringPreferencesKey("weather_manual_preset")
         val KEY_WEATHER_INTENSITY = stringPreferencesKey("weather_effect_intensity")
@@ -253,7 +264,81 @@ class AmbientEffectsPreferences(private val context: Context) {
         val KEY_WEATHER_MINI_PLAYER_EFFECTS = booleanPreferencesKey("weather_enable_mini_player")
 
         fun cacheKeyForLocation(locationId: String): Preferences.Key<String> =
-            stringPreferencesKey("weather_cache_json_${locationId.lowercase()}")
+            stringPreferencesKey("$CACHE_KEY_PREFIX${locationId.lowercase()}")
+
+        fun serializeLocationToJson(location: WeatherLocation): String =
+            locationToJsonObject(location).toString()
+
+        fun deserializeLocationFromJson(rawJson: String?): WeatherLocation? {
+            if (rawJson.isNullOrBlank()) return null
+            return runCatching {
+                jsonObjectToLocation(JSONObject(rawJson))
+            }.getOrNull()
+        }
+
+        fun serializeLocationsListToJson(locations: List<WeatherLocation>): String {
+            val array = JSONArray()
+            for (loc in locations) {
+                array.put(locationToJsonObject(loc))
+            }
+            return array.toString()
+        }
+
+        fun deserializeLocationsListFromJson(rawJson: String?): List<WeatherLocation>? {
+            if (rawJson.isNullOrBlank()) return null
+            return runCatching {
+                val arr = JSONArray(rawJson)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        jsonObjectToLocation(obj)?.let { add(it) }
+                    }
+                }
+            }.getOrNull()
+        }
+
+        private fun locationToJsonObject(loc: WeatherLocation): JSONObject = JSONObject().apply {
+            put("id", loc.id)
+            put("name", loc.name)
+            put("district", loc.district ?: "")
+            put("state", loc.state)
+            put("country", loc.country)
+            put("countryCode", loc.countryCode)
+            put("latitude", loc.latitude)
+            put("longitude", loc.longitude)
+            put("timezone", loc.timezone)
+            if (loc.elevationMeters != null) {
+                put("elevationMeters", loc.elevationMeters)
+            }
+            put("isPreset", loc.isPreset)
+        }
+
+        private fun jsonObjectToLocation(obj: JSONObject): WeatherLocation? {
+            val id = obj.optString("id", "").trim()
+            val name = obj.optString("name", "").trim()
+            val lat = obj.optDouble("latitude", Double.NaN)
+            val lon = obj.optDouble("longitude", Double.NaN)
+            if (id.isEmpty() || name.isEmpty() || lat.isNaN() || lon.isNaN()) return null
+            val rawState = obj.optString("state", "").trim()
+            val normalizedState = IndianStateOrUt.fromAdminName(rawState)?.displayName ?: rawState
+            val district = obj.optString("district", "").trim().takeIf { it.isNotEmpty() }
+            val elevation = if (obj.has("elevationMeters") && !obj.isNull("elevationMeters")) {
+                obj.optDouble("elevationMeters", Double.NaN).takeIf { !it.isNaN() }
+            } else null
+            return WeatherLocation(
+                id = id,
+                name = name,
+                district = district,
+                state = normalizedState,
+                country = obj.optString("country", "India").trim().ifEmpty { "India" },
+                countryCode = obj.optString("countryCode", "IN").trim().ifEmpty { "IN" },
+                latitude = lat,
+                longitude = lon,
+                timezone = obj.optString("timezone", "Asia/Kolkata").trim().ifEmpty { "Asia/Kolkata" },
+                elevationMeters = elevation,
+                isPreset = obj.optBoolean("isPreset", false)
+            )
+        }
     }
 
     private val safeData: Flow<Preferences> = context.ambientEffectsDataStore.data.catch { exception ->
@@ -283,10 +368,13 @@ class AmbientEffectsPreferences(private val context: Context) {
 
     val cachedWeatherJsonByLocationFlow: Flow<Map<String, String>> = safeData.map { prefs ->
         buildMap {
-            for (loc in OdishaWeatherLocation.entries) {
-                val raw = prefs[cacheKeyForLocation(loc.id)]
-                if (!raw.isNullOrBlank()) {
-                    put(loc.id, raw)
+            for ((key, value) in prefs.asMap()) {
+                val keyName = key.name
+                if (keyName.startsWith(CACHE_KEY_PREFIX) && value is String && value.isNotBlank()) {
+                    val locId = keyName.removePrefix(CACHE_KEY_PREFIX)
+                    if (locId.isNotEmpty()) {
+                        put(locId, value)
+                    }
                 }
             }
         }
@@ -294,8 +382,25 @@ class AmbientEffectsPreferences(private val context: Context) {
 
     private fun readWeatherSettings(prefs: Preferences): WeatherAmbientSettings {
         val d = WeatherAmbientSettings.DEFAULT
+        val savedParsed = deserializeLocationsListFromJson(prefs[KEY_WEATHER_SAVED_LOCATIONS_JSON])
+            ?.takeIf { it.isNotEmpty() }
+            ?: WeatherLocation.DEFAULT_SAVED_PRESETS
+
+        val selectedFromJson = deserializeLocationFromJson(prefs[KEY_WEATHER_SELECTED_LOCATION_JSON])
+        val legacyId = prefs[KEY_WEATHER_LOCATION]
+        val resolvedSelected = selectedFromJson
+            ?: savedParsed.firstOrNull { it.id.equals(legacyId, ignoreCase = true) }
+            ?: OdishaWeatherLocation.fromId(legacyId).toWeatherLocation()
+
+        val normalizedSaved = if (savedParsed.any { it.isSamePlace(resolvedSelected) }) {
+            savedParsed
+        } else {
+            listOf(resolvedSelected) + savedParsed
+        }
+
         return WeatherAmbientSettings(
-            selectedLocation = OdishaWeatherLocation.fromId(prefs[KEY_WEATHER_LOCATION]),
+            selectedLocation = resolvedSelected,
+            savedLocations = normalizedSaved,
             mode = WeatherEffectMode.fromId(prefs[KEY_WEATHER_MODE]),
             manualPreset = ManualAtmospherePreset.fromId(prefs[KEY_WEATHER_MANUAL_PRESET]),
             effectIntensity = AtmosphereIntensityPreset.fromId(prefs[KEY_WEATHER_INTENSITY]),
@@ -321,7 +426,20 @@ class AmbientEffectsPreferences(private val context: Context) {
         prefs: androidx.datastore.preferences.core.MutablePreferences,
         s: WeatherAmbientSettings
     ) {
+        val ensuredSaved = buildList {
+            if (s.savedLocations.none { it.isSamePlace(s.selectedLocation) }) {
+                add(s.selectedLocation)
+            }
+            for (loc in s.savedLocations) {
+                if (none { it.isSamePlace(loc) }) {
+                    add(loc)
+                }
+            }
+        }.ifEmpty { WeatherLocation.DEFAULT_SAVED_PRESETS }
+
         prefs[KEY_WEATHER_LOCATION] = s.selectedLocation.id
+        prefs[KEY_WEATHER_SELECTED_LOCATION_JSON] = serializeLocationToJson(s.selectedLocation)
+        prefs[KEY_WEATHER_SAVED_LOCATIONS_JSON] = serializeLocationsListToJson(ensuredSaved.take(MAX_SAVED_LOCATIONS))
         prefs[KEY_WEATHER_MODE] = s.mode.id
         prefs[KEY_WEATHER_MANUAL_PRESET] = s.manualPreset.id
         prefs[KEY_WEATHER_INTENSITY] = s.effectIntensity.id
@@ -364,6 +482,63 @@ class AmbientEffectsPreferences(private val context: Context) {
         }
     }
 
+    suspend fun saveAndSelectLocation(location: WeatherLocation): WeatherAmbientSettings {
+        var result = WeatherAmbientSettings.DEFAULT
+        try {
+            context.ambientEffectsDataStore.edit { prefs ->
+                val current = readWeatherSettings(prefs)
+                val existingIndex = current.savedLocations.indexOfFirst { it.isSamePlace(location) }
+                val updatedList = if (existingIndex >= 0) {
+                    current.savedLocations.toMutableList().apply { set(existingIndex, location) }
+                } else {
+                    (listOf(location) + current.savedLocations).take(MAX_SAVED_LOCATIONS)
+                }
+                result = current.copy(
+                    selectedLocation = location,
+                    savedLocations = updatedList
+                )
+                writeWeatherSettings(prefs, result)
+            }
+        } catch (e: Exception) {
+            Log.e(AMBIENT_PREFS_TAG, "Failed saving India weather location ${location.name}", e)
+        }
+        return result
+    }
+
+    suspend fun removeSavedLocation(locationId: String): WeatherAmbientSettings {
+        var result = WeatherAmbientSettings.DEFAULT
+        try {
+            context.ambientEffectsDataStore.edit { prefs ->
+                val current = readWeatherSettings(prefs)
+                if (current.savedLocations.size <= 1) {
+                    result = current
+                    return@edit
+                }
+                val remaining = current.savedLocations.filterNot {
+                    it.id.equals(locationId, ignoreCase = true)
+                }
+                if (remaining.isEmpty()) {
+                    result = current
+                    return@edit
+                }
+                val nextSelected = if (current.selectedLocation.id.equals(locationId, ignoreCase = true)) {
+                    remaining.first()
+                } else {
+                    current.selectedLocation
+                }
+                result = current.copy(
+                    selectedLocation = nextSelected,
+                    savedLocations = remaining
+                )
+                writeWeatherSettings(prefs, result)
+                prefs.remove(cacheKeyForLocation(locationId))
+            }
+        } catch (e: Exception) {
+            Log.e(AMBIENT_PREFS_TAG, "Failed removing saved weather location $locationId", e)
+        }
+        return result
+    }
+
     suspend fun resetWeatherSettingsToDefaults() {
         saveWeatherSettings(WeatherAmbientSettings.DEFAULT)
     }
@@ -375,6 +550,16 @@ class AmbientEffectsPreferences(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(AMBIENT_PREFS_TAG, "Failed caching weather JSON for $locationId", e)
+        }
+    }
+
+    suspend fun removeCachedWeatherJson(locationId: String) {
+        try {
+            context.ambientEffectsDataStore.edit { prefs ->
+                prefs.remove(cacheKeyForLocation(locationId))
+            }
+        } catch (e: Exception) {
+            Log.e(AMBIENT_PREFS_TAG, "Failed removing cached weather JSON for $locationId", e)
         }
     }
 

@@ -476,8 +476,12 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Weather-Synced Ambient Effects Engine (5 Fixed Odisha Locations, Open-Meteo Public API, Zero GPS) ---
-    val weatherRepository = data.weather.WeatherRepository(ambientEffectsPrefs)
+    // --- Weather-Synced Ambient Effects Engine (All-India Manual Locations, Open-Meteo Public API, Zero GPS) ---
+    val weatherRepository = data.weather.WeatherRepository(
+        preferences = ambientEffectsPrefs,
+        isNetworkAvailable = { isNetworkOnline.value }
+    )
+    val indiaGeocodingService = data.weather.OpenMeteoGeocodingService()
 
     val weatherAmbientSettings: StateFlow<data.preferences.WeatherAmbientSettings> =
         combine(
@@ -497,11 +501,110 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     val locationWeatherSummaries: StateFlow<Map<String, domain.weather.WeatherSnapshot>> =
         weatherRepository.cachedSnapshotsByLocation
 
+    private val _indiaLocationSearchState = MutableStateFlow<domain.weather.LocationSearchState>(
+        domain.weather.LocationSearchState.Idle
+    )
+    val indiaLocationSearchState: StateFlow<domain.weather.LocationSearchState> =
+        _indiaLocationSearchState.asStateFlow()
+
+    private var indiaLocationSearchJob: Job? = null
+    private var weatherLocationSwitchJob: Job? = null
+
+    fun searchIndiaWeatherLocations(
+        query: String,
+        stateFilter: domain.weather.IndianStateOrUt? = null
+    ) {
+        val trimmed = query.trim()
+        indiaLocationSearchJob?.cancel()
+        if (trimmed.length < 2 && stateFilter == null) {
+            _indiaLocationSearchState.value = domain.weather.LocationSearchState.Idle
+            return
+        }
+        indiaLocationSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(320L)
+            if (!isNetworkOnline.value) {
+                _indiaLocationSearchState.value = domain.weather.LocationSearchState.Error(
+                    message = "Connect to the internet to search India locations. Saved locations remain available offline.",
+                    isOffline = true
+                )
+                return@launch
+            }
+            _indiaLocationSearchState.value = domain.weather.LocationSearchState.Loading(
+                query = trimmed,
+                stateFilter = stateFilter
+            )
+            val result = indiaGeocodingService.searchLocations(
+                query = trimmed,
+                stateFilter = stateFilter
+            )
+            result.fold(
+                onSuccess = { locations ->
+                    _indiaLocationSearchState.value = if (locations.isEmpty()) {
+                        domain.weather.LocationSearchState.Empty(
+                            query = trimmed,
+                            stateFilter = stateFilter
+                        )
+                    } else {
+                        domain.weather.LocationSearchState.Results(
+                            query = trimmed,
+                            stateFilter = stateFilter,
+                            items = locations
+                        )
+                    }
+                },
+                onFailure = {
+                    _indiaLocationSearchState.value = domain.weather.LocationSearchState.Error(
+                        message = "Could not reach Open-Meteo location search. Please check your connection and try again.",
+                        isOffline = !isNetworkOnline.value
+                    )
+                }
+            )
+        }
+    }
+
+    fun clearIndiaLocationSearch() {
+        indiaLocationSearchJob?.cancel()
+        _indiaLocationSearchState.value = domain.weather.LocationSearchState.Idle
+    }
+
+    fun saveAndSelectWeatherLocation(location: domain.weather.WeatherLocation) {
+        if (!requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) return
+        weatherLocationSwitchJob?.cancel()
+        weatherRepository.showCachedOrLoadingForLocation(location)
+        weatherLocationSwitchJob = viewModelScope.launch(Dispatchers.IO) {
+            ambientEffectsPrefs.saveAndSelectLocation(location)
+            delay(280L)
+            weatherRepository.refreshWeather(location = location, force = false)
+        }
+    }
+
+    fun selectWeatherLocation(location: domain.weather.WeatherLocation) {
+        if (!requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) return
+        weatherLocationSwitchJob?.cancel()
+        weatherRepository.showCachedOrLoadingForLocation(location)
+        weatherLocationSwitchJob = viewModelScope.launch(Dispatchers.IO) {
+            ambientEffectsPrefs.updateWeatherSettings { it.copy(selectedLocation = location) }
+            delay(280L)
+            weatherRepository.refreshWeather(location = location, force = false)
+        }
+    }
+
     fun selectWeatherLocation(location: domain.weather.OdishaWeatherLocation) {
+        selectWeatherLocation(location.toWeatherLocation())
+    }
+
+    fun removeSavedWeatherLocation(locationId: String) {
         if (!requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) return
         viewModelScope.launch(Dispatchers.IO) {
-            ambientEffectsPrefs.updateWeatherSettings { it.copy(selectedLocation = location) }
-            weatherRepository.selectAndRefreshLocation(location = location, force = false)
+            val previousSelectedId = weatherAmbientSettings.value.selectedLocation.id
+            val updated = ambientEffectsPrefs.removeSavedLocation(locationId)
+            weatherRepository.removeCachedSnapshot(locationId)
+            if (!updated.selectedLocation.id.equals(previousSelectedId, ignoreCase = true)) {
+                weatherRepository.selectAndRefreshLocation(
+                    location = updated.selectedLocation,
+                    force = false
+                )
+            }
         }
     }
 
@@ -521,7 +624,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             ambientEffectsPrefs.updateWeatherSettings(transform)
             if (updated.mode == domain.weather.WeatherEffectMode.AUTOMATIC &&
                 (previousSettings.mode != domain.weather.WeatherEffectMode.AUTOMATIC ||
-                    weatherFetchState.value.latestSnapshot == null)
+                    weatherFetchState.value.latestSnapshot?.locationId != updated.selectedLocation.id)
             ) {
                 weatherRepository.refreshWeather(updated.selectedLocation, force = false)
             }
@@ -532,7 +635,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             ambientEffectsPrefs.resetWeatherSettingsToDefaults()
             weatherRepository.selectAndRefreshLocation(
-                location = domain.weather.OdishaWeatherLocation.DEFAULT,
+                location = domain.weather.WeatherLocation.DEFAULT,
                 force = false
             )
         }
@@ -547,12 +650,27 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun prefetchAllOdishaLocationWeather() {
+    fun refreshWeatherIfStaleOnAppActive() {
+        if (!authSessionState.value.isSignedIn) return
+        val settings = weatherAmbientSettings.value
+        if (settings.mode != domain.weather.WeatherEffectMode.AUTOMATIC) return
         viewModelScope.launch(Dispatchers.IO) {
-            weatherRepository.refreshLocationSummariesIfStale(
-                activeLocation = weatherAmbientSettings.value.selectedLocation
+            weatherRepository.refreshIfStaleOnAppActive(settings.selectedLocation)
+        }
+    }
+
+    fun prefetchSavedIndiaLocationWeather() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = weatherAmbientSettings.value
+            weatherRepository.refreshSavedLocationSummariesIfStale(
+                savedLocations = current.savedLocations,
+                activeLocation = current.selectedLocation
             )
         }
+    }
+
+    fun prefetchAllOdishaLocationWeather() {
+        prefetchSavedIndiaLocationWeather()
     }
 
     // --- Pan-India Hindu Festival Atmosphere Engine (Coexists with Weather, Zero Personal Permissions) ---

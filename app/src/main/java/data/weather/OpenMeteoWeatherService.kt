@@ -2,6 +2,7 @@ package data.weather
 
 import domain.weather.HourlyWeatherPoint
 import domain.weather.OdishaWeatherLocation
+import domain.weather.WeatherLocation
 import domain.weather.WeatherSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,8 +27,8 @@ fun interface WeatherHttpTransport {
  * Public Open-Meteo weather client (https://api.open-meteo.com/v1/forecast).
  *
  * Privacy & Location Safety Guarantees:
- * - Accepts ONLY a manually selected [OdishaWeatherLocation] enum value (5 hardcoded Odisha towns).
- * - Sends ONLY the selected town's fixed coordinates and standard weather parameters.
+ * - Accepts ONLY a manually selected India [WeatherLocation] (or legacy [OdishaWeatherLocation] preset).
+ * - Sends ONLY the selected location's coordinates and standard weather parameters using Open-Meteo's best-match model.
  * - No API key required, no GPS, no LocationManager, no IP geolocation, no personal data.
  */
 class OpenMeteoWeatherService(
@@ -74,7 +75,7 @@ class OpenMeteoWeatherService(
                 val request = Request.Builder()
                     .url(safeUrl)
                     .header("Accept", "application/json")
-                    .header("User-Agent", "SONORA-Android/${com.example.BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", "MAYUR-Android/${com.example.BuildConfig.VERSION_NAME}")
                     .get()
                     .build()
                 sharedHttpClient.newCall(request).execute().use { response ->
@@ -92,17 +93,18 @@ class OpenMeteoWeatherService(
         }
 
         /**
-         * Builds the exact Open-Meteo forecast URL containing ONLY the fixed town coordinates
-         * and required meteorological variables in metric units and Asia/Kolkata timezone.
+         * Builds the exact Open-Meteo forecast URL containing ONLY the selected location's coordinates
+         * and required meteorological variables in metric units, using Open-Meteo's automatic best-match model.
          */
-        fun buildForecastUrl(location: OdishaWeatherLocation): String {
+        fun buildForecastUrl(location: WeatherLocation): String {
+            val tz = location.timezone.trim().ifEmpty { TIMEZONE }
             return OPEN_METEO_ENDPOINT.toHttpUrl().newBuilder()
                 .addQueryParameter("latitude", location.latitude.toString())
                 .addQueryParameter("longitude", location.longitude.toString())
                 .addQueryParameter("current", CURRENT_VARIABLES.joinToString(","))
                 .addQueryParameter("daily", DAILY_VARIABLES.joinToString(","))
                 .addQueryParameter("hourly", HOURLY_VARIABLES.joinToString(","))
-                .addQueryParameter("timezone", TIMEZONE)
+                .addQueryParameter("timezone", tz)
                 .addQueryParameter("temperature_unit", "celsius")
                 .addQueryParameter("wind_speed_unit", "kmh")
                 .addQueryParameter("precipitation_unit", "mm")
@@ -111,11 +113,15 @@ class OpenMeteoWeatherService(
                 .toString()
         }
 
+        /** Compatibility overload for legacy [OdishaWeatherLocation] presets. */
+        fun buildForecastUrl(location: OdishaWeatherLocation): String =
+            buildForecastUrl(location.toWeatherLocation())
+
         /**
          * Parses an Open-Meteo JSON response into a strongly typed [WeatherSnapshot].
          */
         fun parseForecastJson(
-            location: OdishaWeatherLocation,
+            location: WeatherLocation,
             rawJson: String,
             fetchedAtEpochMs: Long = System.currentTimeMillis(),
             isFromCache: Boolean = false
@@ -173,6 +179,19 @@ class OpenMeteoWeatherService(
                 isFromCache = isFromCache
             )
         }
+
+        /** Compatibility overload for legacy [OdishaWeatherLocation] presets. */
+        fun parseForecastJson(
+            location: OdishaWeatherLocation,
+            rawJson: String,
+            fetchedAtEpochMs: Long = System.currentTimeMillis(),
+            isFromCache: Boolean = false
+        ): WeatherSnapshot = parseForecastJson(
+            location = location.toWeatherLocation(),
+            rawJson = rawJson,
+            fetchedAtEpochMs = fetchedAtEpochMs,
+            isFromCache = isFromCache
+        )
 
         /**
          * Serializes a [WeatherSnapshot] into compact JSON for local offline cache persistence.
@@ -262,7 +281,7 @@ class OpenMeteoWeatherService(
     }
 
     suspend fun fetchCurrentWeather(
-        location: OdishaWeatherLocation,
+        location: WeatherLocation,
         nowEpochMs: Long = System.currentTimeMillis()
     ): Result<WeatherSnapshot> = withContext(Dispatchers.IO) {
         runCatching {
@@ -276,4 +295,13 @@ class OpenMeteoWeatherService(
             )
         }
     }
+
+    /** Compatibility overload for legacy [OdishaWeatherLocation] presets. */
+    suspend fun fetchCurrentWeather(
+        location: OdishaWeatherLocation,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Result<WeatherSnapshot> = fetchCurrentWeather(
+        location = location.toWeatherLocation(),
+        nowEpochMs = nowEpochMs
+    )
 }

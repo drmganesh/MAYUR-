@@ -115,10 +115,15 @@ object WeatherAtmosphereEngine {
         }
 
         val location = settings.selectedLocation
+        val locationZone = runCatching {
+            if (location.timezone.isNotBlank()) java.time.ZoneId.of(location.timezone) else SolarPositionCalculator.INDIA_ZONE
+        }.getOrDefault(SolarPositionCalculator.INDIA_ZONE)
+        val localNow = if (now.zone == locationZone) now else now.withZoneSameInstant(locationZone)
+
         val solar = SolarPositionCalculator.calculate(
             latitudeDeg = location.latitude,
             longitudeDeg = location.longitude,
-            dateTime = now
+            dateTime = localNow
         )
 
         val windowDropletsStyle = when (surfaceRole) {
@@ -138,8 +143,9 @@ object WeatherAtmosphereEngine {
             )
         }
 
-        // Automatic Weather mode: never fabricate weather when no real snapshot is available
-        if (snapshot == null) {
+        // Automatic Weather mode: never fabricate weather when no real snapshot is available,
+        // and never render weather effects from a different city than the selected location.
+        if (snapshot == null || !snapshot.locationId.equals(location.id, ignoreCase = true)) {
             return WeatherAtmospherePlan.INACTIVE
         }
 

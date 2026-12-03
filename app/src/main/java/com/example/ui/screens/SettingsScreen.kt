@@ -721,20 +721,22 @@ fun SettingsScreen(
 
                         val weatherRequiresSignIn = !authSessionState.isSignedIn
                         val ambientSubtitle = if (weatherRequiresSignIn) {
-                            "Off • Sign in required"
+                            "Off • Sign in to activate (All-India locations)"
                         } else {
                             when (weatherAmbientSettings.mode) {
                                 domain.weather.WeatherEffectMode.OFF ->
-                                    "Off • Weather-synced Odisha atmosphere"
+                                    "Off • Weather-synced All-India atmosphere"
                                 domain.weather.WeatherEffectMode.MANUAL ->
                                     "Manual • ${weatherAmbientSettings.manualPreset.label} (Simulated)"
                                 domain.weather.WeatherEffectMode.AUTOMATIC -> {
-                                    val snap = weatherFetchState.latestSnapshot
-                                    val town = weatherAmbientSettings.selectedLocation.townName
+                                    val snap = weatherFetchState.latestSnapshot?.takeIf {
+                                        it.locationId.equals(weatherAmbientSettings.selectedLocation.id, ignoreCase = true)
+                                    }
+                                    val place = weatherAmbientSettings.selectedLocation.shortDisplayName
                                     if (snap != null) {
-                                        "Auto • $town • ${snap.temperatureC.toInt()}°C ${snap.conditionLabel}"
+                                        "Auto • $place • ${snap.temperatureC.toInt()}°C ${snap.conditionLabel}"
                                     } else {
-                                        "Auto • $town • Open-Meteo weather"
+                                        "Auto • $place • Open-Meteo weather"
                                     }
                                 }
                             }
@@ -753,7 +755,9 @@ fun SettingsScreen(
                                         ).primary
                                     )
                                 domain.weather.WeatherEffectMode.AUTOMATIC -> {
-                                    val snap = weatherFetchState.latestSnapshot
+                                    val snap = weatherFetchState.latestSnapshot?.takeIf {
+                                        it.locationId.equals(weatherAmbientSettings.selectedLocation.id, ignoreCase = true)
+                                    }
                                     if (snap != null) {
                                         ui.components.weatherIconForCode(snap.weatherCode, snap.isDay)
                                     } else {
@@ -770,9 +774,7 @@ fun SettingsScreen(
                             requiresSignIn = weatherRequiresSignIn,
                             modifier = Modifier.testTag("settings_ambient_effects_row"),
                             onClick = {
-                                if (viewModel.requestFeatureAccess(domain.auth.RestrictedFeature.AMBIENT_WEATHER)) {
-                                    showAmbientEffectsSettings = true
-                                }
+                                showAmbientEffectsSettings = true
                             }
                         )
 

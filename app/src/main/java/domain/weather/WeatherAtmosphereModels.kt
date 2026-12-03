@@ -3,9 +3,121 @@ package domain.weather
 import com.example.model.MiniPlayerStyle
 import com.example.model.PlayerStyle
 
+import java.util.Locale
+import kotlin.math.abs
+
 /**
- * Fixed set of five manually selectable weather locations in Odisha, India.
- * SONORA strictly avoids GPS, device location APIs, IP geolocation, and location permissions.
+ * Manually selected India-wide weather location (city, town, district, state, or Union Territory).
+ * MAYUR strictly avoids GPS, device location APIs, IP geolocation, and location permissions.
+ */
+data class WeatherLocation(
+    val id: String,
+    val name: String,
+    val district: String? = null,
+    val state: String = "",
+    val country: String = "India",
+    val countryCode: String = "IN",
+    val latitude: Double,
+    val longitude: Double,
+    val timezone: String = "Asia/Kolkata",
+    val elevationMeters: Double? = null,
+    val isPreset: Boolean = false
+) {
+    /** Compatibility alias matching legacy UI usages. */
+    val townName: String
+        get() = name
+
+    val resolvedStateOrUt: IndianStateOrUt?
+        get() = IndianStateOrUt.fromAdminName(state)
+            ?: IndianStateOrUt.fromAdminName(name).takeIf { it?.isUnionTerritory == true }
+
+    val regionLabel: String
+        get() = listOfNotNull(
+            state.takeIf { it.isNotBlank() },
+            country.takeIf { it.isNotBlank() } ?: "India"
+        ).joinToString(", ")
+
+    val administrativeSubtitle: String
+        get() = buildList {
+            district?.trim()?.takeIf {
+                it.isNotEmpty() &&
+                    !it.equals(name, ignoreCase = true) &&
+                    !it.equals(state, ignoreCase = true)
+            }?.let { add(it) }
+            state.trim().takeIf {
+                it.isNotEmpty() && !it.equals(name, ignoreCase = true)
+            }?.let { add(it) }
+            country.trim().ifEmpty { "India" }.let { add(it) }
+        }.joinToString(", ")
+
+    val fullDisplayName: String
+        get() = buildList {
+            add(name)
+            state.trim().takeIf {
+                it.isNotEmpty() && !it.equals(name, ignoreCase = true)
+            }?.let { add(it) } ?: run {
+                country.trim().ifEmpty { "India" }.let { add(it) }
+            }
+        }.joinToString(", ")
+
+    val shortDisplayName: String
+        get() = state.trim().takeIf {
+            it.isNotEmpty() && !it.equals(name, ignoreCase = true)
+        }?.let { "$name, $it" } ?: name
+
+    val coordinatesLabel: String
+        get() {
+            val latDir = if (latitude >= 0.0) "N" else "S"
+            val lonDir = if (longitude >= 0.0) "E" else "W"
+            return String.format(
+                Locale.US,
+                "%.3f°%s, %.3f°%s",
+                abs(latitude),
+                latDir,
+                abs(longitude),
+                lonDir
+            )
+        }
+
+    fun isSamePlace(other: WeatherLocation): Boolean {
+        if (id.equals(other.id, ignoreCase = true)) return true
+        return name.equals(other.name, ignoreCase = true) &&
+            IndianStateOrUt.normalizeAdminName(state) == IndianStateOrUt.normalizeAdminName(other.state) &&
+            abs(latitude - other.latitude) < 0.02 &&
+            abs(longitude - other.longitude) < 0.02
+    }
+
+    companion object {
+        val DEFAULT: WeatherLocation = OdishaWeatherLocation.DEFAULT.toWeatherLocation()
+
+        val DEFAULT_SAVED_PRESETS: List<WeatherLocation> =
+            OdishaWeatherLocation.entries.map { it.toWeatherLocation() }
+
+        fun canonicalIdFor(
+            openMeteoId: Long?,
+            name: String,
+            state: String,
+            latitude: Double,
+            longitude: Double
+        ): String {
+            if (openMeteoId != null && openMeteoId > 0L) {
+                return "openmeteo_$openMeteoId"
+            }
+            val slug = "${name}_${state}"
+                .lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifEmpty { "in_place" }
+            val latTag = (latitude * 100.0).toInt()
+            val lonTag = (longitude * 100.0).toInt()
+            return "in_${slug}_${latTag}_${lonTag}"
+        }
+    }
+}
+
+/**
+ * Legacy preset towns in Odisha, preserved as default saved presets and for seamless migration.
+ * MAYUR strictly avoids GPS, device location APIs, IP geolocation, and location permissions.
  */
 enum class OdishaWeatherLocation(
     val id: String,
@@ -59,6 +171,20 @@ enum class OdishaWeatherLocation(
     val fullDisplayName: String
         get() = "$townName, $district"
 
+    fun toWeatherLocation(): WeatherLocation = WeatherLocation(
+        id = id,
+        name = townName,
+        district = district,
+        state = "Odisha",
+        country = "India",
+        countryCode = "IN",
+        latitude = latitude,
+        longitude = longitude,
+        timezone = "Asia/Kolkata",
+        elevationMeters = null,
+        isPreset = true
+    )
+
     companion object {
         val DEFAULT = PAIKAMAL
 
@@ -67,8 +193,23 @@ enum class OdishaWeatherLocation(
     }
 }
 
+sealed interface LocationSearchState {
+    data object Idle : LocationSearchState
+    data class Loading(val query: String, val stateFilter: IndianStateOrUt?) : LocationSearchState
+    data class Results(
+        val query: String,
+        val stateFilter: IndianStateOrUt?,
+        val items: List<WeatherLocation>
+    ) : LocationSearchState
+    data class Empty(val query: String, val stateFilter: IndianStateOrUt?) : LocationSearchState
+    data class Error(
+        val message: String,
+        val isOffline: Boolean = false
+    ) : LocationSearchState
+}
+
 enum class WeatherEffectMode(val id: String, val label: String, val subtitle: String) {
-    AUTOMATIC("automatic", "Automatic Weather", "Synced to real weather at selected Odisha town"),
+    AUTOMATIC("automatic", "Automatic Weather", "Synced to real weather at your selected India location"),
     MANUAL("manual", "Manual Atmosphere", "Simulated visual atmosphere for customization"),
     OFF("off", "Off", "Disable all weather ambient effects");
 
@@ -201,7 +342,13 @@ data class WeatherSnapshot(
     val isFromCache: Boolean = false
 ) {
     val totalLiquidRainMm: Double
-        get() = maxOf(precipitationMm, rainMm + showersMm).coerceAtLeast(0.0)
+        get() {
+            val explicitLiquid = (rainMm + showersMm).coerceAtLeast(0.0)
+            if (snowfallCm > 0.0 || WmoWeatherCodeInterpreter.isSnowCode(weatherCode)) {
+                return explicitLiquid
+            }
+            return maxOf(precipitationMm, explicitLiquid).coerceAtLeast(0.0)
+        }
 
     val effectiveWindKmh: Double
         get() = maxOf(windSpeedKmh, windGustsKmh * 0.82).coerceAtLeast(0.0)

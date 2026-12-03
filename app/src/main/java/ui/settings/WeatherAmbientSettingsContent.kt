@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
@@ -33,15 +34,20 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,7 +60,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,12 +80,14 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import data.preferences.WeatherAmbientSettings
 import domain.weather.AtmosphereIntensityPreset
+import domain.weather.IndianStateOrUt
+import domain.weather.LocationSearchState
 import domain.weather.ManualAtmospherePreset
-import domain.weather.OdishaWeatherLocation
 import domain.weather.SolarPositionCalculator
 import domain.weather.WeatherAtmosphereEngine
 import domain.weather.WeatherEffectMode
 import domain.weather.WeatherFetchState
+import domain.weather.WeatherLocation
 import domain.weather.WeatherSnapshot
 import domain.weather.WeatherSurfaceRole
 import ui.components.WeatherAtmosphereOverlay
@@ -101,11 +113,18 @@ fun WeatherAmbientSettingsContent(
     fetchState: WeatherFetchState,
     locationSummaries: Map<String, WeatherSnapshot>,
     colors: EditorialColors,
-    onSelectLocation: (OdishaWeatherLocation) -> Unit,
+    onSelectLocation: (WeatherLocation) -> Unit,
     onUpdateSettings: ((WeatherAmbientSettings) -> WeatherAmbientSettings) -> Unit,
     onRefreshWeather: () -> Unit,
     onResetSettings: () -> Unit,
     onBack: () -> Unit,
+    onSaveLocation: (WeatherLocation) -> Unit = onSelectLocation,
+    onRemoveLocation: (String) -> Unit = {},
+    locationSearchState: LocationSearchState = LocationSearchState.Idle,
+    onSearchLocations: (String, IndianStateOrUt?) -> Unit = { _, _ -> },
+    onClearLocationSearch: () -> Unit = {},
+    isSignedIn: Boolean = true,
+    onRequestSignIn: () -> Unit = {},
     onOpenFestivalAtmosphere: (() -> Unit)? = null,
     festivalAtmosphereSubtitle: String = "Auto • Pan-India Hindu festival effects",
     onOpenFestivalCalendar: (() -> Unit)? = null,
@@ -114,16 +133,24 @@ fun WeatherAmbientSettingsContent(
 ) {
     BackHandler(onBack = onBack)
 
-    val latestSnapshot = fetchState.latestSnapshot
-    val previewPlan = remember(settings, latestSnapshot) {
-        WeatherAtmosphereEngine.resolvePlan(
-            settings = settings,
-            snapshot = latestSnapshot,
-            surfaceRole = WeatherSurfaceRole.SettingsPreview
-        )
+    var showLocationSelector by rememberSaveable { mutableStateOf(false) }
+
+    val latestSnapshot = fetchState.latestSnapshot?.takeIf {
+        it.locationId.equals(settings.selectedLocation.id, ignoreCase = true)
+    }
+    val previewPlan = remember(settings, latestSnapshot, isSignedIn) {
+        if (!isSignedIn) {
+            domain.weather.WeatherAtmospherePlan.INACTIVE
+        } else {
+            WeatherAtmosphereEngine.resolvePlan(
+                settings = settings,
+                snapshot = latestSnapshot,
+                surfaceRole = WeatherSurfaceRole.SettingsPreview
+            )
+        }
     }
 
-    val isEnabled = settings.mode != WeatherEffectMode.OFF
+    val isEnabled = isSignedIn && settings.mode != WeatherEffectMode.OFF
 
     Box(
         modifier = modifier
@@ -174,7 +201,7 @@ fun WeatherAmbientSettingsContent(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "Weather-synced Odisha atmosphere",
+                        text = "Weather-synced All-India atmosphere",
                         fontFamily = PlusJakartaFontFamily,
                         fontSize = 12.sp,
                         color = colors.textSecondary
@@ -208,6 +235,67 @@ fun WeatherAmbientSettingsContent(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Guest Mode Sign-In Banner (guests may browse All-India locations; sign-in required to activate effects)
+                if (!isSignedIn) {
+                    item(key = "weather_guest_signin_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = colors.surfaceTinted,
+                            border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("weather_guest_signin_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Sign in required",
+                                    tint = colors.accentStrong,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sign in to activate Ambient Weather",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.5.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "You can explore All-India locations now. Sign in to save and enable weather effects.",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                                Button(
+                                    onClick = onRequestSignIn,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.accentStrong,
+                                        contentColor = colors.onAccentStrong
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("weather_guest_signin_button")
+                                ) {
+                                    Text(
+                                        text = "Sign In",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 1. Live Preview & Weather Status Card
                 item(key = "weather_preview_status") {
                     WeatherPreviewStatusCard(
@@ -339,16 +427,20 @@ fun WeatherAmbientSettingsContent(
                 // 2. Weather Mode Selector (Automatic / Manual / Off)
                 item(key = "weather_mode_card") {
                     WeatherModeCard(
-                        selectedMode = settings.mode,
+                        selectedMode = if (isSignedIn) settings.mode else WeatherEffectMode.OFF,
                         colors = colors,
                         onSelectMode = { mode ->
-                            onUpdateSettings { it.copy(mode = mode) }
+                            if (!isSignedIn && mode != WeatherEffectMode.OFF) {
+                                onRequestSignIn()
+                            } else {
+                                onUpdateSettings { it.copy(mode = mode) }
+                            }
                         }
                     )
                 }
 
                 // 3. Manual Atmosphere Presets (shown when Manual mode selected)
-                if (settings.mode == WeatherEffectMode.MANUAL) {
+                if (isSignedIn && settings.mode == WeatherEffectMode.MANUAL) {
                     item(key = "manual_presets_card") {
                         ManualAtmospherePresetsCard(
                             selectedPreset = settings.manualPreset,
@@ -360,37 +452,120 @@ fun WeatherAmbientSettingsContent(
                     }
                 }
 
-                // 4. Weather Location (5 Fixed Odisha Locations)
+                // 4. All-India Weather Locations (Search + Saved Favorite Locations)
                 item(key = "weather_locations_header") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 4.dp)
-                            .testTag("weather_locations_section")
+                            .testTag("weather_locations_section"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Column {
+                            Text(
+                                text = "Weather Location (All India)",
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "Search any city, town, district, state, or union territory across India — manual only, no GPS",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 12.sp,
+                                color = colors.textSecondary
+                            )
+                        }
+
+                        Surface(
+                            onClick = { showLocationSelector = true },
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surfaceTinted,
+                            border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.50f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_india_location_selector_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.accentStrong,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AddLocationAlt,
+                                            contentDescription = "Search All India Locations",
+                                            tint = colors.onAccentStrong,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Search All India Locations",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "28 States & 8 Union Territories • Cities, towns & districts",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = colors.accentStrong,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
                         Text(
-                            text = "Weather Location",
-                            fontFamily = OutfitFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "Select one of five fixed Odisha towns (no GPS or location tracking)",
+                            text = "SAVED LOCATIONS (${settings.savedLocations.size})",
                             fontFamily = PlusJakartaFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.8.sp,
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
                     }
                 }
-                OdishaWeatherLocation.entries.forEach { location ->
+                settings.savedLocations.forEach { location ->
                     item(key = "weather_location_${location.id}") {
-                        OdishaWeatherLocationCardItem(
+                        SavedIndiaWeatherLocationCardItem(
                             location = location,
-                            isSelected = settings.selectedLocation == location,
+                            isSelected = settings.selectedLocation.isSamePlace(location),
+                            canRemove = settings.savedLocations.size > 1,
                             summary = locationSummaries[location.id],
                             colors = colors,
-                            onSelectLocation = { onSelectLocation(location) }
+                            onSelectLocation = {
+                                if (!isSignedIn) {
+                                    onRequestSignIn()
+                                } else {
+                                    onSelectLocation(location)
+                                }
+                            },
+                            onRemoveLocation = {
+                                if (!isSignedIn) {
+                                    onRequestSignIn()
+                                } else {
+                                    onRemoveLocation(location.id)
+                                }
+                            }
                         )
                     }
                 }
@@ -425,6 +600,27 @@ fun WeatherAmbientSettingsContent(
                 }
             }
         }
+    }
+
+    if (showLocationSelector) {
+        IndiaWeatherLocationSelectorDialog(
+            initialSelectedLocation = settings.selectedLocation,
+            searchState = locationSearchState,
+            isSignedIn = isSignedIn,
+            colors = colors,
+            onSearch = onSearchLocations,
+            onClearSearch = onClearLocationSearch,
+            onSaveLocation = { location ->
+                showLocationSelector = false
+                onSaveLocation(location)
+            },
+            onRequestSignIn = {
+                onRequestSignIn()
+            },
+            onDismiss = {
+                showLocationSelector = false
+            }
+        )
     }
 }
 
@@ -815,12 +1011,14 @@ private fun ManualAtmospherePresetsCard(
 }
 
 @Composable
-private fun OdishaWeatherLocationCardItem(
-    location: OdishaWeatherLocation,
+private fun SavedIndiaWeatherLocationCardItem(
+    location: WeatherLocation,
     isSelected: Boolean,
+    canRemove: Boolean,
     summary: WeatherSnapshot?,
     colors: EditorialColors,
-    onSelectLocation: () -> Unit
+    onSelectLocation: () -> Unit,
+    onRemoveLocation: () -> Unit
 ) {
     val icon = if (summary != null) {
         weatherIconForCode(summary.weatherCode, summary.isDay)
@@ -844,7 +1042,7 @@ private fun OdishaWeatherLocationCardItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                .padding(start = 16.dp, end = if (canRemove) 8.dp else 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -855,7 +1053,7 @@ private fun OdishaWeatherLocationCardItem(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = summary?.conditionLabel ?: location.townName,
+                        contentDescription = summary?.conditionLabel ?: location.name,
                         tint = colors.accentStrong,
                         modifier = Modifier.size(21.dp)
                     )
@@ -864,14 +1062,16 @@ private fun OdishaWeatherLocationCardItem(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = location.townName,
+                    text = location.name,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.5.sp,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${location.district} District, Odisha" +
+                    text = location.administrativeSubtitle +
                         (summary?.let { " • ${it.conditionLabel}" } ?: ""),
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 11.5.sp,
@@ -889,13 +1089,28 @@ private fun OdishaWeatherLocationCardItem(
                 color = if (isSelected) colors.accentStrong else colors.textPrimary
             )
             if (isSelected) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Selected location",
                     tint = colors.accentStrong,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+            if (canRemove) {
+                IconButton(
+                    onClick = onRemoveLocation,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("weather_location_remove_${location.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Remove ${location.name}",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }
@@ -1119,7 +1334,7 @@ private fun IndividualEffectsCard(
             WeatherToggleRow(
                 icon = Icons.Rounded.WbSunny,
                 title = "Astronomical Sunlight",
-                subtitle = "Real sun angle from sunrise to sunset over Odisha",
+                subtitle = "Real sun angle from sunrise to sunset at your selected India location",
                 checked = settings.enableSunlight,
                 enabled = enabled,
                 colors = colors,
@@ -1215,7 +1430,7 @@ private fun WeatherAttributionPrivacyCard(colors: EditorialColors) {
                 )
             }
             Text(
-                text = "${domain.branding.AppBranding.APP_NAME} never uses GPS, never detects your device location, and never requests location permissions. Only your chosen Odisha town coordinates are sent to fetch public weather.",
+                text = "${domain.branding.AppBranding.APP_NAME} never uses GPS, never detects your device location, never uses IP geolocation, and never requests location permissions. Saved India locations stay strictly on your device; only your chosen place coordinates are sent to fetch public weather.",
                 fontFamily = PlusJakartaFontFamily,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
@@ -1232,7 +1447,7 @@ private fun WeatherAttributionPrivacyCard(colors: EditorialColors) {
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Public weather data provided by Open-Meteo (open-meteo.com)",
+                    text = "Weather & geocoding data by Open-Meteo (open-meteo.com, non-commercial use)",
                     fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,

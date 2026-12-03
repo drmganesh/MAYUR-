@@ -30,6 +30,7 @@ import domain.weather.SolarPositionCalculator
 import domain.weather.WeatherAtmosphereEngine
 import domain.weather.WeatherEffectMode
 import domain.weather.WeatherFetchState
+import domain.weather.WeatherLocation
 import domain.weather.WeatherSnapshot
 import domain.weather.WeatherSurfaceRole
 import domain.weather.WindIntensityBand
@@ -149,12 +150,19 @@ class SonoraWeatherAtmosphereEngineTest {
         fetchedAtEpochMs = 1_760_000_000_000L
     )
 
+    private fun autoSettings(
+        location: OdishaWeatherLocation = OdishaWeatherLocation.PAIKAMAL
+    ): WeatherAmbientSettings = WeatherAmbientSettings.DEFAULT.copy(
+        mode = WeatherEffectMode.AUTOMATIC,
+        selectedLocation = location.toWeatherLocation()
+    )
+
     @Test
     fun `01 - All 5 fixed Odisha locations have exact coordinates, default Paikamal, and persist in DataStore`() = runBlocking {
         val all = OdishaWeatherLocation.entries
         assertEquals(5, all.size)
         assertEquals(OdishaWeatherLocation.PAIKAMAL, OdishaWeatherLocation.DEFAULT)
-        assertEquals(OdishaWeatherLocation.PAIKAMAL, WeatherAmbientSettings.DEFAULT.selectedLocation)
+        assertEquals(OdishaWeatherLocation.PAIKAMAL.toWeatherLocation(), WeatherAmbientSettings.DEFAULT.selectedLocation)
 
         val expectedCoords = mapOf(
             OdishaWeatherLocation.PAIKAMAL to Triple("Bargarh", 20.917, 82.817),
@@ -166,7 +174,7 @@ class SonoraWeatherAtmosphereEngineTest {
 
         val prefs = AmbientEffectsPreferences(appContext())
         prefs.resetWeatherSettingsToDefaults()
-        assertEquals(OdishaWeatherLocation.PAIKAMAL, prefs.weatherAmbientSettingsFlow.first().selectedLocation)
+        assertEquals(OdishaWeatherLocation.PAIKAMAL.toWeatherLocation(), prefs.weatherAmbientSettingsFlow.first().selectedLocation)
 
         for ((loc, expected) in expectedCoords) {
             assertEquals(expected.first, loc.district)
@@ -183,9 +191,10 @@ class SonoraWeatherAtmosphereEngineTest {
             assertTrue(url.contains("wind_speed_unit=kmh"))
 
             // Verify DataStore persistence on switching location
-            prefs.updateWeatherSettings { it.copy(selectedLocation = loc) }
+            val weatherLoc = loc.toWeatherLocation()
+            prefs.updateWeatherSettings { it.copy(selectedLocation = weatherLoc) }
             val loaded = prefs.weatherAmbientSettingsFlow.first()
-            assertEquals(loc, loaded.selectedLocation)
+            assertEquals(weatherLoc, loaded.selectedLocation)
         }
         prefs.resetWeatherSettingsToDefaults()
     }
@@ -289,8 +298,6 @@ class SonoraWeatherAtmosphereEngineTest {
 
     @Test
     fun `04 - Rainfall scales strictly with real precipitation and never shows heavy rain for light rain`() {
-        val settings = WeatherAmbientSettings.DEFAULT
-
         val lightRain = sampleSnapshot(
             location = OdishaWeatherLocation.PAIKAMAL,
             precipitationMm = 0.6,
@@ -306,8 +313,8 @@ class SonoraWeatherAtmosphereEngineTest {
             cloudCover = 100
         )
 
-        val lightPlan = WeatherAtmosphereEngine.resolvePlan(settings, lightRain)
-        val heavyPlan = WeatherAtmosphereEngine.resolvePlan(settings, heavyRain)
+        val lightPlan = WeatherAtmosphereEngine.resolvePlan(autoSettings(OdishaWeatherLocation.PAIKAMAL), lightRain)
+        val heavyPlan = WeatherAtmosphereEngine.resolvePlan(autoSettings(OdishaWeatherLocation.KARANJIA), heavyRain)
 
         assertEquals(PrimaryAtmosphereType.MODERATE_OR_LIGHT_RAIN, lightPlan.primary)
         assertEquals(RainIntensity.LIGHT, lightPlan.rainIntensity)
@@ -337,7 +344,7 @@ class SonoraWeatherAtmosphereEngineTest {
             windDirDeg = 270.0,
             windGustsKmh = 48.0
         )
-        val plan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, windySnap)
+        val plan = WeatherAtmosphereEngine.resolvePlan(autoSettings(OdishaWeatherLocation.PADAMPUR), windySnap)
         assertEquals(PrimaryAtmosphereType.STRONG_WIND, plan.primary)
         assertTrue(plan.windParticleFactor >= 0.65f)
         assertTrue(plan.windVectorX > 0.5f)
@@ -369,13 +376,13 @@ class SonoraWeatherAtmosphereEngineTest {
 
         // Verify plan: sunny day produces sunlight; clear night produces zero sunlight and starry night
         val clearDaySnap = sampleSnapshot(location = loc, tempC = 32.0, isDay = true, weatherCode = 0, cloudCover = 8)
-        val dayPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, clearDaySnap, now = middayTime)
+        val dayPlan = WeatherAtmosphereEngine.resolvePlan(autoSettings(loc), clearDaySnap, now = middayTime)
         assertEquals(PrimaryAtmosphereType.SUNNY_DAY, dayPlan.primary)
         assertTrue(dayPlan.sunlightStrength > 0.5f)
         assertEquals(0f, dayPlan.clearNightStarStrength, 0.001f)
 
         val clearNightSnap = sampleSnapshot(location = loc, tempC = 23.0, apparentTempC = 22.0, isDay = false, weatherCode = 0, cloudCover = 10)
-        val nightPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, clearNightSnap, now = nightTime)
+        val nightPlan = WeatherAtmosphereEngine.resolvePlan(autoSettings(loc), clearNightSnap, now = nightTime)
         assertEquals(PrimaryAtmosphereType.CLEAR_NIGHT, nightPlan.primary)
         assertEquals("Sunlight must be completely removed at night", 0f, nightPlan.sunlightStrength, 0.001f)
         assertTrue(nightPlan.clearNightStarStrength > 0.4f)
@@ -384,6 +391,7 @@ class SonoraWeatherAtmosphereEngineTest {
     @Test
     fun `08 - Actual snowfall triggers snow, while cold temperature without snow NEVER creates fake snowfall`() {
         val nightTime = ZonedDateTime.of(LocalDate.of(2026, 1, 10), LocalTime.of(22, 0), SolarPositionCalculator.INDIA_ZONE)
+        val kendujharSettings = autoSettings(OdishaWeatherLocation.KENDUJHAR)
 
         // Cold night (6°C) with ZERO snowfall data -> must NOT generate fake snow!
         val coldNoSnowSnap = sampleSnapshot(
@@ -395,7 +403,7 @@ class SonoraWeatherAtmosphereEngineTest {
             weatherCode = 0,
             cloudCover = 5
         )
-        val coldPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, coldNoSnowSnap, now = nightTime)
+        val coldPlan = WeatherAtmosphereEngine.resolvePlan(kendujharSettings, coldNoSnowSnap, now = nightTime)
         assertEquals("Cold clear night without snow must produce ZERO snowfall", 0f, coldPlan.snowDensityFactor, 0.001f)
         assertEquals(PrimaryAtmosphereType.COLD_NIGHT_FIREPLACE, coldPlan.primary)
 
@@ -409,7 +417,7 @@ class SonoraWeatherAtmosphereEngineTest {
             weatherCode = 73,
             cloudCover = 95
         )
-        val snowPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, realSnowSnap, now = nightTime)
+        val snowPlan = WeatherAtmosphereEngine.resolvePlan(kendujharSettings, realSnowSnap, now = nightTime)
         assertEquals(PrimaryAtmosphereType.SNOWFALL, snowPlan.primary)
         assertTrue("Real snowfall must activate snow particle density", snowPlan.snowDensityFactor > 0.3f)
         assertEquals("Fireplace must NOT compete with active snowfall", 0f, snowPlan.fireplaceStrength, 0.001f)
@@ -419,27 +427,28 @@ class SonoraWeatherAtmosphereEngineTest {
     fun `09 - Cold-night fireplace activates only on cold nights, never during warm weather or daytime, and respects threshold`() {
         val nightTime = ZonedDateTime.of(LocalDate.of(2026, 12, 20), LocalTime.of(23, 0), SolarPositionCalculator.INDIA_ZONE)
         val dayTime = ZonedDateTime.of(LocalDate.of(2026, 12, 20), LocalTime.of(13, 0), SolarPositionCalculator.INDIA_ZONE)
+        val settings = autoSettings(OdishaWeatherLocation.PAIKAMAL)
 
         // Night + 10°C apparent temp (below default 12°C) -> Fireplace active
         val coldNight = sampleSnapshot(tempC = 11.0, apparentTempC = 10.0, isDay = false, weatherCode = 0)
-        val coldNightPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, coldNight, now = nightTime)
+        val coldNightPlan = WeatherAtmosphereEngine.resolvePlan(settings, coldNight, now = nightTime)
         assertEquals(PrimaryAtmosphereType.COLD_NIGHT_FIREPLACE, coldNightPlan.primary)
         assertTrue(coldNightPlan.fireplaceStrength > 0.4f)
 
         // Warm night (25°C) -> Fireplace strictly OFF
         val warmNight = sampleSnapshot(tempC = 25.0, apparentTempC = 25.5, isDay = false, weatherCode = 0)
-        val warmNightPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, warmNight, now = nightTime)
+        val warmNightPlan = WeatherAtmosphereEngine.resolvePlan(settings, warmNight, now = nightTime)
         assertEquals(PrimaryAtmosphereType.CLEAR_NIGHT, warmNightPlan.primary)
         assertEquals(0f, warmNightPlan.fireplaceStrength, 0.001f)
 
         // Cold daytime (9°C, isDay=true) -> Fireplace strictly OFF during daylight
         val coldDay = sampleSnapshot(tempC = 9.0, apparentTempC = 8.5, isDay = true, weatherCode = 0)
-        val coldDayPlan = WeatherAtmosphereEngine.resolvePlan(WeatherAmbientSettings.DEFAULT, coldDay, now = dayTime)
+        val coldDayPlan = WeatherAtmosphereEngine.resolvePlan(settings, coldDay, now = dayTime)
         assertEquals(0f, coldDayPlan.fireplaceStrength, 0.001f)
 
         // Custom higher threshold (18°C) -> 15°C night activates fireplace
         val mildNight = sampleSnapshot(tempC = 16.0, apparentTempC = 15.0, isDay = false, weatherCode = 0)
-        val raisedThresholdSettings = WeatherAmbientSettings.DEFAULT.copy(coldFireplaceThresholdC = 18)
+        val raisedThresholdSettings = settings.copy(coldFireplaceThresholdC = 18)
         val mildPlan = WeatherAtmosphereEngine.resolvePlan(raisedThresholdSettings, mildNight, now = nightTime)
         assertEquals(PrimaryAtmosphereType.COLD_NIGHT_FIREPLACE, mildPlan.primary)
         assertTrue(mildPlan.fireplaceStrength > 0.25f)
@@ -447,7 +456,7 @@ class SonoraWeatherAtmosphereEngineTest {
 
     @Test
     fun `10 and 11 - Thunderstorm has highest priority with safe lightning and all priority levels hold`() {
-        val settings = WeatherAmbientSettings.DEFAULT
+        val stormSettings = autoSettings(OdishaWeatherLocation.TITLAGARH)
         val stormSnap = sampleSnapshot(
             location = OdishaWeatherLocation.TITLAGARH,
             precipitationMm = 11.2,
@@ -458,20 +467,21 @@ class SonoraWeatherAtmosphereEngineTest {
             windDirDeg = 210.0,
             windGustsKmh = 52.0
         )
-        val stormPlan = WeatherAtmosphereEngine.resolvePlan(settings, stormSnap)
+        val stormPlan = WeatherAtmosphereEngine.resolvePlan(stormSettings, stormSnap)
         assertEquals(PrimaryAtmosphereType.THUNDERSTORM, stormPlan.primary)
         assertEquals(RainIntensity.HEAVY, stormPlan.rainIntensity)
         assertTrue(stormPlan.lightningStrength in 0.25f..0.85f)
         assertTrue(stormPlan.atmosphericTintAlpha > 0.12f)
 
         // Fog beats strong wind (priority 5 > priority 6)
+        val fogSettings = autoSettings(OdishaWeatherLocation.PAIKAMAL)
         val fogWindSnap = sampleSnapshot(weatherCode = 45, windSpeedKmh = 32.0, cloudCover = 90)
-        val fogPlan = WeatherAtmosphereEngine.resolvePlan(settings, fogWindSnap)
+        val fogPlan = WeatherAtmosphereEngine.resolvePlan(fogSettings, fogWindSnap)
         assertEquals(PrimaryAtmosphereType.FOG_OR_MIST, fogPlan.primary)
         assertTrue(fogPlan.fogDensity > 0.5f)
 
         // Disabling Thunderstorm individually cleanly falls back to Heavy Rain
-        val noThunderSettings = settings.copy(enableThunderstorm = false)
+        val noThunderSettings = stormSettings.copy(enableThunderstorm = false)
         val fallbackPlan = WeatherAtmosphereEngine.resolvePlan(noThunderSettings, stormSnap)
         assertEquals(PrimaryAtmosphereType.HEAVY_RAIN, fallbackPlan.primary)
         assertEquals(0f, fallbackPlan.lightningStrength, 0.001f)
@@ -577,7 +587,7 @@ class SonoraWeatherAtmosphereEngineTest {
     @Test
     fun `15 - All PlayerStyles, MiniPlayerStyles, Battery Saver throttling, and Settings UI interactions work cleanly`() {
         val rainSnap = sampleSnapshot(precipitationMm = 6.0, rainMm = 6.0, weatherCode = 63, cloudCover = 90)
-        val settings = WeatherAmbientSettings.DEFAULT
+        val settings = autoSettings(OdishaWeatherLocation.PAIKAMAL)
 
         // Every full-screen PlayerStyle resolves cleanly; GLASS & LIQUID_GLASS get window droplets
         for (style in PlayerStyle.entries) {
@@ -611,7 +621,7 @@ class SonoraWeatherAtmosphereEngineTest {
 
         // Compose UI verification of Settings → Appearance → Ambient Effects
         composeRule.mainClock.autoAdvance = false
-        var uiSettings by mutableStateOf(WeatherAmbientSettings.DEFAULT)
+        var uiSettings by mutableStateOf(autoSettings(OdishaWeatherLocation.PAIKAMAL))
         var refreshCount = 0
         val summaries = mapOf(
             OdishaWeatherLocation.PAIKAMAL.id to sampleSnapshot(OdishaWeatherLocation.PAIKAMAL, tempC = 29.0),
@@ -622,7 +632,7 @@ class SonoraWeatherAtmosphereEngineTest {
             WeatherAmbientSettingsContent(
                 settings = uiSettings,
                 fetchState = WeatherFetchState.Success(
-                    snapshot = summaries[uiSettings.selectedLocation.id] ?: sampleSnapshot(uiSettings.selectedLocation),
+                    snapshot = summaries[uiSettings.selectedLocation.id] ?: sampleSnapshot(OdishaWeatherLocation.PAIKAMAL),
                     isOfflineCache = false
                 ),
                 locationSummaries = summaries,
@@ -631,7 +641,8 @@ class SonoraWeatherAtmosphereEngineTest {
                 onUpdateSettings = { transform -> uiSettings = transform(uiSettings) },
                 onRefreshWeather = { refreshCount += 1 },
                 onResetSettings = { uiSettings = WeatherAmbientSettings.DEFAULT },
-                onBack = {}
+                onBack = {},
+                isSignedIn = true
             )
         }
 
@@ -657,13 +668,13 @@ class SonoraWeatherAtmosphereEngineTest {
         composeRule.mainClock.advanceTimeByFrame()
         assertEquals(ManualAtmospherePreset.THUNDERSTORM, uiSettings.manualPreset)
 
-        // Select Titlagarh from the 5 fixed Odisha location cards
+        // Select Titlagarh from the saved locations list
         composeRule.onNodeWithTag("weather_settings_lazy_column").performScrollToKey("weather_location_titlagarh")
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithTag("weather_location_card_titlagarh").performClick()
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(32L)
-        assertEquals(OdishaWeatherLocation.TITLAGARH, uiSettings.selectedLocation)
+        assertEquals(OdishaWeatherLocation.TITLAGARH.toWeatherLocation(), uiSettings.selectedLocation)
 
         // Switch to Off
         composeRule.onNodeWithTag("weather_settings_lazy_column").performScrollToKey("weather_mode_card")
