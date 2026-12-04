@@ -3,7 +3,6 @@ package ui.home
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,8 +157,12 @@ fun OnlineHomeContent(
         )
     }
 
-    val isOnlineMixPlaying = isPlaying && currentSong != null &&
-        onlineYourMix.songs.any { it.id == currentSong.id }
+    val recentOnlineSlice = remember(recentlyPlayedOnline) { recentlyPlayedOnline.take(12) }
+
+    val isOnlineMixPlaying = remember(isPlaying, currentSong?.id, onlineYourMix.songs) {
+        isPlaying && currentSong != null &&
+            onlineYourMix.songs.any { it.id == currentSong.id }
+    }
 
     LazyColumn(
         state = listState,
@@ -176,7 +179,7 @@ fun OnlineHomeContent(
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         // 1 & 2. Online Your Mix Hero + Real Online Artist Shortcuts
-        item(key = "online_your_mix_hero") {
+        item(key = "online_your_mix_hero", contentType = "your_mix") {
             YourMixSection(
                 contributorsSummary = onlineYourMix.contributorsSummary,
                 artistChips = onlineYourMix.artistChips,
@@ -210,7 +213,7 @@ fun OnlineHomeContent(
 
         // Graceful offline banner (rendered only when offline; zero empty space when online)
         if (!isNetworkOnline) {
-            item(key = "online_home_offline_banner") {
+            item(key = "online_home_offline_banner", contentType = "offline_banner") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = colors.surfaceTinted,
@@ -244,7 +247,7 @@ fun OnlineHomeContent(
 
         // Playback error recovery banner when an online track fails resolution/bot check
         if (!playbackError.isNullOrBlank() && currentSong?.isOnline == true) {
-            item(key = "online_home_playback_error") {
+            item(key = "online_home_playback_error", contentType = "playback_error") {
                 val errKind = playbackErrorKind ?: OnlineErrorKind.EXTRACTION_FAILED
                 val canSwitchSc = errKind == OnlineErrorKind.RATE_LIMITED_OR_CAPTCHA &&
                     selectedProvider?.key != OnlineMusicProvider.KEY_SOUNDCLOUD
@@ -262,7 +265,7 @@ fun OnlineHomeContent(
         }
 
         // 3b. Sonora Recommend (NEW — Personalized Recommendations directly above Trending Music India)
-        item(key = "sonora_recommend_section") {
+        item(key = "sonora_recommend_section", contentType = "sonora_recommend") {
             SonoraRecommendSection(
                 state = sonoraRecommendState,
                 favoriteOnlineIds = favoriteOnlineIds,
@@ -285,7 +288,7 @@ fun OnlineHomeContent(
         }
 
         // 4. Trending Music in India
-        item(key = "online_trending_section") {
+        item(key = "online_trending_section", contentType = "online_carousel") {
             OnlineHomeCarouselSection(
                 title = if (countryCode.equals("IN", ignoreCase = true)) "Trending Music in India" else "Trending Music",
                 sectionType = DiscoverSectionType.TRENDING_MUSIC,
@@ -307,7 +310,7 @@ fun OnlineHomeContent(
         }
 
         // 5. Popular Songs
-        item(key = "online_popular_songs_section") {
+        item(key = "online_popular_songs_section", contentType = "online_carousel") {
             OnlineHomeCarouselSection(
                 title = "Popular Songs",
                 sectionType = DiscoverSectionType.POPULAR_SONGS,
@@ -329,7 +332,7 @@ fun OnlineHomeContent(
         }
 
         // 6. New Releases
-        item(key = "online_new_releases_section") {
+        item(key = "online_new_releases_section", contentType = "online_carousel") {
             OnlineHomeCarouselSection(
                 title = "New Releases",
                 sectionType = DiscoverSectionType.NEW_RELEASES,
@@ -351,7 +354,7 @@ fun OnlineHomeContent(
         }
 
         // 7. Made for You Online (+ Saved Online Vault Spotlight)
-        item(key = "online_made_for_you_section") {
+        item(key = "online_made_for_you_section", contentType = "made_for_you") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,7 +446,7 @@ fun OnlineHomeContent(
 
         // 8. Online Daily Mixes (Real NewPipe mixes — never fabricated)
         if (onlineDailyMixes.isNotEmpty()) {
-            item(key = "online_daily_mixes_section") {
+            item(key = "online_daily_mixes_section", contentType = "daily_mixes") {
                 DailyMixSection(
                     mixes = onlineDailyMixes,
                     colors = colors,
@@ -467,7 +470,7 @@ fun OnlineHomeContent(
         }
 
         // 9. Popular Indian Artists
-        item(key = "online_popular_artists_section") {
+        item(key = "online_popular_artists_section", contentType = "online_carousel") {
             OnlineHomeCarouselSection(
                 title = if (countryCode.equals("IN", ignoreCase = true)) "Popular Indian Artists" else "Popular Artists",
                 sectionType = DiscoverSectionType.POPULAR_ARTISTS,
@@ -489,7 +492,7 @@ fun OnlineHomeContent(
         }
 
         // 10. Regional Music (India Languages Filter Showcase)
-        item(key = "online_regional_music_section") {
+        item(key = "online_regional_music_section", contentType = "regional_music") {
             RegionalIndiaMusicSection(
                 selectedLanguage = discoverLanguage,
                 countryCode = countryCode,
@@ -500,8 +503,8 @@ fun OnlineHomeContent(
         }
 
         // 11. Recently Played Online
-        if (recentlyPlayedOnline.isNotEmpty()) {
-            item(key = "online_recently_played_section") {
+        if (recentOnlineSlice.isNotEmpty()) {
+            item(key = "online_recently_played_section", contentType = "recent_online") {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
@@ -514,17 +517,16 @@ fun OnlineHomeContent(
                         colors = colors
                     )
                     val recentListState = rememberLazyListState()
-                    val recentSnap = rememberSnapFlingBehavior(lazyListState = recentListState)
                     val motionState = LocalEffectiveMotionState.current
                     LazyRow(
                         state = recentListState,
-                        flingBehavior = recentSnap,
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         itemsIndexed(
-                            items = recentlyPlayedOnline.take(12),
-                            key = { _, song -> "onl_home_rec_${song.id}" }
+                            items = recentOnlineSlice,
+                            key = { _, song -> "onl_home_rec_${song.id}" },
+                            contentType = { _, _ -> "recent_online_medallion" }
                         ) { idx, song ->
                             val isCurrent = currentSong?.id == song.id
                             HomeOnlineRecentMedallion(
@@ -546,7 +548,7 @@ fun OnlineHomeContent(
         }
 
         // 12. Online Playlists (NewPipe extracted playlists + Quick link to User Playlists)
-        item(key = "online_playlists_section") {
+        item(key = "online_playlists_section", contentType = "online_playlists") {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
@@ -723,18 +725,17 @@ private fun OnlineHomeCarouselSection(
 
             is DiscoverSectionState.Success -> {
                 val rowListState = rememberLazyListState()
-                val rowSnap = rememberSnapFlingBehavior(lazyListState = rowListState)
                 val motionState = LocalEffectiveMotionState.current
                 LazyRow(
                     state = rowListState,
-                    flingBehavior = rowSnap,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (sectionType == DiscoverSectionType.POPULAR_ARTISTS) {
                         itemsIndexed(
                             items = state.items,
-                            key = { _, it -> "oh_art_${it.stableId}_${it.contentUrl}" }
+                            key = { _, it -> "oh_art_${it.stableId}_${it.contentUrl}" },
+                            contentType = { _, _ -> "online_artist_medallion" }
                         ) { idx, item ->
                             HomeOnlineArtistMedallion(
                                 artistTrack = item,
@@ -750,7 +751,8 @@ private fun OnlineHomeCarouselSection(
                     } else {
                         itemsIndexed(
                             items = state.items,
-                            key = { _, it -> "oh_${sectionType.name}_${it.stableId}_${it.contentUrl}" }
+                            key = { _, it -> "oh_${sectionType.name}_${it.stableId}_${it.contentUrl}" },
+                            contentType = { _, _ -> "online_track_card" }
                         ) { idx, item ->
                             val isCurrent = currentSongId == item.stableId
                             HomeOnlineTrendingCard(
@@ -775,7 +777,7 @@ private fun OnlineHomeCarouselSection(
                     }
 
                     if (state.hasMore) {
-                        item(key = "oh_load_more_${sectionType.name}") {
+                        item(key = "oh_load_more_${sectionType.name}", contentType = "online_load_more") {
                             HomeOnlineLoadMoreCard(
                                 sectionType = sectionType,
                                 isLoadingMore = state.isLoadingMore,
@@ -850,7 +852,11 @@ private fun RegionalIndiaMusicSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.testTag("home_online_language_filters")
         ) {
-            items(INDIA_REGIONAL_QUICK_LANGUAGES, key = { "reg_${it.id}" }) { lang ->
+            items(
+                items = INDIA_REGIONAL_QUICK_LANGUAGES,
+                key = { "reg_${it.id}" },
+                contentType = { "regional_lang_chip" }
+            ) { lang ->
                 val selected = lang == selectedLanguage
                 Surface(
                     onClick = { onSelectLanguage(lang) },

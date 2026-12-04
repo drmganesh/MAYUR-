@@ -101,10 +101,14 @@ fun HomeOnlineTrendingCard(
         1.0f
     }
 
+    val cardShape = remember { RoundedCornerShape(20.dp) }
+    val artworkShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val badgeShape = remember { RoundedCornerShape(10.dp) }
+
     Column(
         modifier = modifier
             .width(artworkSize + 8.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(cardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -120,7 +124,7 @@ fun HomeOnlineTrendingCard(
             contentDescription = "${track.title} artwork",
             level = animationLevel,
             screenVisible = screenVisible,
-            shape = RoundedCornerShape(cornerRadius),
+            shape = artworkShape,
             fallbackTint = colors.surfaceTinted,
             iconTint = colors.accentStrong,
             cornerMorphBaseDp = cornerRadius,
@@ -133,16 +137,18 @@ fun HomeOnlineTrendingCard(
             enableParallax = true,
             parallaxMaxOffsetDp = 4.dp,
             shadowColor = colors.shadowColor,
-            shadowElevation = if (isCurrent) 14.dp else 9.dp,
+            shadowElevation = if (isCurrent) 5.dp else 2.dp,
             borderWidth = if (isCurrent) 1.5.dp else 0.75.dp,
             borderColor = if (isCurrent) colors.accentStrong else colors.cardBorder,
             fallbackLabel = track.title,
             fallbackIconSize = 36.dp,
+            artworkRole = data.artwork.ArtworkDisplayRole.CARD,
+            enableSongCrossfade = false,
             modifier = Modifier.size(artworkSize),
             overlayContent = {
                 // Provider Badge (Top Start)
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = badgeShape,
                     color = colors.surface.copy(alpha = 0.90f),
                     border = BorderStroke(0.5.dp, colors.cardBorder),
                     modifier = Modifier
@@ -192,7 +198,7 @@ fun HomeOnlineTrendingCard(
                     onClick = onClick,
                     shape = CircleShape,
                     color = if (isCurrent) colors.accentStrong else colors.accentPill.copy(alpha = 0.95f),
-                    shadowElevation = 5.dp,
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
@@ -230,14 +236,16 @@ fun HomeOnlineTrendingCard(
 
         Spacer(modifier = Modifier.height(2.dp))
 
-        val metaText = buildString {
-            append(track.artist.ifBlank { track.providerName })
-            if (track.kind == OnlineItemKind.TRACK && (track.durationMs > 0L || track.isLive)) {
-                append(" • ")
-                append(track.durationFormatted)
-            } else if (track.trackCount > 0L) {
-                append(" • ")
-                append("${track.trackCount} tracks")
+        val metaText = remember(track.artist, track.providerName, track.kind, track.durationMs, track.isLive, track.trackCount) {
+            buildString {
+                append(track.artist.ifBlank { track.providerName })
+                if (track.kind == OnlineItemKind.TRACK && (track.durationMs > 0L || track.isLive)) {
+                    append(" • ")
+                    append(track.durationFormatted)
+                } else if (track.trackCount > 0L) {
+                    append(" • ")
+                    append("${track.trackCount} tracks")
+                }
             }
         }
         Text(

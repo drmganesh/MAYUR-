@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.Song
+import data.artwork.ArtworkDisplayRole
 import ui.home.animations.AlbumArtworkAnimator
 import ui.home.animations.HomeAnimationLevel
 import ui.home.animations.rememberShouldAnimateHomeMotion
@@ -30,7 +31,7 @@ fun CircularArtwork(
     fallbackLabel: String? = null,
     isPlaying: Boolean = false,
     accentColor: Color = Color(0xFFDCE6FF),
-    shadowElevation: Dp = 8.dp,
+    shadowElevation: Dp = 4.dp,
     borderWidth: Dp = 0.dp,
     borderColor: Color = Color.Transparent,
     animationLevel: HomeAnimationLevel = HomeAnimationLevel.OFF,
@@ -95,12 +96,14 @@ fun CircularArtwork(
         enableParallax = false,
         decorativeRotation = decorativeRotation,
         isPlaying = isPlaying,
-        shadowColor = accentColor.copy(alpha = 0.35f),
-        shadowElevation = shadowElevation,
+        shadowColor = accentColor.copy(alpha = 0.30f),
+        shadowElevation = shadowElevation.coerceAtMost(4.dp),
         borderWidth = effectiveBorderWidth,
         borderColor = effectiveBorderColor,
         fallbackLabel = fallbackLabel ?: song?.title ?: song?.artist,
         fallbackIconSize = 24.dp,
+        artworkRole = ArtworkDisplayRole.THUMBNAIL,
+        enableSongCrossfade = false,
         modifier = modifier
     )
 }

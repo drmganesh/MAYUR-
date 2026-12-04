@@ -50,8 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.PlaybackInfo
 import com.example.ui.theme.PlusJakartaFontFamily
+import kotlinx.coroutines.flow.StateFlow
 import ui.motion.LocalEffectiveMotionState
 import ui.motion.rememberMotionAwareHaptic
 import ui.player.formatDurationMs
@@ -65,6 +67,7 @@ import ui.player.seekbar.scrubSeekGestures
 @Immutable
 data class MiniSeekController(
     val playbackInfo: PlaybackInfo = PlaybackInfo(),
+    val playbackInfoFlow: StateFlow<PlaybackInfo>? = null,
     val onSeekTo: (Long) -> Unit = {},
     val onScrubbingChanged: (Boolean) -> Unit = {}
 )
@@ -97,15 +100,23 @@ fun InteractiveMiniSeekbar(
     onSeekTo: (Long) -> Unit = LocalMiniSeekController.current.onSeekTo,
     onScrubbingChanged: (Boolean) -> Unit = LocalMiniSeekController.current.onScrubbingChanged
 ) {
+    val controller = LocalMiniSeekController.current
+    val flowPlaybackInfo = controller.playbackInfoFlow?.collectAsStateWithLifecycle()?.value
+    val activePlaybackInfo = if (playbackInfo === controller.playbackInfo && flowPlaybackInfo != null) {
+        flowPlaybackInfo
+    } else {
+        playbackInfo
+    }
+
     val motionState = LocalEffectiveMotionState.current
     val performHaptic = rememberMotionAwareHaptic()
 
-    val canSeek = playbackInfo.canUserSeek
-    val durationMs = playbackInfo.durationMs.coerceAtLeast(0L)
-    val rawProgress = if (playbackInfo.isLiveStream) {
+    val canSeek = activePlaybackInfo.canUserSeek
+    val durationMs = activePlaybackInfo.durationMs.coerceAtLeast(0L)
+    val rawProgress = if (activePlaybackInfo.isLiveStream) {
         1f
     } else if (durationMs > 0L) {
-        (playbackInfo.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        (activePlaybackInfo.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -131,7 +142,7 @@ fun InteractiveMiniSeekbar(
     val displayedPositionMs = if (isDragging && durationMs > 0L) {
         (dragFraction * durationMs).toLong().coerceIn(0L, durationMs)
     } else {
-        playbackInfo.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+        activePlaybackInfo.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
     }
     val remainingMs = (durationMs - displayedPositionMs).coerceAtLeast(0L)
 
@@ -172,7 +183,7 @@ fun InteractiveMiniSeekbar(
             }
         }
 
-        if (playbackInfo.isBuffering && !isDragging && !playbackInfo.isLiveStream) {
+        if (activePlaybackInfo.isBuffering && !isDragging && !activePlaybackInfo.isLiveStream) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -194,7 +205,7 @@ fun InteractiveMiniSeekbar(
                     .fillMaxWidth()
                     .height(touchHeight)
                     .semantics(mergeDescendants = true) {
-                        contentDescription = if (playbackInfo.isLiveStream) {
+                        contentDescription = if (activePlaybackInfo.isLiveStream) {
                             "Live stream playback"
                         } else if (!canSeek) {
                             "Playback progress, non-seekable"
@@ -260,7 +271,7 @@ fun InteractiveMiniSeekbar(
                             )
                         } else {
                             drawRoundRect(
-                                color = if (playbackInfo.isLiveStream) Color(0xFFEF4444) else activeColor,
+                                color = if (activePlaybackInfo.isLiveStream) Color(0xFFEF4444) else activeColor,
                                 topLeft = Offset(0f, yTop),
                                 size = Size(activeWidth, barHeightPx),
                                 cornerRadius = corner
@@ -290,7 +301,7 @@ fun InteractiveMiniSeekbar(
             }
         }
 
-        if (showTimestamps || playbackInfo.isLiveStream) {
+        if (showTimestamps || activePlaybackInfo.isLiveStream) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,7 +309,7 @@ fun InteractiveMiniSeekbar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (playbackInfo.isLiveStream) {
+                if (activePlaybackInfo.isLiveStream) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.testTag("mini_seekbar_live_badge")
@@ -360,13 +371,21 @@ fun InteractiveMiniWaveformSeekbar(
     onSeekTo: (Long) -> Unit = LocalMiniSeekController.current.onSeekTo,
     onScrubbingChanged: (Boolean) -> Unit = LocalMiniSeekController.current.onScrubbingChanged
 ) {
+    val controller = LocalMiniSeekController.current
+    val flowPlaybackInfo = controller.playbackInfoFlow?.collectAsStateWithLifecycle()?.value
+    val activePlaybackInfo = if (playbackInfo === controller.playbackInfo && flowPlaybackInfo != null) {
+        flowPlaybackInfo
+    } else {
+        playbackInfo
+    }
+
     val performHaptic = rememberMotionAwareHaptic()
-    val canSeek = playbackInfo.canUserSeek
-    val durationMs = playbackInfo.durationMs.coerceAtLeast(0L)
-    val rawProgress = if (playbackInfo.isLiveStream) {
+    val canSeek = activePlaybackInfo.canUserSeek
+    val durationMs = activePlaybackInfo.durationMs.coerceAtLeast(0L)
+    val rawProgress = if (activePlaybackInfo.isLiveStream) {
         1f
     } else if (durationMs > 0L) {
-        (playbackInfo.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        (activePlaybackInfo.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -382,7 +401,7 @@ fun InteractiveMiniWaveformSeekbar(
     val displayedPositionMs = if (isDragging && durationMs > 0L) {
         (dragFraction * durationMs).toLong().coerceIn(0L, durationMs)
     } else {
-        playbackInfo.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+        activePlaybackInfo.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
     }
 
     val barHeights = remember {
@@ -407,7 +426,7 @@ fun InteractiveMiniWaveformSeekbar(
                 .fillMaxWidth()
                 .height(20.dp)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = if (playbackInfo.isLiveStream) {
+                    contentDescription = if (activePlaybackInfo.isLiveStream) {
                         "Live stream waveform"
                     } else {
                         "Mini waveform seekbar, ${formatDurationMs(displayedPositionMs)} of ${formatDurationMs(durationMs)}"

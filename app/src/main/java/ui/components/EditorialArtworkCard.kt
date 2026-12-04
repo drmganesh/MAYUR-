@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.Song
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import data.artwork.ArtworkDisplayRole
 import ui.home.animations.AlbumArtworkAnimator
 import ui.home.animations.HomeAnimationLevel
 import ui.theme.EditorialColors
@@ -62,11 +64,13 @@ fun EditorialArtworkCard(
     enableParallax: Boolean = false
 ) {
     val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val outerShape = remember { RoundedCornerShape(20.dp) }
+    val badgeShape = remember { RoundedCornerShape(12.dp) }
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(outerShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick?.let { cb ->
@@ -97,15 +101,17 @@ fun EditorialArtworkCard(
             enableParallax = enableParallax,
             parallaxMaxOffsetDp = 4.dp,
             shadowColor = colors.shadowColor,
-            shadowElevation = 10.dp,
+            shadowElevation = 4.dp,
             borderWidth = 0.75.dp,
             borderColor = colors.cardBorder,
             fallbackIconSize = 36.dp,
+            artworkRole = ArtworkDisplayRole.CARD,
+            enableSongCrossfade = false,
             modifier = Modifier.size(artworkSize),
             overlayContent = {
                 if (badgeText != null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = badgeShape,
                         color = colors.surface.copy(alpha = 0.88f),
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -126,7 +132,7 @@ fun EditorialArtworkCard(
                     Surface(
                         shape = CircleShape,
                         color = colors.accentPill.copy(alpha = 0.94f),
-                        shadowElevation = 4.dp,
+                        shadowElevation = 2.dp,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)

@@ -655,13 +655,24 @@ fun SonoraApp(
                                 enter = SonoraTransitions.miniPlayerEnter(motionState),
                                 exit = SonoraTransitions.miniPlayerExit(motionState)
                             ) {
-                                // Collect high-frequency playback progress strictly inside the mini-player scope
-                                // so root SonoraApp and inactive tabs do not recompose on progress ticks.
-                                val miniPlaybackInfo by viewModel.playbackInfo.collectAsStateWithLifecycle()
+                                // Collect only low-frequency status summary at the FloatingMiniPlayer host so
+                                // progress ticks and 20-30Hz visualizer updates never recompose the mini-player shell
+                                // or bottom chrome while scrolling Home.
+                                val miniPlaybackSummary by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+                                val miniShellPlaybackInfo = remember(miniPlaybackSummary, currentSong?.durationMs) {
+                                    com.example.model.PlaybackInfo(
+                                        isPlaying = miniPlaybackSummary.isPlaying,
+                                        isBuffering = miniPlaybackSummary.isBuffering,
+                                        durationMs = currentSong?.durationMs ?: 0L,
+                                        playbackStage = miniPlaybackSummary.playbackStage,
+                                        statusMessage = miniPlaybackSummary.statusMessage,
+                                        playbackError = miniPlaybackSummary.playbackError,
+                                        playbackErrorKind = miniPlaybackSummary.playbackErrorKind
+                                    )
+                                }
                                 val miniPlayerStyle by viewModel.miniPlayerStyle.collectAsStateWithLifecycle()
                                 val miniQueue by viewModel.queue.collectAsStateWithLifecycle()
                                 val miniQueueIndex by viewModel.queueIndex.collectAsStateWithLifecycle()
-                                val miniFreqs by viewModel.visualizerFrequencies.collectAsStateWithLifecycle()
                                 val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsStateWithLifecycle()
                                 val weatherFetchState by viewModel.weatherFetchState.collectAsStateWithLifecycle()
                                 val miniWeatherPlan = remember(
@@ -682,7 +693,7 @@ fun SonoraApp(
                                 }
                                 FloatingMiniPlayer(
                                     song = currentSong,
-                                    playbackInfo = miniPlaybackInfo,
+                                    playbackInfo = miniShellPlaybackInfo,
                                     colors = editorialColors,
                                     onTogglePlayPause = { viewModel.togglePlayPause() },
                                     onPlayNext = { viewModel.playNext() },
@@ -697,7 +708,8 @@ fun SonoraApp(
                                     },
                                     miniPlayerStyle = miniPlayerStyle,
                                     trackDirection = trackDirection,
-                                    frequencies = miniFreqs,
+                                    playbackInfoFlow = viewModel.playbackInfo,
+                                    frequenciesFlow = viewModel.visualizerFrequencies,
                                     queue = miniQueue,
                                     queueIndex = miniQueueIndex,
                                     weatherPlan = miniWeatherPlan,

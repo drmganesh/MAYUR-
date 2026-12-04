@@ -12,17 +12,22 @@ import android.util.LruCache
 import android.util.Size
 import com.example.model.Song
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 object AlbumArtHelper {
 
     private const val TAG = "AlbumArtHelper"
+    private const val DISK_CACHE_BYTES = 48L * 1024L * 1024L // 48MB persistent artwork disk cache
 
-    // Memory cache for decoded album artwork bitmaps (max 50MB)
+    // Memory cache for decoded album artwork bitmaps (~12.5% of VM heap, capped cleanly)
     private val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
-    private val cacheSize = maxMemory / 8
+    private val cacheSize = (maxMemory / 8).coerceIn(12 * 1024, 52 * 1024)
     private val memoryCache = object : LruCache<String, Bitmap>(cacheSize) {
         override fun sizeOf(key: String, bitmap: Bitmap): Int {
             return bitmap.byteCount / 1024
@@ -31,6 +36,29 @@ object AlbumArtHelper {
 
     // Negative cache to prevent repeated disk I/O and JNI calls for tracks without artwork
     private val noArtCache = object : LruCache<String, Boolean>(1000) {}
+
+    // Bound concurrent bitmap decodes so fast scrolling never saturates all CPU cores
+    private val decodeSemaphore = Semaphore(permits = 4)
+
+    // Coalesce concurrent requests for the exact same artwork key to avoid duplicate HTTP + decodes
+    private val inFlightRequests = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+
+    @Volatile
+    private var cachedArtHttpClient: okhttp3.OkHttpClient? = null
+
+    private fun getDiskCachedHttpClient(context: Context): okhttp3.OkHttpClient {
+        cachedArtHttpClient?.let { return it }
+        return synchronized(this) {
+            cachedArtHttpClient ?: run {
+                val baseClient = data.online.NewPipeInitializer.getDownloader().okHttpClient
+                val cacheDir = File(context.cacheDir, "mayur_album_art_cache")
+                baseClient.newBuilder()
+                    .cache(okhttp3.Cache(cacheDir, DISK_CACHE_BYTES))
+                    .build()
+                    .also { cachedArtHttpClient = it }
+            }
+        }
+    }
 
     private fun buildCacheKey(
         song: Song,
@@ -54,11 +82,32 @@ object AlbumArtHelper {
         noArtCache.evictAll()
     }
 
-    private fun targetDimensionForRole(role: data.artwork.ArtworkDisplayRole): Int = when (role) {
-        data.artwork.ArtworkDisplayRole.THUMBNAIL -> 256
-        data.artwork.ArtworkDisplayRole.CARD -> 448
+    internal fun targetDimensionForRole(role: data.artwork.ArtworkDisplayRole): Int = when (role) {
+        data.artwork.ArtworkDisplayRole.THUMBNAIL -> 224
+        data.artwork.ArtworkDisplayRole.CARD -> 384
         data.artwork.ArtworkDisplayRole.ALBUM_HEADER -> 640
         data.artwork.ArtworkDisplayRole.NOW_PLAYING -> 768
+    }
+
+    /**
+     * Gently warms the artwork memory/disk cache for upcoming carousel or list items
+     * without saturating the decode semaphore.
+     */
+    suspend fun preloadAlbumArt(
+        context: Context,
+        songs: List<Song>,
+        role: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD,
+        maxCount: Int = 4
+    ) = withContext(Dispatchers.IO) {
+        if (songs.isEmpty() || maxCount <= 0) return@withContext
+        val appCtx = context.applicationContext
+        var loaded = 0
+        for (song in songs) {
+            if (loaded >= maxCount) break
+            if (getCachedBitmap(song, role) != null) continue
+            loadAlbumArt(appCtx, song, role)
+            loaded++
+        }
     }
 
     fun getCachedBitmap(
@@ -91,6 +140,42 @@ object AlbumArtHelper {
         getCachedBitmap(song, role)?.let { return@withContext it }
         if (noArtCache.get(cacheKey) == true) return@withContext null
 
+        // Deduplicate concurrent requests for the same key (e.g. fast scroll recycling or shared album)
+        inFlightRequests[cacheKey]?.let { existing ->
+            return@withContext runCatching { existing.await() }.getOrNull()
+        }
+        val deferred = CompletableDeferred<Bitmap?>()
+        val raced = inFlightRequests.putIfAbsent(cacheKey, deferred)
+        if (raced != null) {
+            return@withContext runCatching { raced.await() }.getOrNull()
+        }
+
+        try {
+            val result = decodeSemaphore.withPermit {
+                getCachedBitmap(song, role)?.let { return@withPermit it }
+                if (noArtCache.get(cacheKey) == true) return@withPermit null
+                loadAlbumArtInternal(context, song, role, cacheKey)
+            }
+            deferred.complete(result)
+            result
+        } catch (ce: CancellationException) {
+            deferred.cancel(ce)
+            throw ce
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            Log.w(TAG, "Unexpected error loading artwork for song id=${song.id}", t)
+            null
+        } finally {
+            inFlightRequests.remove(cacheKey, deferred)
+        }
+    }
+
+    private fun loadAlbumArtInternal(
+        context: Context,
+        song: Song,
+        role: data.artwork.ArtworkDisplayRole,
+        cacheKey: String
+    ): Bitmap? {
         if (song.isOnline) {
             val resolvedReq = data.artwork.AlbumArtworkQualityManager.resolveArtworkRequest(
                 rawUrl = song.artworkUrl,
@@ -99,14 +184,22 @@ object AlbumArtHelper {
             val candidateUrls = listOfNotNull(resolvedReq.primaryUrl, resolvedReq.fallbackUrl).distinct()
             if (candidateUrls.isEmpty()) {
                 noArtCache.put(cacheKey, true)
-                return@withContext null
+                return null
             }
-            val maxDim = resolvedReq.maxDecodePx
+            val maxDim = minOf(resolvedReq.maxDecodePx, targetDimensionForRole(role).coerceAtLeast(384))
             var loadedRemote: Bitmap? = null
+            val client = getDiskCachedHttpClient(context.applicationContext)
             for (url in candidateUrls) {
                 loadedRemote = try {
-                    val client = data.online.NewPipeInitializer.getDownloader().okHttpClient
-                    val request = okhttp3.Request.Builder().url(url).get().build()
+                    val request = okhttp3.Request.Builder()
+                        .url(url)
+                        .cacheControl(
+                            okhttp3.CacheControl.Builder()
+                                .maxStale(7, java.util.concurrent.TimeUnit.DAYS)
+                                .build()
+                        )
+                        .get()
+                        .build()
                     client.newCall(request).execute().use { response ->
                         val bytes = if (response.isSuccessful) response.body?.bytes() else null
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -118,7 +211,10 @@ object AlbumArtHelper {
                             }
                             val decodeOpts = BitmapFactory.Options().apply {
                                 this.inSampleSize = inSampleSize
-                                inPreferredConfig = if (resolvedReq.tier == data.artwork.ArtworkResolutionTier.HD) {
+                                inPreferredConfig = if (
+                                    role == data.artwork.ArtworkDisplayRole.NOW_PLAYING &&
+                                    resolvedReq.tier == data.artwork.ArtworkResolutionTier.HD
+                                ) {
                                     Bitmap.Config.ARGB_8888
                                 } else {
                                     Bitmap.Config.RGB_565
@@ -140,10 +236,11 @@ object AlbumArtHelper {
             } else {
                 noArtCache.put(cacheKey, true)
             }
-            return@withContext loadedRemote
+            return loadedRemote
         }
 
         var bitmap: Bitmap? = null
+        val roleDim = targetDimensionForRole(role)
         try {
 
         // WAV files do not contain embedded artwork recognized by MediaMetadataRetriever
@@ -153,11 +250,10 @@ object AlbumArtHelper {
 
         if (isWav) {
             noArtCache.put(cacheKey, true)
-            return@withContext null
+            return null
         }
 
         // 1. Try Android 10+ (API 29+) ContentResolver loadThumbnail (uses MediaStore OS thumbnail cache directly)
-        val roleDim = targetDimensionForRole(role)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && song.uri.scheme == "content") {
             try {
                 bitmap = context.contentResolver.loadThumbnail(song.uri, Size(roleDim, roleDim), null)
@@ -179,7 +275,7 @@ object AlbumArtHelper {
                 }
                 if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
                     var inSampleSize = 1
-                    while (boundsOpts.outWidth / inSampleSize > 768 || boundsOpts.outHeight / inSampleSize > 768) {
+                    while (boundsOpts.outWidth / inSampleSize > roleDim || boundsOpts.outHeight / inSampleSize > roleDim) {
                         inSampleSize *= 2
                     }
                     val decodeOpts = BitmapFactory.Options().apply {
@@ -212,7 +308,7 @@ object AlbumArtHelper {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
                         var inSampleSize = 1
-                        while (opts.outWidth / inSampleSize > 768 || opts.outHeight / inSampleSize > 768) {
+                        while (opts.outWidth / inSampleSize > roleDim || opts.outHeight / inSampleSize > roleDim) {
                             inSampleSize *= 2
                         }
                         val decodeOpts = BitmapFactory.Options().apply {
@@ -250,7 +346,7 @@ object AlbumArtHelper {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(f.absolutePath, opts)
                         var inSampleSize = 1
-                        while (opts.outWidth / inSampleSize > 768 || opts.outHeight / inSampleSize > 768) {
+                        while (opts.outWidth / inSampleSize > roleDim || opts.outHeight / inSampleSize > roleDim) {
                             inSampleSize *= 2
                         }
                         val decodeOpts = BitmapFactory.Options().apply {
@@ -270,7 +366,7 @@ object AlbumArtHelper {
             noArtCache.put(cacheKey, true)
         }
 
-        bitmap
+        return bitmap
     }
 
     /**

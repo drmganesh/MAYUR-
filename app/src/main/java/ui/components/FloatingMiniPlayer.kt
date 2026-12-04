@@ -72,12 +72,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.MiniPlayerStyle
 import com.example.model.PlaybackInfo
 import com.example.model.Song
 import com.example.ui.components.ArtworkAlbumView
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import ui.motion.GestureAxisLock
 import ui.motion.LocalEffectiveMotionState
@@ -114,6 +116,8 @@ fun FloatingMiniPlayer(
     miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.DEFAULT,
     trackDirection: Int = 0,
     frequencies: FloatArray = FloatArray(0),
+    playbackInfoFlow: StateFlow<PlaybackInfo>? = null,
+    frequenciesFlow: StateFlow<FloatArray>? = null,
     queue: List<Song> = emptyList(),
     queueIndex: Int = 0,
     weatherPlan: domain.weather.WeatherAtmospherePlan = domain.weather.WeatherAtmospherePlan.INACTIVE,
@@ -128,10 +132,6 @@ fun FloatingMiniPlayer(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    val progress = if (playbackInfo.durationMs > 0L) {
-        (playbackInfo.currentPositionMs.toFloat() / playbackInfo.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
     var isSeekbarScrubbing by remember { mutableStateOf(false) }
     val latestIsSeekbarScrubbing by rememberUpdatedState(isSeekbarScrubbing)
     val latestOnSeekTo by rememberUpdatedState(onSeekTo)
@@ -141,9 +141,10 @@ fun FloatingMiniPlayer(
     val latestOnSwipeDownAction by rememberUpdatedState(onSwipeDownCollapse ?: onSwipeDownDismiss)
     val latestMotionState by rememberUpdatedState(motionState)
 
-    val miniSeekController = remember(playbackInfo) {
+    val miniSeekController = remember(playbackInfo, playbackInfoFlow) {
         MiniSeekController(
             playbackInfo = playbackInfo,
+            playbackInfoFlow = playbackInfoFlow,
             onSeekTo = { targetMs -> latestOnSeekTo(targetMs) },
             onScrubbingChanged = { scrubbing -> isSeekbarScrubbing = scrubbing }
         )
@@ -1059,14 +1060,23 @@ fun FloatingMiniPlayer(
             }
 
             else -> {
+                val extendedPlaybackInfo = playbackInfoFlow?.collectAsStateWithLifecycle()?.value ?: playbackInfo
+                val extendedProgress = if (extendedPlaybackInfo.durationMs > 0L) {
+                    (extendedPlaybackInfo.currentPositionMs.toFloat() / extendedPlaybackInfo.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val extendedFreqs = if (miniPlayerStyle == MiniPlayerStyle.SPECTRUM_MINI && frequenciesFlow != null) {
+                    frequenciesFlow.collectAsStateWithLifecycle().value
+                } else {
+                    frequencies
+                }
                 RenderExtendedMiniPlayerStyle(
                     style = miniPlayerStyle,
                     song = song,
-                    playbackInfo = playbackInfo,
-                    progress = progress,
+                    playbackInfo = extendedPlaybackInfo,
+                    progress = extendedProgress,
                     colors = colors,
                     palette = dynamicPalette,
-                    frequencies = frequencies,
+                    frequencies = extendedFreqs,
                     queue = queue,
                     queueIndex = queueIndex,
                     onTogglePlayPause = onTogglePlayPause,

@@ -22,7 +22,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,8 @@ import domain.weather.WeatherAtmospherePlan
 import domain.weather.WeatherSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import java.time.LocalDate
 import java.time.LocalTime
@@ -91,6 +95,7 @@ fun MayurVirtualPet(
     activeFestival: ActiveFestivalResolution,
     reduceAnimations: Boolean,
     screenVisible: Boolean,
+    isScrollingProvider: () -> Boolean = { false },
     size: Dp = 128.dp,
     showStatusPill: Boolean = false,
     overrideLocalMinutesOfDay: Int? = null,
@@ -215,6 +220,8 @@ fun MayurVirtualPet(
         onDanceSessionStarted.invoke("dance_${song.id}_${LocalDate.now().toEpochDay()}")
     }
 
+    val latestIsScrollingProvider by rememberUpdatedState(isScrollingProvider)
+
     LaunchedEffect(shouldDance, currentSong?.id, effectiveQuality, settings.danceIntensity) {
         if (!shouldDance) {
             telemetryRef[0] = MayurAudioTelemetry.SILENT
@@ -232,51 +239,56 @@ fun MayurVirtualPet(
         var phaseBucket = 0
         var fallbackPhase = 0f
 
-        while (isActive) {
-            val freqs = visualizerFrequenciesFlow?.value ?: FloatArray(0)
-            val wave = waveformSamplesFlow?.value ?: FloatArray(0)
-            val raw = MayurPetBehaviorEngine.computeAudioEnergy(freqs, wave, previousBassEma = bassEma)
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                while (isActive) {
+                    val freqs = visualizerFrequenciesFlow?.value ?: FloatArray(0)
+                    val wave = waveformSamplesFlow?.value ?: FloatArray(0)
+                    val raw = MayurPetBehaviorEngine.computeAudioEnergy(freqs, wave, previousBassEma = bassEma)
 
-            val effective = if (raw.overallAmplitude < 0.025f) {
-                // Smooth musical rhythm fallback only when device AudioSession Visualizer returns silence
-                fallbackPhase = (fallbackPhase + 0.16f * settings.danceIntensity.speedMultiplier) % 1f
-                val pulseWave = sin(fallbackPhase * 2f * PI.toFloat()).coerceAtLeast(0f)
-                MayurAudioTelemetry(
-                    overallAmplitude = 0.28f + pulseWave * 0.22f,
-                    bassEnergy = 0.24f + pulseWave * 0.26f,
-                    midEnergy = 0.22f + pulseWave * 0.14f,
-                    trebleEnergy = 0.18f + pulseWave * 0.12f,
-                    beatPulse = if (pulseWave > 0.86f) 0.72f else pulseWave * 0.45f,
-                    isBeatHit = pulseWave > 0.90f
-                )
-            } else {
-                raw
+                    val effective = if (raw.overallAmplitude < 0.025f) {
+                        // Smooth musical rhythm fallback only when device AudioSession Visualizer returns silence
+                        fallbackPhase = (fallbackPhase + 0.16f * settings.danceIntensity.speedMultiplier) % 1f
+                        val pulseWave = sin(fallbackPhase * 2f * PI.toFloat()).coerceAtLeast(0f)
+                        MayurAudioTelemetry(
+                            overallAmplitude = 0.28f + pulseWave * 0.22f,
+                            bassEnergy = 0.24f + pulseWave * 0.26f,
+                            midEnergy = 0.22f + pulseWave * 0.14f,
+                            trebleEnergy = 0.18f + pulseWave * 0.12f,
+                            beatPulse = if (pulseWave > 0.86f) 0.72f else pulseWave * 0.45f,
+                            isBeatHit = pulseWave > 0.90f
+                        )
+                    } else {
+                        raw
+                    }
+
+                    bassEma = bassEma * 0.80f + effective.bassEnergy * 0.20f
+                    val prev = telemetryRef[0]
+                    val smoothed = MayurAudioTelemetry(
+                        overallAmplitude = prev.overallAmplitude * 0.45f + effective.overallAmplitude * 0.55f,
+                        bassEnergy = prev.bassEnergy * 0.45f + effective.bassEnergy * 0.55f,
+                        midEnergy = prev.midEnergy * 0.50f + effective.midEnergy * 0.50f,
+                        trebleEnergy = prev.trebleEnergy * 0.55f + effective.trebleEnergy * 0.45f,
+                        beatPulse = maxOf(effective.beatPulse, prev.beatPulse * 0.65f),
+                        isBeatHit = effective.isBeatHit
+                    )
+                    telemetryRef[0] = smoothed
+
+                    ticks++
+                    if (ticks % 64 == 0) phaseBucket++
+                    if (ticks == 1 || ticks % 8 == 0) {
+                        danceStyleRef[0] = MayurPetBehaviorEngine.selectDanceStyle(
+                            song = currentSong,
+                            telemetry = smoothed,
+                            intensity = settings.danceIntensity,
+                            phaseBucket = phaseBucket
+                        )
+                    }
+                    delay(intervalMs)
+                }
             }
-
-            bassEma = bassEma * 0.80f + effective.bassEnergy * 0.20f
-            val prev = telemetryRef[0]
-            val smoothed = MayurAudioTelemetry(
-                overallAmplitude = prev.overallAmplitude * 0.45f + effective.overallAmplitude * 0.55f,
-                bassEnergy = prev.bassEnergy * 0.45f + effective.bassEnergy * 0.55f,
-                midEnergy = prev.midEnergy * 0.50f + effective.midEnergy * 0.50f,
-                trebleEnergy = prev.trebleEnergy * 0.55f + effective.trebleEnergy * 0.45f,
-                beatPulse = maxOf(effective.beatPulse, prev.beatPulse * 0.65f),
-                isBeatHit = effective.isBeatHit
-            )
-            telemetryRef[0] = smoothed
-
-            ticks++
-            if (ticks % 64 == 0) phaseBucket++
-            if (ticks == 1 || ticks % 8 == 0) {
-                danceStyleRef[0] = MayurPetBehaviorEngine.selectDanceStyle(
-                    song = currentSong,
-                    telemetry = smoothed,
-                    intensity = settings.danceIntensity,
-                    phaseBucket = phaseBucket
-                )
-            }
-            delay(intervalMs)
-        }
     }
 
     // Single-pass 3D animation frame clock — invalidates ONLY Canvas draw phase, never recomposes!
@@ -302,29 +314,34 @@ fun MayurVirtualPet(
         }
 
         val minFrameNanos = effectiveQuality.targetFrameIntervalMs * 1_000_000L
-        var lastFrameNanos = 0L
-        while (isActive) {
-            withFrameNanos { nowNanos ->
-                if (lastFrameNanos == 0L) {
-                    lastFrameNanos = nowNanos
-                }
-                val elapsedNanos = nowNanos - lastFrameNanos
-                if (elapsedNanos >= minFrameNanos) {
-                    val dt = (elapsedNanos / 1_000_000_000f).coerceIn(0.008f, 0.055f)
-                    lastFrameNanos = nowNanos
-                    rig.step(
-                        dtSeconds = dt,
-                        isDancing = shouldDance,
-                        danceStyle = danceStyleRef[0],
-                        danceIntensity = settings.danceIntensity,
-                        telemetry = telemetryRef[0],
-                        isSleeping = sleepResolution.isSleeping,
-                        reduceAnimations = false
-                    )
-                    frameTick++
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                var lastFrameNanos = 0L
+                while (isActive) {
+                    withFrameNanos { nowNanos ->
+                        if (lastFrameNanos == 0L) {
+                            lastFrameNanos = nowNanos
+                        }
+                        val elapsedNanos = nowNanos - lastFrameNanos
+                        if (elapsedNanos >= minFrameNanos) {
+                            val dt = (elapsedNanos / 1_000_000_000f).coerceIn(0.008f, 0.055f)
+                            lastFrameNanos = nowNanos
+                            rig.step(
+                                dtSeconds = dt,
+                                isDancing = shouldDance,
+                                danceStyle = danceStyleRef[0],
+                                danceIntensity = settings.danceIntensity,
+                                telemetry = telemetryRef[0],
+                                isSleeping = sleepResolution.isSleeping,
+                                reduceAnimations = false
+                            )
+                            frameTick++
+                        }
+                    }
                 }
             }
-        }
     }
 
     var interactionCounter by remember { mutableIntStateOf(0) }

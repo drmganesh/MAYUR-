@@ -751,8 +751,9 @@ object SonoraTransitions {
 }
 
 /**
- * Adds subtle viewport-center proximity scale and depth fade to horizontal carousel cards
- * exclusively inside graphicsLayer (zero extra recompositions while scrolling).
+ * Adds subtle viewport-center proximity scale to horizontal carousel cards
+ * exclusively inside graphicsLayer (zero extra recompositions and zero alpha offscreen save-layers
+ * while scrolling).
  */
 fun Modifier.carouselItemDepthEffect(
     listState: LazyListState,
@@ -767,11 +768,10 @@ fun Modifier.carouselItemDepthEffect(
         val itemCenter = itemInfo.offset + itemInfo.size / 2f
         val maxDist = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1) / 2f
         val normalizedDist = (abs(itemCenter - viewportCenter) / maxDist).coerceIn(0f, 1f)
-        val maxScaleDrop = if (motion.distanceScale > 1.1f) 0.045f else 0.032f
+        val maxScaleDrop = if (motion.distanceScale > 1.1f) 0.04f else 0.028f
         val scale = 1f - (normalizedDist * maxScaleDrop)
         scaleX = scale
         scaleY = scale
-        alpha = 1f - (normalizedDist * 0.10f)
     }
 }
 
@@ -779,22 +779,27 @@ fun Modifier.carouselItemDepthEffect(
  * Non-conflicting horizontal swipe modifier for parent tab/mode containers:
  * - Respects [EffectiveMotionState.swipeNavigationEnabled]
  * - Leaves a 24.dp inset on left/right screen edges so system back gestures remain untouched
- * - Yields automatically to vertical scrolling (requires clear horizontal dominance > 1.35x)
+ * - Yields immediately to vertical scrolling (aborts at 0.5x touchSlop when vertical dominates)
  * - Cancels safely if a second finger touches down (two-finger gestures never trigger 1-finger nav)
  * - Yields automatically to any child LazyRow, HorizontalPager, or Slider consuming horizontal drag
  * - Debounces rapid consecutive triggers to prevent accidental double-navigation
  */
+@Composable
 fun Modifier.horizontalSwipeNavigation(
     enabled: Boolean,
     motion: EffectiveMotionState,
     onSwipeLeft: () -> Unit,
     onSwipeRight: () -> Unit
-): Modifier = composed {
+): Modifier {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val thresholdPx = with(density) { motion.swipeThresholdDp.dp.toPx() }
-    val velocityThresholdPx = with(density) { motion.velocityThresholdDpPerSec.dp.toPx() }
-    val edgeExclusionPx = with(density) { 24.dp.toPx() }
+    val thresholdPx = remember(density, motion.swipeThresholdDp) {
+        with(density) { motion.swipeThresholdDp.dp.toPx() }
+    }
+    val velocityThresholdPx = remember(density, motion.velocityThresholdDpPerSec) {
+        with(density) { motion.velocityThresholdDpPerSec.dp.toPx() }
+    }
+    val edgeExclusionPx = remember(density) { with(density) { 24.dp.toPx() } }
 
     val latestEnabled by rememberUpdatedState(enabled && motion.swipeNavigationEnabled)
     val latestMotion by rememberUpdatedState(motion)
@@ -805,8 +810,9 @@ fun Modifier.horizontalSwipeNavigation(
     val latestOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val latestOnSwipeRight by rememberUpdatedState(onSwipeRight)
 
-    this.pointerInput(Unit) {
+    return this.pointerInput(Unit) {
         val touchSlop = viewConfiguration.touchSlop
+        val verticalYieldSlop = touchSlop * 0.5f
         val velocityTracker = VelocityTracker()
         var lastTriggerUptimeMs = Long.MIN_VALUE
 
@@ -848,12 +854,12 @@ fun Modifier.horizontalSwipeNavigation(
                 if (!lockedHorizontal) {
                     val absX = abs(totalDx)
                     val absY = abs(totalDy)
-                    if (absY > touchSlop && absY >= absX) {
-                        // Vertical scroll wins immediately
+                    if (absY > verticalYieldSlop && absY >= absX) {
+                        // Vertical scroll wins immediately with zero touch-start delay
                         cancelled = true
                         break
                     }
-                    if (absX > touchSlop && absX > absY * 1.30f) {
+                    if (absX > touchSlop && absX > absY * 1.40f) {
                         lockedHorizontal = true
                     }
                 }

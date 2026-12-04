@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -169,16 +170,21 @@ fun YourMixSection(
 
         // Horizontal artist / music labels strip
         if (artistChips.isNotEmpty()) {
+            val chipShape = remember { RoundedCornerShape(24.dp) }
             Spacer(modifier = Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.testTag("your_mix_artists_strip")
             ) {
-                itemsIndexed(artistChips, key = { _, it -> it.artistName }) { idx, chip ->
+                itemsIndexed(
+                    items = artistChips,
+                    key = { _, it -> it.artistName },
+                    contentType = { _, _ -> "mix_artist_chip" }
+                ) { idx, chip ->
                     Surface(
                         onClick = { onArtistChipClick(chip) },
-                        shape = RoundedCornerShape(24.dp),
+                        shape = chipShape,
                         color = colors.surface.copy(alpha = 0.85f),
                         border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
                         modifier = Modifier.height(44.dp)

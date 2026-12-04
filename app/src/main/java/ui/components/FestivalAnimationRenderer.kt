@@ -9,8 +9,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -285,6 +289,7 @@ fun FestivalAnimationRenderer(
     plan: FestivalRenderPlan,
     colors: EditorialColors,
     screenVisible: Boolean = true,
+    isScrollingProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
     testTagName: String = "festival_atmosphere_overlay"
 ) {
@@ -317,6 +322,7 @@ fun FestivalAnimationRenderer(
     }
 
     var frameTick by remember { mutableLongStateOf(0L) }
+    val latestIsScrollingProvider by rememberUpdatedState(isScrollingProvider)
     val shouldRunFrameLoop = screenVisible &&
         isLifecycleStarted &&
         motionState.ambientEffectsEnabled &&
@@ -325,22 +331,27 @@ fun FestivalAnimationRenderer(
 
     LaunchedEffect(shouldRunFrameLoop, plan.effectId, effectiveMinFrameIntervalNs, plan.speedMultiplier, plan.particleLimit) {
         if (!shouldRunFrameLoop) return@LaunchedEffect
-        var lastFrameNanos = 0L
-        while (true) {
-            withFrameNanos { nowNanos ->
-                if (lastFrameNanos == 0L) {
-                    lastFrameNanos = nowNanos
-                } else {
-                    val elapsedNanos = nowNanos - lastFrameNanos
-                    if (elapsedNanos >= effectiveMinFrameIntervalNs) {
-                        val dtSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.06f)
-                        pool.step(dtSec, plan)
-                        lastFrameNanos = nowNanos
-                        frameTick++
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                var lastFrameNanos = 0L
+                while (true) {
+                    withFrameNanos { nowNanos ->
+                        if (lastFrameNanos == 0L) {
+                            lastFrameNanos = nowNanos
+                        } else {
+                            val elapsedNanos = nowNanos - lastFrameNanos
+                            if (elapsedNanos >= effectiveMinFrameIntervalNs) {
+                                val dtSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.06f)
+                                pool.step(dtSec, plan)
+                                lastFrameNanos = nowNanos
+                                frameTick++
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 
     // Reusable Path objects allocated once per composition (never inside onDraw)

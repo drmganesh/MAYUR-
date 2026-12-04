@@ -32,9 +32,20 @@ fun ParallaxArtwork(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    if (!enabled || amplitudeScale <= 0.01f || maxOffsetDp <= 0.dp) {
+        Box(modifier = modifier, content = content)
+        return
+    }
+
     val density = LocalDensity.current
-    val maxOffsetPx = with(density) { (maxOffsetDp * amplitudeScale.coerceIn(0f, 1.6f)).toPx() }
+    val maxOffsetPx = remember(density, maxOffsetDp, amplitudeScale) {
+        with(density) { (maxOffsetDp * amplitudeScale.coerceIn(0f, 1.6f)).toPx() }
+    }
     val tiltRange = maxTiltDegrees * amplitudeScale.coerceIn(0f, 1.6f)
+    if (maxOffsetPx <= 0.25f) {
+        Box(modifier = modifier, content = content)
+        return
+    }
 
     var targetNormX by remember { mutableFloatStateOf(0f) }
     var targetNormY by remember { mutableFloatStateOf(0f) }
@@ -42,7 +53,7 @@ fun ParallaxArtwork(
     // Keep as State<Float> and read strictly inside graphicsLayer so child music cards
     // never recompose during touch or scroll gestures.
     val animXState = animateFloatAsState(
-        targetValue = if (enabled) targetNormX else 0f,
+        targetValue = targetNormX,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioLowBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -50,7 +61,7 @@ fun ParallaxArtwork(
         label = "parallax_x"
     )
     val animYState = animateFloatAsState(
-        targetValue = if (enabled) targetNormY else 0f,
+        targetValue = targetNormY,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioLowBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -58,28 +69,48 @@ fun ParallaxArtwork(
         label = "parallax_y"
     )
 
-    val pointerModifier = if (enabled && maxOffsetPx > 0.25f) {
-        Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val active = event.changes.firstOrNull { it.pressed }
-                    if (active != null) {
+    val pointerModifier = Modifier.pointerInput(Unit) {
+        val slopPx = viewConfiguration.touchSlop
+        awaitPointerEventScope {
+            var downX = 0f
+            var downY = 0f
+            var trackingPress = false
+            var cancelledByScroll = false
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val active = event.changes.firstOrNull { it.pressed }
+                if (active != null) {
+                    if (!trackingPress) {
+                        trackingPress = true
+                        cancelledByScroll = false
+                        downX = active.position.x
+                        downY = active.position.y
+                    }
+                    // Immediately abort parallax on scroll/drag intent so scrolling across cards
+                    // never triggers spring animations or recompositions.
+                    val moved = abs(active.position.x - downX) > slopPx ||
+                        abs(active.position.y - downY) > slopPx
+                    if (moved || active.isConsumed) {
+                        cancelledByScroll = true
+                        if (targetNormX != 0f) targetNormX = 0f
+                        if (targetNormY != 0f) targetNormY = 0f
+                    } else if (!cancelledByScroll) {
                         val width = size.width.toFloat().coerceAtLeast(1f)
                         val height = size.height.toFloat().coerceAtLeast(1f)
                         val nx = (((active.position.x / width) - 0.5f) * 2f).coerceIn(-1f, 1f)
                         val ny = (((active.position.y / height) - 0.5f) * 2f).coerceIn(-1f, 1f)
-                        if (abs(targetNormX - nx) > 0.01f) targetNormX = nx
-                        if (abs(targetNormY - ny) > 0.01f) targetNormY = ny
-                    } else {
-                        if (targetNormX != 0f) targetNormX = 0f
-                        if (targetNormY != 0f) targetNormY = 0f
+                        if (abs(targetNormX - nx) > 0.03f) targetNormX = nx
+                        if (abs(targetNormY - ny) > 0.03f) targetNormY = ny
                     }
+                } else {
+                    trackingPress = false
+                    cancelledByScroll = false
+                    if (targetNormX != 0f) targetNormX = 0f
+                    if (targetNormY != 0f) targetNormY = 0f
                 }
             }
         }
-    } else {
-        Modifier
     }
 
     Box(
@@ -88,11 +119,13 @@ fun ParallaxArtwork(
             .graphicsLayer {
                 val ax = animXState.value
                 val ay = animYState.value
-                translationX = ax * maxOffsetPx
-                translationY = ay * maxOffsetPx
-                rotationY = ax * tiltRange
-                rotationX = -ay * tiltRange
-                cameraDistance = 16f * density.density
+                if (ax != 0f || ay != 0f) {
+                    translationX = ax * maxOffsetPx
+                    translationY = ay * maxOffsetPx
+                    rotationY = ax * tiltRange
+                    rotationX = -ay * tiltRange
+                    cameraDistance = 16f * density.density
+                }
             },
         content = content
     )

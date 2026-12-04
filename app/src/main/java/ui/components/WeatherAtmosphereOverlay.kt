@@ -21,8 +21,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -241,6 +245,7 @@ fun WeatherAtmosphereOverlay(
     surfaceRole: WeatherSurfaceRole,
     isActive: Boolean = plan.isActive,
     screenVisible: Boolean = true,
+    isScrollingProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
     testTagName: String = "weather_atmosphere_overlay"
 ) {
@@ -320,28 +325,34 @@ fun WeatherAtmosphereOverlay(
         (effectiveActive || visibilityAlpha > 0.01f)
 
     var frameTick by remember { mutableLongStateOf(0L) }
+    val latestIsScrollingProvider by rememberUpdatedState(isScrollingProvider)
 
     LaunchedEffect(shouldAnimate, pool, plan, speedMultiplier, minFrameIntervalNs) {
         if (!shouldAnimate) return@LaunchedEffect
-        var lastFrameNs = 0L
-        var lastDrawnNs = 0L
-        while (true) {
-            withFrameNanos { frameTimeNs ->
-                if (lastFrameNs == 0L) {
-                    lastFrameNs = frameTimeNs
-                    lastDrawnNs = frameTimeNs
-                    return@withFrameNanos
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                var lastFrameNs = 0L
+                var lastDrawnNs = 0L
+                while (true) {
+                    withFrameNanos { frameTimeNs ->
+                        if (lastFrameNs == 0L) {
+                            lastFrameNs = frameTimeNs
+                            lastDrawnNs = frameTimeNs
+                            return@withFrameNanos
+                        }
+                        if (minFrameIntervalNs > 0L && (frameTimeNs - lastDrawnNs) < minFrameIntervalNs) {
+                            return@withFrameNanos
+                        }
+                        val dt = ((frameTimeNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        lastFrameNs = frameTimeNs
+                        lastDrawnNs = frameTimeNs
+                        pool.step(deltaSec = dt, plan = plan, speedMultiplier = speedMultiplier)
+                        frameTick = frameTimeNs
+                    }
                 }
-                if (minFrameIntervalNs > 0L && (frameTimeNs - lastDrawnNs) < minFrameIntervalNs) {
-                    return@withFrameNanos
-                }
-                val dt = ((frameTimeNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                lastFrameNs = frameTimeNs
-                lastDrawnNs = frameTimeNs
-                pool.step(deltaSec = dt, plan = plan, speedMultiplier = speedMultiplier)
-                frameTick = frameTimeNs
             }
-        }
     }
 
     // Surface opacity scaling keeps AMOLED dark, Mini Player subtle, and Foreground sharp

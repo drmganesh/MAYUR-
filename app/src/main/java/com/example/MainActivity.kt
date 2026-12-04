@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: SonoraViewModel by viewModels()
     private val pipSourceRectHintFlow = MutableStateFlow<Rect?>(null)
+    internal val scrollPerformanceMonitor = com.example.util.ScrollPerformanceMonitor()
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -217,6 +218,7 @@ class MainActivity : ComponentActivity() {
             runCatching { unregisterReceiver(dateChangeReceiver) }
             dateReceiverRegistered = false
         }
+        scrollPerformanceMonitor.detach()
         super.onDestroy()
     }
 
@@ -261,6 +263,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        scrollPerformanceMonitor.attach(this)
         viewModel.refreshWeatherIfStaleOnAppActive()
         viewModel.onAppForegroundedForFestivalSync()
         viewModel.onAppForegroundedForMovieAmbient()
@@ -286,6 +289,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        scrollPerformanceMonitor.detach()
         super.onStop()
         viewModel.videoController.onAppBackgrounded()
         viewModel.onAppBackgrounded(isChangingConfigurations)

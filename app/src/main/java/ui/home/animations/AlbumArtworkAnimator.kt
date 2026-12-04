@@ -71,6 +71,8 @@ fun AlbumArtworkAnimator(
     fallbackLabel: String? = null,
     fallbackIconSize: Dp = 40.dp,
     ignoreVisibilityForPreview: Boolean = false,
+    artworkRole: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD,
+    enableSongCrossfade: Boolean = true,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     overlayContent: @Composable BoxScope.() -> Unit = {}
@@ -154,11 +156,15 @@ fun AlbumArtworkAnimator(
                         scaleX = s
                         scaleY = s
                     }
-                    .shadow(
-                        elevation = shadowElevation,
-                        shape = effectiveShape,
-                        ambientColor = shadowColor,
-                        spotColor = shadowColor
+                    .then(
+                        if (shadowElevation > 0.dp) {
+                            Modifier.shadow(
+                                elevation = shadowElevation,
+                                shape = effectiveShape,
+                                ambientColor = shadowColor,
+                                spotColor = shadowColor
+                            )
+                        } else Modifier
                     )
                     .clip(effectiveShape)
                     .then(
@@ -180,7 +186,9 @@ fun AlbumArtworkAnimator(
                     fallbackIconSize = fallbackIconSize,
                     enableSlowZoom = enableSlowZoom,
                     zoomRange = zoomRange,
-                    decorativeRotationActive = decorativeRotation && isPlaying
+                    decorativeRotationActive = decorativeRotation && isPlaying,
+                    artworkRole = artworkRole,
+                    enableSongCrossfade = enableSongCrossfade
                 )
                 overlayContent()
             }

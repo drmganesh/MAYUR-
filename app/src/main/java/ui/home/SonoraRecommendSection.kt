@@ -11,7 +11,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,10 +52,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,12 +76,16 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.util.AlbumArtHelper
+import data.artwork.ArtworkDisplayRole
 import data.online.OnlineTrackMapper
 import domain.online.DiscoverSectionType
 import domain.online.OnlineTrack
 import domain.online.RecommendedSongItem
 import domain.online.SonoraPersonalizedRecommendationEngine
 import domain.online.SonoraRecommendUiState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import ui.home.animations.AlbumArtworkAnimator
 import ui.home.animations.HomeAnimationLevel
 import ui.home.animations.rememberShouldAnimateHomeMotion
@@ -232,20 +238,41 @@ fun SonoraRecommendSection(
             }
 
             state.items.isNotEmpty() -> {
+                val context = LocalContext.current
                 val listState = rememberLazyListState()
-                val snapFling = rememberSnapFlingBehavior(lazyListState = listState)
                 val motionState = LocalEffectiveMotionState.current
+
+                // Gently preload upcoming recommendation artwork when carousel is idle
+                LaunchedEffect(listState, allRecommendedTracks, screenVisible) {
+                    if (!screenVisible || allRecommendedTracks.isEmpty()) return@LaunchedEffect
+                    snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemIndex }
+                        .distinctUntilChanged()
+                        .filter { (scrolling, _) -> !scrolling }
+                        .collect { (_, startIdx) ->
+                            val endIdx = (startIdx + 5).coerceAtMost(allRecommendedTracks.size)
+                            if (startIdx < endIdx) {
+                                val upcomingSongs = allRecommendedTracks.subList(startIdx, endIdx)
+                                    .map { OnlineTrackMapper.toUnifiedSong(it) }
+                                AlbumArtHelper.preloadAlbumArt(
+                                    context = context,
+                                    songs = upcomingSongs,
+                                    role = ArtworkDisplayRole.CARD,
+                                    maxCount = 4
+                                )
+                            }
+                        }
+                }
 
                 LazyRow(
                     state = listState,
-                    flingBehavior = snapFling,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.testTag("sonora_recommend_carousel")
                 ) {
                     itemsIndexed(
                         items = state.items,
-                        key = { _, item -> "sonora_rec_${item.track.stableId}_${item.track.contentUrl}" }
+                        key = { _, item -> "sonora_rec_${item.track.stableId}_${item.track.contentUrl}" },
+                        contentType = { _, _ -> "sonora_recommend_card" }
                     ) { idx, recItem ->
                         val track = recItem.track
                         val isCurrent = currentSongId == track.stableId
@@ -392,18 +419,21 @@ private fun SonoraRecommendSongCard(
 
     val cardWidth = 166.dp
     val artworkSize = 156.dp
+    val cardShape = remember { RoundedCornerShape(22.dp) }
+    val artworkShape = remember { RoundedCornerShape(18.dp) }
+    val reasonShape = remember { RoundedCornerShape(10.dp) }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         color = colors.surface.copy(alpha = 0.88f),
         border = BorderStroke(
             width = if (isCurrent) 1.5.dp else 0.75.dp,
             color = if (isCurrent) colors.accentStrong else colors.cardBorder
         ),
-        shadowElevation = if (isCurrent) 10.dp else 4.dp,
+        shadowElevation = if (isCurrent) 4.dp else 1.dp,
         modifier = modifier
             .width(cardWidth)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(cardShape)
             .combinedClickable(
                 onClick = onPlay,
                 onLongClick = {
@@ -422,7 +452,7 @@ private fun SonoraRecommendSongCard(
                     contentDescription = "${track.title} album artwork",
                     level = animationLevel,
                     screenVisible = screenVisible,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = artworkShape,
                     fallbackTint = colors.surfaceTinted,
                     iconTint = colors.accentStrong,
                     cornerMorphBaseDp = 18.dp,
@@ -435,16 +465,18 @@ private fun SonoraRecommendSongCard(
                     enableParallax = true,
                     parallaxMaxOffsetDp = 3.5.dp,
                     shadowColor = colors.shadowColor,
-                    shadowElevation = 6.dp,
+                    shadowElevation = 0.dp,
                     borderWidth = 0.5.dp,
                     borderColor = colors.cardBorder,
                     fallbackLabel = track.title,
                     fallbackIconSize = 34.dp,
+                    artworkRole = ArtworkDisplayRole.CARD,
+                    enableSongCrossfade = false,
                     modifier = Modifier.size(artworkSize),
                     overlayContent = {
                         // Top-Start Reason Pill
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = reasonShape,
                             color = Color.Black.copy(alpha = 0.66f),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -504,7 +536,7 @@ private fun SonoraRecommendSongCard(
                             Surface(
                                 shape = CircleShape,
                                 color = if (isCurrent) colors.accentStrong else colors.accentPill.copy(alpha = 0.96f),
-                                shadowElevation = 5.dp,
+                                shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .size(38.dp)
                                     .graphicsLayer {

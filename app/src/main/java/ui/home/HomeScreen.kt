@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -68,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,7 +85,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -174,61 +180,61 @@ fun HomeScreen(
         viewModel.onHomeVisibilityChangedForAnalytics(screenVisible)
     }
     val motionState = LocalEffectiveMotionState.current
-    val allSongs by viewModel.allSongs.collectAsState()
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackStatusSummary.collectAsState()
-    val favorites by viewModel.favoriteSongs.collectAsState()
-    val mostPlayed by viewModel.mostPlayedSongs.collectAsState()
-    val recentlyPlayed by viewModel.recentlyPlayedSongs.collectAsState()
-    val recentlyAdded by viewModel.recentlyAddedSongs.collectAsState()
-    val albums by viewModel.albums.collectAsState()
-    val favouriteAlbums by viewModel.favouriteAlbums.collectAsState()
-    val favouriteArtists by viewModel.favouriteArtists.collectAsState()
-    val dailyMixes by viewModel.dailyMixes.collectAsState()
-    val yourMixSongs by viewModel.yourMixSongs.collectAsState()
-    val yourMixContributors by viewModel.yourMixContributorsSummary.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val homeMusicMode by viewModel.homeMusicMode.collectAsState()
-    val localLibraryStats by viewModel.localLibraryStats.collectAsState()
-    val homeThemeMode by viewModel.homeThemeMode.collectAsState()
-    val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsState()
-    val userProfile by viewModel.userProfile.collectAsState()
-    val musicTasteProfile by viewModel.musicTasteProfile.collectAsState()
-    val reduceAnimations by viewModel.reduceAnimations.collectAsState()
-    val homeAnimationLevel by viewModel.homeAnimationLevel.collectAsState()
-    val dailyMixAnimationStyle by viewModel.dailyMixAnimationStyle.collectAsState()
-    val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsState()
-    val weatherFetchState by viewModel.weatherFetchState.collectAsState()
-    val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsState()
-    val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsState()
-    val virtualPetSettings by viewModel.virtualPetSettings.collectAsState()
+    val allSongs by viewModel.allSongs.collectAsStateWithLifecycle()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+    val favorites by viewModel.favoriteSongs.collectAsStateWithLifecycle()
+    val mostPlayed by viewModel.mostPlayedSongs.collectAsStateWithLifecycle()
+    val recentlyPlayed by viewModel.recentlyPlayedSongs.collectAsStateWithLifecycle()
+    val recentlyAdded by viewModel.recentlyAddedSongs.collectAsStateWithLifecycle()
+    val albums by viewModel.albums.collectAsStateWithLifecycle()
+    val favouriteAlbums by viewModel.favouriteAlbums.collectAsStateWithLifecycle()
+    val favouriteArtists by viewModel.favouriteArtists.collectAsStateWithLifecycle()
+    val dailyMixes by viewModel.dailyMixes.collectAsStateWithLifecycle()
+    val yourMixSongs by viewModel.yourMixSongs.collectAsStateWithLifecycle()
+    val yourMixContributors by viewModel.yourMixContributorsSummary.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val homeMusicMode by viewModel.homeMusicMode.collectAsStateWithLifecycle()
+    val localLibraryStats by viewModel.localLibraryStats.collectAsStateWithLifecycle()
+    val homeThemeMode by viewModel.homeThemeMode.collectAsStateWithLifecycle()
+    val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsStateWithLifecycle()
+    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val musicTasteProfile by viewModel.musicTasteProfile.collectAsStateWithLifecycle()
+    val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
+    val homeAnimationLevel by viewModel.homeAnimationLevel.collectAsStateWithLifecycle()
+    val dailyMixAnimationStyle by viewModel.dailyMixAnimationStyle.collectAsStateWithLifecycle()
+    val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsStateWithLifecycle()
+    val weatherFetchState by viewModel.weatherFetchState.collectAsStateWithLifecycle()
+    val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsStateWithLifecycle()
+    val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsStateWithLifecycle()
+    val virtualPetSettings by viewModel.virtualPetSettings.collectAsStateWithLifecycle()
     val petWardrobeLoadout by viewModel.petWardrobeLoadout.collectAsStateWithLifecycle()
     val achievementsDashboard by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
     val authSessionState by viewModel.authSessionState.collectAsStateWithLifecycle()
     val activeMovieAmbientResolution by viewModel.activeMovieAmbientResolution.collectAsStateWithLifecycle()
     val ambientMoviesSettings by viewModel.ambientMoviesSettings.collectAsStateWithLifecycle()
-    val appearanceMode by viewModel.dynamicAppearanceMode.collectAsState()
-    val colorIntensity by viewModel.dynamicColorIntensity.collectAsState()
-    val playerStyle by viewModel.playerStyle.collectAsState()
+    val appearanceMode by viewModel.dynamicAppearanceMode.collectAsStateWithLifecycle()
+    val colorIntensity by viewModel.dynamicColorIntensity.collectAsStateWithLifecycle()
+    val playerStyle by viewModel.playerStyle.collectAsStateWithLifecycle()
 
-    val discoverSections by viewModel.discoverSectionsState.collectAsState()
-    val recentlyPlayedOnline by viewModel.recentlyPlayedOnlineTracks.collectAsState()
-    val selectedOnlineProvider by viewModel.selectedOnlineProvider.collectAsState()
-    val discoverMusicLanguage by viewModel.discoverMusicLanguage.collectAsState()
-    val onlineCountryCode by viewModel.onlineContentCountry.collectAsState()
-    val onlineLanguageCode by viewModel.onlineContentLanguage.collectAsState()
-    val recommendationProfile by viewModel.onlineRecommendationProfile.collectAsState()
-    val isNetworkOnline by viewModel.isNetworkOnline.collectAsState()
-    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsState()
-    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsState()
-    val allOnlineTracks by viewModel.allOnlineTracks.collectAsState()
-    val currentResolvedStream by viewModel.currentResolvedStream.collectAsState()
-    val onlineCollectionState by viewModel.onlineCollectionState.collectAsState()
-    val onlineQualityPreference by viewModel.onlineQualityPreference.collectAsState()
-    val onlinePlaylists by viewModel.onlinePlaylists.collectAsState()
-    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsState()
-    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsState()
-    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsState()
+    val discoverSections by viewModel.discoverSectionsState.collectAsStateWithLifecycle()
+    val recentlyPlayedOnline by viewModel.recentlyPlayedOnlineTracks.collectAsStateWithLifecycle()
+    val selectedOnlineProvider by viewModel.selectedOnlineProvider.collectAsStateWithLifecycle()
+    val discoverMusicLanguage by viewModel.discoverMusicLanguage.collectAsStateWithLifecycle()
+    val onlineCountryCode by viewModel.onlineContentCountry.collectAsStateWithLifecycle()
+    val onlineLanguageCode by viewModel.onlineContentLanguage.collectAsStateWithLifecycle()
+    val recommendationProfile by viewModel.onlineRecommendationProfile.collectAsStateWithLifecycle()
+    val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
+    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsStateWithLifecycle()
+    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
+    val allOnlineTracks by viewModel.allOnlineTracks.collectAsStateWithLifecycle()
+    val currentResolvedStream by viewModel.currentResolvedStream.collectAsStateWithLifecycle()
+    val onlineCollectionState by viewModel.onlineCollectionState.collectAsStateWithLifecycle()
+    val onlineQualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
+    val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsStateWithLifecycle()
+    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsStateWithLifecycle()
+    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsStateWithLifecycle()
     val sonoraRecommendState by viewModel.sonoraRecommendState.collectAsStateWithLifecycle()
 
     val videoHomeSections by viewModel.videoController.homeSections.collectAsStateWithLifecycle()
@@ -301,9 +307,15 @@ fun HomeScreen(
             .map { (name, tracks) -> MixArtistChip(name, tracks.first()) }
     }
 
-    // Quick picks for "Made for You" asymmetric bento
-    val quickPicks = remember(allSongs, favorites, mostPlayed) {
-        (favorites + mostPlayed + allSongs.shuffled()).distinctBy { it.id }.take(6)
+    // Quick picks for "Made for You" asymmetric bento (session-stable ordering avoids reshuffling on play updates)
+    val quickPickSessionSeed = remember { kotlin.random.Random.nextLong() }
+    val quickPicks = remember(allSongs, favorites, mostPlayed, quickPickSessionSeed) {
+        val deterministicFallback = allSongs.sortedBy { (it.id * 2654435761L) xor quickPickSessionSeed }
+        (favorites + mostPlayed + deterministicFallback).distinctBy { it.id }.take(6)
+    }
+    val recentlyAddedSlice = remember(recentlyAdded) { recentlyAdded.take(5) }
+    val actualMostPlayed = remember(mostPlayed) {
+        mostPlayed.filter { it.playCount > 0 }.ifEmpty { mostPlayed.take(6) }
     }
 
     // Featured spotlight album
@@ -314,8 +326,10 @@ fun HomeScreen(
         featuredAlbum?.let { alb -> allSongs.firstOrNull { it.album == alb.title } }
     }
 
-    val isMixActivelyPlaying = playbackInfo.isPlaying && currentSong != null &&
-        yourMixSongs.any { it.id == currentSong?.id }
+    val isMixActivelyPlaying = remember(playbackInfo.isPlaying, currentSong?.id, yourMixSongs) {
+        playbackInfo.isPlaying && currentSong != null &&
+            yourMixSongs.any { it.id == currentSong?.id }
+    }
 
     val latestWeatherSnapshot = weatherFetchState.latestSnapshot
     val isLowRamDevice = remember(context) {
@@ -348,16 +362,18 @@ fun HomeScreen(
 
     val offlineListState = rememberLazyListState()
     val onlineListState = rememberLazyListState()
-    val isHomeScrolling by remember(homeMusicMode, offlineListState, onlineListState) {
-        derivedStateOf {
-            when (homeMusicMode) {
+    // Read scroll state strictly inside ambient/pet effects via a stable provider so starting
+    // or stopping Home scroll NEVER recomposes the entire HomeScreen composable tree.
+    val currentHomeMusicMode by androidx.compose.runtime.rememberUpdatedState(homeMusicMode)
+    val isHomeScrollingProvider = remember(offlineListState, onlineListState) {
+        {
+            when (currentHomeMusicMode) {
                 HomeMusicMode.OFFLINE -> offlineListState.isScrollInProgress
                 HomeMusicMode.ONLINE -> onlineListState.isScrollInProgress
                 else -> false
             }
         }
     }
-    val ambientRenderActive = screenVisible && !isHomeScrolling
 
     val mayurPetSlot: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = if (virtualPetSettings.enabled) {
         { petSize ->
@@ -372,6 +388,7 @@ fun HomeScreen(
                 activeFestival = activeFestivalResolution,
                 reduceAnimations = reduceAnimations,
                 screenVisible = screenVisible,
+                isScrollingProvider = isHomeScrollingProvider,
                 size = petSize,
                 loadout = petWardrobeLoadout,
                 allowVerticalOrbitDrag = false,
@@ -383,14 +400,55 @@ fun HomeScreen(
         null
     }
 
+    val moviePosterBackdropState = remember(activeMovieAmbientResolution) {
+        domain.movies.MoviePosterBackdropResolver.resolveForHome(activeMovieAmbientResolution)
+    }
+    val density = LocalDensity.current
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var pinnedHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val showHomeFestivalRow = coordinatedAmbient.showHomeFestivalIndicator && activeFestivalResolution.primary != null
+    val pinnedHeaderDp = remember(pinnedHeaderHeightPx, showHomeFestivalRow, density) {
+        if (pinnedHeaderHeightPx > 0) {
+            with(density) { pinnedHeaderHeightPx.toDp() }
+        } else {
+            if (showHomeFestivalRow) 128.dp else 74.dp
+        }
+    }
+    val heroPosterExtensionDp = when (homeMusicMode) {
+        HomeMusicMode.ONLINE_VIDEO -> 56.dp
+        HomeMusicMode.OFFLINE -> if (allSongs.isEmpty()) 56.dp else 184.dp
+        HomeMusicMode.ONLINE -> 184.dp
+    }
+    val moviePosterBackdropHeightDp = statusBarTopDp + pinnedHeaderDp + heroPosterExtensionDp
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
             .testTag("home_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Original movie poster cinematic backdrop across highlighted top Home header (IST release day only; non-interactive)
+        ui.components.MoviePosterHeaderBackdrop(
+            backdropState = moviePosterBackdropState,
+            colors = colors,
+            headerHeightDp = moviePosterBackdropHeightDp,
+            reduceAnimations = reduceAnimations,
+            scrollOffsetPxProvider = {
+                val activeListState = when (homeMusicMode) {
+                    HomeMusicMode.OFFLINE -> offlineListState
+                    HomeMusicMode.ONLINE -> onlineListState
+                    HomeMusicMode.ONLINE_VIDEO -> null
+                }
+                when {
+                    activeListState == null -> 0
+                    activeListState.firstVisibleItemIndex == 0 -> activeListState.firstVisibleItemScrollOffset
+                    else -> 10_000
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
         // Weather-synced ambient atmosphere layer (behind all Home content; non-interactive; off in Online Video)
         ui.components.WeatherAtmosphereOverlay(
             plan = coordinatedAmbient.weatherPlan,
@@ -398,7 +456,8 @@ fun HomeScreen(
             colors = colors,
             surfaceRole = domain.weather.WeatherSurfaceRole.HomeBackground,
             isActive = coordinatedAmbient.isWeatherActive,
-            screenVisible = ambientRenderActive,
+            screenVisible = screenVisible,
+            isScrollingProvider = isHomeScrollingProvider,
             modifier = Modifier.fillMaxSize(),
             testTagName = "home_weather_atmosphere_overlay"
         )
@@ -407,7 +466,8 @@ fun HomeScreen(
         ui.components.FestivalAnimationRenderer(
             plan = coordinatedAmbient.festivalPlan,
             colors = colors,
-            screenVisible = ambientRenderActive && coordinatedAmbient.isFestivalActive,
+            screenVisible = screenVisible && coordinatedAmbient.isFestivalActive,
+            isScrollingProvider = isHomeScrollingProvider,
             modifier = Modifier.fillMaxSize(),
             testTagName = "home_festival_atmosphere_overlay"
         )
@@ -416,7 +476,8 @@ fun HomeScreen(
         ui.components.MovieAmbientOverlay(
             profile = activeMovieAmbientResolution.activeProfile,
             isActive = activeMovieAmbientResolution.isEffectActive,
-            screenVisible = ambientRenderActive,
+            screenVisible = screenVisible,
+            isScrollingProvider = isHomeScrollingProvider,
             reduceAnimations = reduceAnimations,
             soundReactiveEnabled = ambientMoviesSettings.soundReactiveEnabled,
             isMusicPlaying = playbackInfo.isPlaying,
@@ -429,30 +490,38 @@ fun HomeScreen(
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
+                .statusBarsPadding()
         ) {
-            // Persistent Top Greeting Header with Offline / Online Mode Switcher
-            GreetingHeader(
-                greeting = greeting,
-                userProfile = userProfile,
-                colors = colors,
-                activeMode = homeMusicMode,
-                reduceAnimations = reduceAnimations,
-                unreadVideoNotificationsCount = unreadVideoNotificationCount,
-                onVideoNotificationsClick = if (homeMusicMode == HomeMusicMode.ONLINE_VIDEO) {
-                    { showVideoNotificationsSheet = true }
-                } else null,
-                onAvatarClick = { showProfileSheet = true },
-                onDiscoveryClick = { showModeSwitcherSheet = true },
-                onSettingsClick = onOpenSettings
-            )
-
-            // Compact Festival Indicator shown ONLY on recognized festival dates (zero space when hidden)
-            if (coordinatedAmbient.showHomeFestivalIndicator && activeFestivalResolution.primary != null) {
-                ui.components.FestivalIndicator(
-                    resolution = activeFestivalResolution,
+            // Pinned Home Header Chrome (Greeting + optional Festival Indicator)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { pinnedHeaderHeightPx = it.height }
+            ) {
+                // Persistent Top Greeting Header with Offline / Online Mode Switcher
+                GreetingHeader(
+                    greeting = greeting,
+                    userProfile = userProfile,
                     colors = colors,
-                    onClick = { showFestivalDetailsSheet = true }
+                    activeMode = homeMusicMode,
+                    reduceAnimations = reduceAnimations,
+                    unreadVideoNotificationsCount = unreadVideoNotificationCount,
+                    onVideoNotificationsClick = if (homeMusicMode == HomeMusicMode.ONLINE_VIDEO) {
+                        { showVideoNotificationsSheet = true }
+                    } else null,
+                    onAvatarClick = { showProfileSheet = true },
+                    onDiscoveryClick = { showModeSwitcherSheet = true },
+                    onSettingsClick = onOpenSettings
                 )
+
+                // Compact Festival Indicator shown ONLY on recognized festival dates (zero space when hidden)
+                if (showHomeFestivalRow) {
+                    ui.components.FestivalIndicator(
+                        resolution = activeFestivalResolution,
+                        colors = colors,
+                        onClick = { showFestivalDetailsSheet = true }
+                    )
+                }
             }
 
             PullToRefreshBox(
@@ -531,7 +600,7 @@ fun HomeScreen(
                                 ) {
                                     // Empty local library fallback
                                     if (allSongs.isEmpty()) {
-                                        item(key = "empty_library_state") {
+                                        item(key = "empty_library_state", contentType = "empty_library") {
                                             EmptyLibraryEditorialCard(
                                                 colors = colors,
                                                 onScanLibrary = { viewModel.loadLocalSongs() },
@@ -542,7 +611,7 @@ fun HomeScreen(
 
                                         val activeHomeOnlineErr = playbackInfo.playbackError
                                         if (!activeHomeOnlineErr.isNullOrBlank() && currentSong?.isOnline == true) {
-                                            item(key = "home_online_playback_error_empty") {
+                                            item(key = "home_online_playback_error_empty", contentType = "playback_error") {
                                                 val errKind = playbackInfo.playbackErrorKind ?: OnlineErrorKind.EXTRACTION_FAILED
                                                 val canSwitchSc = errKind == OnlineErrorKind.RATE_LIMITED_OR_CAPTCHA &&
                                                     selectedOnlineProvider?.key != OnlineMusicProvider.KEY_SOUNDCLOUD
@@ -562,7 +631,7 @@ fun HomeScreen(
                                         }
                                     } else {
                                         // 1 & 2. Your Mix + Local Artist Shortcuts
-                                        item(key = "your_mix_hero") {
+                                        item(key = "your_mix_hero", contentType = "your_mix") {
                                             YourMixSection(
                                                 contributorsSummary = yourMixContributors,
                                                 artistChips = artistChips,
@@ -594,7 +663,7 @@ fun HomeScreen(
                                         }
 
                                         // 3. Local Music Statistics Summary Card
-                                        item(key = "local_library_stats") {
+                                        item(key = "local_library_stats", contentType = "local_stats") {
                                             LocalLibraryStatsCard(
                                                 stats = localLibraryStats,
                                                 colors = colors,
@@ -603,7 +672,7 @@ fun HomeScreen(
                                         }
 
                                         // 4. Featured Local Album Artwork Collage
-                                        item(key = "featured_collage") {
+                                        item(key = "featured_collage", contentType = "featured_collage") {
                                             FeaturedArtworkCollage(
                                                 collageSongs = collageSongs,
                                                 colors = colors,
@@ -629,7 +698,7 @@ fun HomeScreen(
                                         }
 
                                         // Quick Studio & Queue Pills (EQ, Audio Studio, Playlists, Queue)
-                                        item(key = "quick_tools_strip") {
+                                        item(key = "quick_tools_strip", contentType = "quick_tools") {
                                             QuickToolsEditorialStrip(
                                                 playlistCount = playlists.size,
                                                 colors = colors,
@@ -642,7 +711,7 @@ fun HomeScreen(
 
                                         val activeHomeOnlineErr = playbackInfo.playbackError
                                         if (!activeHomeOnlineErr.isNullOrBlank() && currentSong?.isOnline == true) {
-                                            item(key = "home_online_playback_error") {
+                                            item(key = "home_online_playback_error", contentType = "playback_error") {
                                                 val errKind = playbackInfo.playbackErrorKind ?: OnlineErrorKind.EXTRACTION_FAILED
                                                 val canSwitchSc = errKind == OnlineErrorKind.RATE_LIMITED_OR_CAPTCHA &&
                                                     selectedOnlineProvider?.key != OnlineMusicProvider.KEY_SOUNDCLOUD
@@ -663,7 +732,7 @@ fun HomeScreen(
 
                                         // 5. Recently Played
                                         if (recentlyPlayed.isNotEmpty()) {
-                                            item(key = "recently_played") {
+                                            item(key = "recently_played", contentType = "recently_played") {
                                                 RecentlyPlayedSection(
                                                     songs = recentlyPlayed,
                                                     currentPlayingSongId = currentSong?.id,
@@ -678,7 +747,7 @@ fun HomeScreen(
                                         }
 
                                         // 6. Made for You
-                                        item(key = "made_for_you") {
+                                        item(key = "made_for_you", contentType = "made_for_you") {
                                             MadeForYouEditorialSection(
                                                 quickPicks = quickPicks,
                                                 favorites = favorites,
@@ -702,7 +771,7 @@ fun HomeScreen(
 
                                         // 7. Local Daily Mixes
                                         if (dailyMixes.isNotEmpty()) {
-                                            item(key = "daily_mixes") {
+                                            item(key = "daily_mixes", contentType = "daily_mixes") {
                                                 DailyMixSection(
                                                     mixes = dailyMixes,
                                                     colors = colors,
@@ -736,7 +805,7 @@ fun HomeScreen(
 
                                         // 8. Favourite Albums
                                         if (favouriteAlbums.isNotEmpty()) {
-                                            item(key = "favourite_albums") {
+                                            item(key = "favourite_albums", contentType = "favourite_albums") {
                                                 FavouriteAlbumsSection(
                                                     albums = favouriteAlbums,
                                                     allSongs = allSongs,
@@ -758,7 +827,7 @@ fun HomeScreen(
 
                                         // 9. Favourite Artists
                                         if (favouriteArtists.isNotEmpty()) {
-                                            item(key = "favourite_artists") {
+                                            item(key = "favourite_artists", contentType = "favourite_artists") {
                                                 FavouriteArtistsSection(
                                                     artists = favouriteArtists,
                                                     allSongs = allSongs,
@@ -778,10 +847,10 @@ fun HomeScreen(
                                         }
 
                                         // 10. Recently Added
-                                        if (recentlyAdded.isNotEmpty()) {
-                                            item(key = "recently_added") {
+                                        if (recentlyAddedSlice.isNotEmpty()) {
+                                            item(key = "recently_added", contentType = "recently_added") {
                                                 RecentlyAddedSection(
-                                                    songs = recentlyAdded.take(5),
+                                                    songs = recentlyAddedSlice,
                                                     currentPlayingSongId = currentSong?.id,
                                                     colors = colors,
                                                     animationLevel = homeAnimationLevel,
@@ -794,9 +863,8 @@ fun HomeScreen(
                                         }
 
                                         // 11. Most Played
-                                        val actualMostPlayed = mostPlayed.filter { it.playCount > 0 }.ifEmpty { mostPlayed.take(6) }
                                         if (actualMostPlayed.isNotEmpty()) {
-                                            item(key = "most_played") {
+                                            item(key = "most_played", contentType = "most_played") {
                                                 MostPlayedArchSection(
                                                     songs = actualMostPlayed,
                                                     colors = colors,
@@ -809,7 +877,7 @@ fun HomeScreen(
                                         }
 
                                         // 12. Featured Music Spotlight Card
-                                        item(key = "featured_music") {
+                                        item(key = "featured_music", contentType = "featured_music") {
                                             FeaturedMusicSection(
                                                 featuredAlbum = featuredAlbum,
                                                 representativeSong = featuredAlbumSong,
@@ -1382,15 +1450,18 @@ private fun MadeForYouEditorialSection(
         // Compact horizontal 2-per-column quick pick tiles (varied compact row layout)
         val motionState = LocalEffectiveMotionState.current
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val snapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = listState)
-        val chunked = quickPicks.chunked(2)
+        val chunked = remember(quickPicks) { quickPicks.chunked(2) }
+        val tileShape = remember { RoundedCornerShape(18.dp) }
         LazyRow(
             state = listState,
-            flingBehavior = snapFling,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            itemsIndexed(chunked, key = { idx, pair -> "quick_pair_${idx}_${pair.firstOrNull()?.id ?: idx}" }) { index, pair ->
+            itemsIndexed(
+                items = chunked,
+                key = { idx, pair -> "quick_pair_${idx}_${pair.firstOrNull()?.id ?: idx}" },
+                contentType = { _, _ -> "quick_pick_pair" }
+            ) { index, pair ->
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
@@ -1400,12 +1471,12 @@ private fun MadeForYouEditorialSection(
                     pair.forEach { song ->
                         val isCurrent = currentSongId == song.id
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = tileShape,
                             color = if (isCurrent) colors.accentPill.copy(alpha = 0.55f) else colors.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(0.75.dp, colors.cardBorder, RoundedCornerShape(18.dp))
+                                .clip(tileShape)
+                                .border(0.75.dp, colors.cardBorder, tileShape)
                                 .combinedClickable(
                                     onClick = { onSongClick(song) },
                                     onLongClick = {
@@ -1465,6 +1536,10 @@ private fun FavouriteAlbumsSection(
     onAlbumClick: (Album) -> Unit,
     onAlbumLongClick: (Song) -> Unit
 ) {
+    val songByAlbum = remember(allSongs) {
+        allSongs.associateBy { it.album }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1480,18 +1555,18 @@ private fun FavouriteAlbumsSection(
 
         val motionState = LocalEffectiveMotionState.current
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val snapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = listState)
 
         LazyRow(
             state = listState,
-            flingBehavior = snapFling,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            itemsIndexed(albums, key = { _, alb -> "fav_alb_${alb.id}_${alb.title}" }) { index, album ->
-                val repSong = remember(album.title, allSongs) {
-                    allSongs.firstOrNull { it.album == album.title }
-                }
+            itemsIndexed(
+                items = albums,
+                key = { _, alb -> "fav_alb_${alb.id}_${alb.title}" },
+                contentType = { _, _ -> "fav_album_card" }
+            ) { index, album ->
+                val repSong = songByAlbum[album.title]
                 EditorialArtworkCard(
                     song = repSong,
                     title = album.title,
@@ -1528,6 +1603,11 @@ private fun FavouriteArtistsSection(
     screenVisible: Boolean,
     onArtistClick: (Artist) -> Unit
 ) {
+    val songByArtist = remember(allSongs) {
+        allSongs.associateBy { it.artist }
+    }
+    val artistItemShape = remember { RoundedCornerShape(16.dp) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1543,23 +1623,23 @@ private fun FavouriteArtistsSection(
 
         val motionState = LocalEffectiveMotionState.current
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val snapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = listState)
 
         LazyRow(
             state = listState,
-            flingBehavior = snapFling,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            itemsIndexed(artists, key = { _, art -> "fav_art_${art.name}" }) { index, artist ->
-                val repSong = remember(artist.name, allSongs) {
-                    allSongs.firstOrNull { it.artist == artist.name }
-                }
+            itemsIndexed(
+                items = artists,
+                key = { _, art -> "fav_art_${art.name}" },
+                contentType = { _, _ -> "fav_artist_medallion" }
+            ) { index, artist ->
+                val repSong = songByArtist[artist.name]
                 Column(
                     modifier = Modifier
                         .width(96.dp)
                         .carouselItemDepthEffect(listState, index, motionState)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(artistItemShape)
                         .clickable { onArtistClick(artist) }
                         .padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1568,7 +1648,7 @@ private fun FavouriteArtistsSection(
                         song = repSong,
                         fallbackLabel = artist.name,
                         accentColor = colors.accentPill,
-                        shadowElevation = 6.dp,
+                        shadowElevation = 4.dp,
                         borderWidth = 2.dp,
                         borderColor = colors.surface,
                         animationLevel = animationLevel,
@@ -1740,15 +1820,17 @@ private fun MostPlayedArchSection(
 
         val motionState = LocalEffectiveMotionState.current
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val snapFling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = listState)
 
         LazyRow(
             state = listState,
-            flingBehavior = snapFling,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            itemsIndexed(songs, key = { _, s -> "most_${s.id}" }) { index, song ->
+            itemsIndexed(
+                items = songs,
+                key = { _, s -> "most_${s.id}" },
+                contentType = { _, _ -> "most_played_card" }
+            ) { index, song ->
                 EditorialArtworkCard(
                     song = song,
                     title = song.title,

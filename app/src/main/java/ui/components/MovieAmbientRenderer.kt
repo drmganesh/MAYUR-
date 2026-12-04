@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -37,6 +39,8 @@ import domain.movies.MovieLightingStyle
 import domain.movies.MovieParticleMovement
 import domain.movies.MovieParticleType
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import ui.motion.LocalEffectiveMotionState
 import kotlin.math.PI
 import kotlin.math.cos
@@ -284,6 +288,7 @@ fun MovieAmbientOverlay(
     profile: MovieAmbientProfile?,
     isActive: Boolean,
     screenVisible: Boolean,
+    isScrollingProvider: () -> Boolean = { false },
     reduceAnimations: Boolean = false,
     soundReactiveEnabled: Boolean = true,
     isMusicPlaying: Boolean = false,
@@ -336,6 +341,8 @@ fun MovieAmbientOverlay(
         isLifecycleResumed &&
         motionState.systemAnimatorScale > 0.01f
 
+    val latestIsScrollingProvider by rememberUpdatedState(isScrollingProvider)
+
     // Subtle read-only sound-reactive energy envelope (never touches ExoPlayer/Media3)
     var audioPulse by remember(profile.effectProfileId) { mutableFloatStateOf(0f) }
     LaunchedEffect(
@@ -357,20 +364,25 @@ fun MovieAmbientOverlay(
             audioPulse = 0f
             return@LaunchedEffect
         }
-        visualizerFrequenciesFlow.collect { bands ->
-            if (bands.isEmpty()) {
-                audioPulse *= 0.85f
-            } else {
-                var sum = 0f
-                val count = min(bands.size, 8)
-                for (i in 0 until count) {
-                    sum += bands[i].coerceIn(0f, 1f)
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                visualizerFrequenciesFlow.collect { bands ->
+                    if (bands.isEmpty()) {
+                        audioPulse *= 0.85f
+                    } else {
+                        var sum = 0f
+                        val count = min(bands.size, 8)
+                        for (i in 0 until count) {
+                            sum += bands[i].coerceIn(0f, 1f)
+                        }
+                        val avg = (sum / count).coerceIn(0f, 1f)
+                        // Smooth low-pass filter so lighting pulses gently without flicker
+                        audioPulse = audioPulse * 0.78f + avg * 0.22f
+                    }
                 }
-                val avg = (sum / count).coerceIn(0f, 1f)
-                // Smooth low-pass filter so lighting pulses gently without flicker
-                audioPulse = audioPulse * 0.78f + avg * 0.22f
             }
-        }
     }
 
     var frameTick by remember(profile.effectProfileId) { mutableLongStateOf(0L) }
@@ -379,23 +391,28 @@ fun MovieAmbientOverlay(
     LaunchedEffect(profile.effectProfileId, shouldAnimate, isLowPowerOrReduced) {
         if (!shouldAnimate) return@LaunchedEffect
         pool.configureIfNeeded(profile)
-        var lastFrameNs = 0L
-        var lastEmitNs = 0L
         val speedFactor = if (isLowPowerOrReduced) 0.42f else 1.0f
-        while (true) {
-            withFrameNanos { nowNs ->
-                if (lastFrameNs == 0L) {
-                    lastFrameNs = nowNs
-                    lastEmitNs = nowNs
-                } else if (nowNs - lastEmitNs >= targetFrameIntervalNs) {
-                    val deltaSec = (nowNs - lastFrameNs) / 1_000_000_000f
-                    lastFrameNs = nowNs
-                    lastEmitNs = nowNs
-                    pool.step(deltaSec, profile, speedFactor)
-                    frameTick++
+        snapshotFlow { latestIsScrollingProvider() }
+            .distinctUntilChanged()
+            .collectLatest { isScrolling ->
+                if (isScrolling) return@collectLatest
+                var lastFrameNs = 0L
+                var lastEmitNs = 0L
+                while (true) {
+                    withFrameNanos { nowNs ->
+                        if (lastFrameNs == 0L) {
+                            lastFrameNs = nowNs
+                            lastEmitNs = nowNs
+                        } else if (nowNs - lastEmitNs >= targetFrameIntervalNs) {
+                            val deltaSec = (nowNs - lastFrameNs) / 1_000_000_000f
+                            lastFrameNs = nowNs
+                            lastEmitNs = nowNs
+                            pool.step(deltaSec, profile, speedFactor)
+                            frameTick++
+                        }
+                    }
                 }
             }
-        }
     }
 
     val palette = profile.ambientPalette
@@ -418,6 +435,10 @@ fun MovieAmbientOverlay(
         }
         (maxParticles * intensity).toInt().coerceIn(8, pool.safeCapacity)
     }
+
+    // Reusable Path objects allocated once per composition (zero per-frame Path allocations in DrawScope)
+    val reusableLightingPath = remember { Path() }
+    val reusableParticlePath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -452,7 +473,8 @@ fun MovieAmbientOverlay(
             intensity = intensity,
             reactiveBoost = reactiveBoost,
             elapsedSec = t,
-            reducedMotion = isLowPowerOrReduced
+            reducedMotion = isLowPowerOrReduced,
+            reusablePath = reusableLightingPath
         )
 
         // 3. Movie-specific particles driven by flat-array kinematics
@@ -465,7 +487,8 @@ fun MovieAmbientOverlay(
             accent = accentColor,
             intensity = intensity,
             reactiveBoost = reactiveBoost,
-            elapsedSec = t
+            elapsedSec = t,
+            reusablePath = reusableParticlePath
         )
     }
 }
@@ -642,7 +665,8 @@ private fun DrawScope.drawMovieLightingStyle(
     intensity: Float,
     reactiveBoost: Float,
     elapsedSec: Float,
-    reducedMotion: Boolean
+    reducedMotion: Boolean,
+    reusablePath: Path
 ) {
     val w = size.width
     val h = size.height
@@ -679,15 +703,14 @@ private fun DrawScope.drawMovieLightingStyle(
                 val rayAlpha = lightAlpha * (0.48f + 0.22f * sin(motion * 0.6f + i * 1.3f))
                 rotate(degrees = baseAngle, pivot = origin) {
                     val rayWidth = w * 0.14f
-                    val path = Path().apply {
-                        moveTo(origin.x - rayWidth * 0.12f, origin.y)
-                        lineTo(origin.x + rayWidth * 0.12f, origin.y)
-                        lineTo(origin.x + rayWidth * 0.92f, h * 0.82f)
-                        lineTo(origin.x - rayWidth * 0.92f, h * 0.82f)
-                        close()
-                    }
+                    reusablePath.reset()
+                    reusablePath.moveTo(origin.x - rayWidth * 0.12f, origin.y)
+                    reusablePath.lineTo(origin.x + rayWidth * 0.12f, origin.y)
+                    reusablePath.lineTo(origin.x + rayWidth * 0.92f, h * 0.82f)
+                    reusablePath.lineTo(origin.x - rayWidth * 0.92f, h * 0.82f)
+                    reusablePath.close()
                     drawPath(
-                        path = path,
+                        path = reusablePath,
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 accent.copy(alpha = rayAlpha.coerceIn(0.02f, 0.24f)),
@@ -843,7 +866,8 @@ private fun DrawScope.drawMovieParticles(
     accent: Color,
     intensity: Float,
     reactiveBoost: Float,
-    elapsedSec: Float
+    elapsedSec: Float,
+    reusablePath: Path
 ) {
     val w = size.width
     val h = size.height
@@ -904,17 +928,16 @@ private fun DrawScope.drawMovieParticles(
             }
 
             MovieParticleType.ARCANE_RUNES -> {
-                // Hollow glowing diamond sigil
+                // Hollow glowing diamond sigil (reuses pre-allocated Path — zero per-frame allocations)
                 val d = r * 1.35f
-                val path = Path().apply {
-                    moveTo(px, py - d)
-                    lineTo(px + d * 0.82f, py)
-                    lineTo(px, py + d)
-                    lineTo(px - d * 0.82f, py)
-                    close()
-                }
+                reusablePath.reset()
+                reusablePath.moveTo(px, py - d)
+                reusablePath.lineTo(px + d * 0.82f, py)
+                reusablePath.lineTo(px, py + d)
+                reusablePath.lineTo(px - d * 0.82f, py)
+                reusablePath.close()
                 drawPath(
-                    path = path,
+                    path = reusablePath,
                     color = baseColor.copy(alpha = alpha * 0.82f),
                     style = Stroke(width = 1.25f * density)
                 )
@@ -927,13 +950,12 @@ private fun DrawScope.drawMovieParticles(
 
             MovieParticleType.SOLAR_SHARDS -> {
                 val s = r * 1.6f
-                val path = Path().apply {
-                    moveTo(px, py - s)
-                    lineTo(px + s * 0.55f, py + s * 0.45f)
-                    lineTo(px - s * 0.55f, py + s * 0.45f)
-                    close()
-                }
-                drawPath(path = path, color = baseColor.copy(alpha = alpha * 0.78f))
+                reusablePath.reset()
+                reusablePath.moveTo(px, py - s)
+                reusablePath.lineTo(px + s * 0.55f, py + s * 0.45f)
+                reusablePath.lineTo(px - s * 0.55f, py + s * 0.45f)
+                reusablePath.close()
+                drawPath(path = reusablePath, color = baseColor.copy(alpha = alpha * 0.78f))
             }
 
             MovieParticleType.NEON_RAIN_PRISMS -> {

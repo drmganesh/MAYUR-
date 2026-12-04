@@ -2,7 +2,6 @@ package ui.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +62,7 @@ fun RecentlyPlayedSection(
     val haptic = LocalHapticFeedback.current
     val motionState = LocalEffectiveMotionState.current
     val listState = rememberLazyListState()
-    val snapFling = rememberSnapFlingBehavior(lazyListState = listState)
+    val itemShape = remember { RoundedCornerShape(18.dp) }
 
     Column(
         modifier = modifier
@@ -79,17 +79,20 @@ fun RecentlyPlayedSection(
 
         LazyRow(
             state = listState,
-            flingBehavior = snapFling,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            itemsIndexed(songs, key = { _, s -> "recent_${s.id}" }) { index, song ->
+            itemsIndexed(
+                items = songs,
+                key = { _, s -> "recent_${s.id}" },
+                contentType = { _, _ -> "recent_song_medallion" }
+            ) { index, song ->
                 val isCurrent = currentPlayingSongId == song.id
                 Column(
                     modifier = Modifier
                         .width(106.dp)
                         .carouselItemDepthEffect(listState, index, motionState)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(itemShape)
                         .combinedClickable(
                             onClick = { onSongClick(song) },
                             onLongClick = {
@@ -107,7 +110,7 @@ fun RecentlyPlayedSection(
                         song = song,
                         isPlaying = isCurrent && isPlaying,
                         accentColor = if (isCurrent) colors.accentStrong else colors.accentPill,
-                        shadowElevation = if (isCurrent) 12.dp else 7.dp,
+                        shadowElevation = if (isCurrent) 4.dp else 2.dp,
                         borderWidth = if (isCurrent) 2.5.dp else 0.dp,
                         borderColor = if (isCurrent) colors.accentStrong else Color.Transparent,
                         animationLevel = animationLevel,
