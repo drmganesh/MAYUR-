@@ -2,7 +2,10 @@ package playback
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,10 +16,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -28,6 +31,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.audio.SonoraDspProcessor
 import com.example.model.OnlinePlaybackStage
 import data.cache.SonoraMediaCacheManager
+import data.online.NetworkConnectivityMonitor
 import data.online.NewPipeDownloader
 import data.online.NewPipeInitializer
 import domain.online.ResolvedOnlineStreamResult
@@ -47,7 +51,8 @@ class OnlinePlaybackHandler(
     private val onAzimuthChanged: (Float) -> Unit,
     private val onBufferingChanged: (Boolean) -> Unit,
     private val onStageChanged: (OnlinePlaybackStage, String) -> Unit = { _, _ -> },
-    private val cacheManager: SonoraMediaCacheManager = SonoraMediaCacheManager.getInstance(context)
+    private val cacheManager: SonoraMediaCacheManager = SonoraMediaCacheManager.getInstance(context),
+    private val onAudioSessionIdChanged: (Int) -> Unit = {}
 ) {
 
     private val tag = "OnlinePlaybackHandler"
@@ -124,14 +129,45 @@ class OnlinePlaybackHandler(
     var audioSessionId: Int = 0
         private set
 
+    @Volatile
+    var lastErrorKind: OnlinePlaybackErrorKind? = null
+        private set
+
+    @Volatile
+    var decodedSampleRateHz: Int = 0
+        private set
+
+    @Volatile
+    var decodedChannelCount: Int = 0
+        private set
+
+    @Volatile
+    var decodedBitrateKbps: Int = 0
+        private set
+
+    @Volatile
+    var decodedCodec: String = ""
+        private set
+
+    @Volatile
+    var activeBufferProfile: OnlineAudioBufferProfile? = null
+        private set
+
+    private val loadErrorHandlingPolicy = OnlineAudioLoadErrorHandlingPolicy()
+
+    /**
+     * Uses [NewPipeDownloader.mediaStreamingClient] (shared ConnectionPool/Dispatcher/CookieJar
+     * with `callTimeout = 0`) so warm TLS/HTTP2 sockets are reused without aborting long tracks mid-stream.
+     */
     private val upstreamHttpFactory: OkHttpDataSource.Factory by lazy {
-        OkHttpDataSource.Factory(NewPipeInitializer.getDownloader().okHttpClient)
+        OkHttpDataSource.Factory(NewPipeInitializer.getDownloader().mediaStreamingClient)
             .setUserAgent(NewPipeDownloader.DEFAULT_USER_AGENT)
     }
 
     /**
      * Stateless per-request wrapper around [upstreamHttpFactory] so Track A and a pre-buffered Track B
      * can maintain independent HTTP headers without mutating global default request properties.
+     * Ensures `Accept-Encoding: identity` for reliable HTTP Range seeking and accurate Content-Length.
      */
     private val perStreamDataSourceFactory: DataSource.Factory by lazy {
         DataSource.Factory {
@@ -144,11 +180,14 @@ class OnlinePlaybackHandler(
                 override fun open(dataSpec: DataSpec): Long {
                     val key = dataSpec.uri.toString()
                     val customHeaders = perStreamHeaders[key]
-                    val finalSpec = if (!customHeaders.isNullOrEmpty()) {
-                        dataSpec.withAdditionalHeaders(customHeaders)
-                    } else {
-                        dataSpec
+                    val mergedHeaders = HashMap<String, String>((customHeaders?.size ?: 0) + 1)
+                    if (!customHeaders.isNullOrEmpty()) {
+                        mergedHeaders.putAll(customHeaders)
                     }
+                    if (mergedHeaders.keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
+                        mergedHeaders["Accept-Encoding"] = "identity"
+                    }
+                    val finalSpec = dataSpec.withAdditionalHeaders(mergedHeaders)
                     return delegate.open(finalSpec)
                 }
 
@@ -167,6 +206,23 @@ class OnlinePlaybackHandler(
                 }
             }
         }
+    }
+
+    // Reused MediaSourceFactory pair (read-write vs read-only cache) wired with fast-fail LoadErrorHandlingPolicy
+    private val readWriteMediaSourceFactory: DefaultMediaSourceFactory by lazy {
+        DefaultMediaSourceFactory(
+            cacheManager.createMusicDataSourceFactory(perStreamDataSourceFactory, allowCacheWrite = true)
+        ).setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    }
+
+    private val readOnlyMediaSourceFactory: DefaultMediaSourceFactory by lazy {
+        DefaultMediaSourceFactory(
+            cacheManager.createMusicDataSourceFactory(perStreamDataSourceFactory, allowCacheWrite = false)
+        ).setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    }
+
+    private fun selectMediaSourceFactory(allowCacheWrite: Boolean): DefaultMediaSourceFactory {
+        return if (allowCacheWrite) readWriteMediaSourceFactory else readOnlyMediaSourceFactory
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -189,37 +245,42 @@ class OnlinePlaybackHandler(
         onStageChanged(stage, message)
     }
 
+    private fun detectNetworkQualityTier(appContext: Context): NetworkConnectivityMonitor.NetworkQualityTier {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return NetworkConnectivityMonitor.NetworkQualityTier.STANDARD
+            val active = cm.activeNetwork ?: return NetworkConnectivityMonitor.NetworkQualityTier.OFFLINE
+            val caps = cm.getNetworkCapabilities(active)
+                ?: return NetworkConnectivityMonitor.NetworkQualityTier.OFFLINE
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return NetworkConnectivityMonitor.NetworkQualityTier.OFFLINE
+            }
+            val downstreamKbps = runCatching { caps.linkDownstreamBandwidthKbps }.getOrDefault(0)
+            val metered = cm.isActiveNetworkMetered
+            val wifiOrEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            when {
+                downstreamKbps in 1..1500 -> NetworkConnectivityMonitor.NetworkQualityTier.CONSTRAINED
+                metered -> NetworkConnectivityMonitor.NetworkQualityTier.CONSTRAINED
+                wifiOrEth && (downstreamKbps == 0 || downstreamKbps >= 5000) ->
+                    NetworkConnectivityMonitor.NetworkQualityTier.FAST
+                else -> NetworkConnectivityMonitor.NetworkQualityTier.STANDARD
+            }
+        }.getOrDefault(NetworkConnectivityMonitor.NetworkQualityTier.STANDARD)
+    }
+
     private fun buildAdaptiveLoadControl(appContext: Context): DefaultLoadControl {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = am?.isLowRamDevice == true
         val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).coerceAtLeast(64L)
-        val constrainedMemory = isLowRam || maxHeapMb <= 192L
-
-        return if (constrainedMemory) {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 10_000,
-                    /* maxBufferMs = */ 18_000,
-                    /* bufferForPlaybackMs = */ 650,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_600
-                )
-                .setTargetBufferBytes(6 * 1024 * 1024)
-                .setBackBuffer(2_000, false)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build()
-        } else {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 14_000,
-                    /* maxBufferMs = */ 32_000,
-                    /* bufferForPlaybackMs = */ 550,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_400
-                )
-                .setTargetBufferBytes(16 * 1024 * 1024)
-                .setBackBuffer(4_000, false)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build()
-        }
+        val networkTier = detectNetworkQualityTier(appContext)
+        val profile = OnlineAudioBufferProfile.compute(
+            isLowRam = isLowRam,
+            maxHeapMb = maxHeapMb,
+            networkTier = networkTier
+        )
+        activeBufferProfile = profile
+        return profile.toLoadControl()
     }
 
     private fun ensurePlayerCreated(): ExoPlayer {
@@ -237,8 +298,11 @@ class OnlinePlaybackHandler(
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean
             ): AudioSink {
+                // Enable 32-bit float PCM path on API 26+ to preserve full dynamic headroom through
+                // SonoraMedia3DspProcessor without unnecessary 16-bit quantization before DSP.
+                val preferFloatOutput = enableFloatOutput || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(preferFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
                     .setAudioProcessors(arrayOf(dspBridge))
                     .build()
@@ -246,12 +310,10 @@ class OnlinePlaybackHandler(
         }
 
         val loadControl = buildAdaptiveLoadControl(context)
-        val mediaSourceFactory = DefaultMediaSourceFactory(
-            cacheManager.createMusicDataSourceFactory(perStreamDataSourceFactory)
-        )
+        val defaultFactory = selectMediaSourceFactory(cacheManager.shouldAllowMusicCacheWrites())
 
         val player = ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
+            .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -359,8 +421,32 @@ class OnlinePlaybackHandler(
                 }
             }
 
+            override fun onTracksChanged(tracks: Tracks) {
+                for (group in tracks.groups) {
+                    if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+                        for (i in 0 until group.length) {
+                            if (group.isTrackSelected(i)) {
+                                val fmt = group.getTrackFormat(i)
+                                if (fmt.sampleRate > 0) decodedSampleRateHz = fmt.sampleRate
+                                if (fmt.channelCount > 0) decodedChannelCount = fmt.channelCount
+                                val bps = fmt.averageBitrate.takeIf { it > 0 } ?: fmt.bitrate
+                                if (bps > 0) decodedBitrateKbps = (bps / 1000).coerceAtLeast(1)
+                                val codecLabel = fmt.codecs?.takeIf { it.isNotBlank() }
+                                    ?: fmt.sampleMimeType?.substringAfter('/')
+                                    ?: ""
+                                if (codecLabel.isNotBlank()) decodedCodec = codecLabel
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+
             override fun onAudioSessionIdChanged(newSessionId: Int) {
                 audioSessionId = newSessionId
+                if (newSessionId != 0) {
+                    this@OnlinePlaybackHandler.onAudioSessionIdChanged.invoke(newSessionId)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -369,9 +455,11 @@ class OnlinePlaybackHandler(
                 isPlaying = false
                 isPrepared = false
                 val errorCb = onErrorCallback ?: return
-                val expired = isLikelyExpiredOrForbiddenHttpError(error)
-                val userMessage = buildFriendlyPlaybackErrorMessage(error, expired)
-                Log.w(tag, "ExoPlayer playback error (expired=$expired): ${error.errorCodeName}", error)
+                val errorKind = OnlineAudioLoadErrorHandlingPolicy.classifyPlaybackError(error)
+                lastErrorKind = errorKind
+                val expired = errorKind == OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN
+                val userMessage = buildFriendlyPlaybackErrorMessage(error, errorKind)
+                Log.w(tag, "ExoPlayer playback error (kind=$errorKind): ${error.errorCodeName}", error)
                 updateStage(OnlinePlaybackStage.FAILED, userMessage)
                 errorCb.invoke(userMessage, expired)
             }
@@ -463,6 +551,11 @@ class OnlinePlaybackHandler(
             preparedNotifiedForCurrentItem = false
             isPrepared = false
             isPlaying = false
+            lastErrorKind = null
+            decodedSampleRateHz = resolved.selectedStream.sampleRateHz.coerceAtLeast(0)
+            decodedChannelCount = resolved.selectedStream.audioChannels.coerceAtLeast(0)
+            decodedBitrateKbps = resolved.selectedStream.averageBitrateKbps.coerceAtLeast(0)
+            decodedCodec = resolved.selectedStream.codec
             activeContentUrl = resolved.contentUrl
             cachedDurationMs = resolved.durationMs
             cachedPositionMs = startPositionMs.coerceAtLeast(0L)
@@ -523,9 +616,7 @@ class OnlinePlaybackHandler(
 
             // Evaluate Cache Music policy freshly on every new track load so toggling OFF stops new writes immediately
             val allowCacheWrite = cacheKey != null && cacheManager.shouldAllowMusicCacheWrites()
-            val mediaSourceFactory = DefaultMediaSourceFactory(
-                cacheManager.createMusicDataSourceFactory(perStreamDataSourceFactory, allowCacheWrite = allowCacheWrite)
-            )
+            val mediaSourceFactory = selectMediaSourceFactory(allowCacheWrite)
 
             dspProcessor.notifyStreamDiscontinuity()
             player.stop()
@@ -564,9 +655,7 @@ class OnlinePlaybackHandler(
             val nextItem = buildMediaItem(resolvedNext)
             val allowCacheWrite = nextItem.localConfiguration?.customCacheKey != null &&
                 cacheManager.shouldAllowMusicCacheWrites()
-            val mediaSourceFactory = DefaultMediaSourceFactory(
-                cacheManager.createMusicDataSourceFactory(perStreamDataSourceFactory, allowCacheWrite = allowCacheWrite)
-            )
+            val mediaSourceFactory = selectMediaSourceFactory(allowCacheWrite)
             if (existingNextIdx < player.mediaItemCount) {
                 player.removeMediaItems(existingNextIdx, player.mediaItemCount)
             }
@@ -717,32 +806,20 @@ class OnlinePlaybackHandler(
         }
     }
 
-    private fun isLikelyExpiredOrForbiddenHttpError(error: PlaybackException): Boolean {
-        var cause: Throwable? = error.cause
-        while (cause != null) {
-            if (cause is HttpDataSource.InvalidResponseCodeException) {
-                val code = cause.responseCode
-                if (code == 403 || code == 404 || code == 410 || code == 416) {
-                    return true
-                }
-            }
-            cause = cause.cause
-        }
-        return error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
-    }
-
-    private fun buildFriendlyPlaybackErrorMessage(error: PlaybackException, expired: Boolean): String {
-        if (expired) {
-            return "Stream link expired. Switching format or refreshing..."
-        }
-        return when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+    private fun buildFriendlyPlaybackErrorMessage(
+        error: PlaybackException,
+        kind: OnlinePlaybackErrorKind
+    ): String {
+        return when (kind) {
+            OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN ->
+                "Stream link expired. Switching format or refreshing..."
+            OnlinePlaybackErrorKind.TRANSIENT_NETWORK ->
                 "Network connection interrupted while streaming."
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_DECODING_FAILED ->
+            OnlinePlaybackErrorKind.UNSUPPORTED_FORMAT ->
                 "Audio stream format is unsupported on this device."
-            else -> error.localizedMessage?.takeIf { it.isNotBlank() } ?: "Online playback failed (${error.errorCodeName})."
+            OnlinePlaybackErrorKind.OTHER ->
+                error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Online playback failed (${error.errorCodeName})."
         }
     }
 }

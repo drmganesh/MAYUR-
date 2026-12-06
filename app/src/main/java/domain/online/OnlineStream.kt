@@ -45,7 +45,9 @@ data class OnlineAudioStreamOption(
     val isAudioOnly: Boolean,
     val isLossless: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
-    val extractedAtMs: Long = System.currentTimeMillis()
+    val extractedAtMs: Long = System.currentTimeMillis(),
+    val sampleRateHz: Int = 0,
+    val audioChannels: Int = 0
 ) {
     val qualityLabel: String
         get() {

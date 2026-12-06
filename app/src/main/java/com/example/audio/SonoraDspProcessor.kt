@@ -27,6 +27,8 @@ data class SonoraDspSnapshot(
     val eqEnabled: Boolean = true,
     val eqGainsDb: FloatArray = FloatArray(15) { 0f },
     val eqQFactor: Float = MacroProfile.BROAD.qFactor,
+    val eqPreampDb: Float = 0f,
+    val nightModeCompression: Boolean = false,
     val volumeBoostDb: Float = 0f,
     val bassBoostStrength: Int = 0, // 0..1000
     val virtualizerStrength: Int = 0, // 0..1000
@@ -73,6 +75,9 @@ class SonoraDspProcessor {
     @Volatile
     var isSafetyBypassed: Boolean = false
         private set
+
+    @Volatile
+    var onSampleRateConfigured: ((Int) -> Unit)? = null
 
     // Stereo Direct Form II Transposed state for 15 EQ bands + 1 Bass Shelf
     private val eqZ1L = DoubleArray(15)
@@ -126,6 +131,7 @@ class SonoraDspProcessor {
     // Cached parameters to detect coefficient recalculation without allocations
     private var cachedGains = FloatArray(15) { Float.NaN }
     private var cachedQ = -1f
+    private var cachedPreampDb = Float.NaN
     private var cachedBassStrength = -1
     private var cachedSampleRate = -1
 
@@ -141,8 +147,10 @@ class SonoraDspProcessor {
     private val eqCouplingScratch = FloatArray(15 * 7)
     private val singleBandCoeffScratch = DoubleArray(5)
 
-    // Transparent stereo-linked envelope peak limiter state
+    // Transparent stereo-linked envelope peak limiter & Night Mode DRC state
     private var limiterEnv = 0f
+    private var nightCompEnv = 0f
+    private var smoothedNightCompMix = 0f
 
     private var azimuthDouble: Double = 0.0
 
@@ -184,6 +192,7 @@ class SonoraDspProcessor {
             val hadAudio = smootherInitialized
             sampleRate = clamped
             resetTransientState(resetSmoothers = false, armFadeIn = hadAudio)
+            onSampleRateConfigured?.invoke(clamped)
         }
     }
 
@@ -225,7 +234,9 @@ class SonoraDspProcessor {
 
         cachedSampleRate = -1
         cachedGains.fill(Float.NaN)
+        cachedPreampDb = Float.NaN
         limiterEnv = 0f
+        nightCompEnv = 0f
 
         if (armFadeIn) {
             // Arm smooth 8ms fade-in ramp to suppress codec/seek boundary clicks
@@ -375,7 +386,9 @@ class SonoraDspProcessor {
             updateSingleEqBandCoefficients(i, smoothedCalibratedGains[i], smoothedBandQ[i], sr)
         }
         smoothedEqPreampLinear = if (cfg.eqEnabled) targetEqPreampLinear else 1.0f
+        smoothedNightCompMix = if (cfg.eqEnabled && cfg.nightModeCompression) 1.0f else 0.0f
         limiterEnv = 0f
+        nightCompEnv = 0f
         smootherInitialized = true
     }
 
@@ -443,28 +456,44 @@ class SonoraDspProcessor {
         val srChanged = cachedSampleRate != sr
         val qClamped = cfg.eqQFactor.coerceIn(0.6f, 4.5f)
         val qChanged = abs(cachedQ - qClamped) > 0.001f
+        val userPreampClamped = if (cfg.eqPreampDb.isFinite()) {
+            cfg.eqPreampDb.coerceIn(EqualizerCalibration.MIN_PREAMP_DB, EqualizerCalibration.MAX_PREAMP_DB)
+        } else {
+            0f
+        }
+        val preampChanged = !cachedPreampDb.isFinite() || abs(cachedPreampDb - userPreampClamped) > 0.01f
 
         val gainsChanged = srChanged || qChanged || (0 until 15).any { i ->
             val raw = cfg.eqGainsDb.getOrElse(i) { 0f }
-            val g = if (raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
+            val g = if (raw.isFinite()) {
+                raw.coerceIn(EqualizerCalibration.MIN_GAIN_DB, EqualizerCalibration.MAX_GAIN_DB)
+            } else {
+                0f
+            }
             abs(cachedGains[i] - g) > 0.01f
         }
 
-        if (gainsChanged) {
-            for (i in 0 until 15) {
-                val raw = cfg.eqGainsDb.getOrElse(i) { 0f }
-                cachedGains[i] = if (raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
-            }
+        if (gainsChanged || preampChanged) {
+            if (gainsChanged) {
+                for (i in 0 until 15) {
+                    val raw = cfg.eqGainsDb.getOrElse(i) { 0f }
+                    cachedGains[i] = if (raw.isFinite()) {
+                        raw.coerceIn(EqualizerCalibration.MIN_GAIN_DB, EqualizerCalibration.MAX_GAIN_DB)
+                    } else {
+                        0f
+                    }
+                }
 
-            EqualizerCalibration.calibrateBands(
-                targetGainsDb = cachedGains,
-                baseQ = qClamped,
-                sampleRate = sr,
-                outCalibrated = targetCalibratedGains,
-                outBandQ = targetBandQ,
-                coeffScratch = singleBandCoeffScratch,
-                couplingScratch = eqCouplingScratch
-            )
+                EqualizerCalibration.calibrateBands(
+                    targetGainsDb = cachedGains,
+                    baseQ = qClamped,
+                    sampleRate = sr,
+                    outCalibrated = targetCalibratedGains,
+                    outBandQ = targetBandQ,
+                    coeffScratch = singleBandCoeffScratch,
+                    couplingScratch = eqCouplingScratch
+                )
+            }
 
             val autoPreampDb = EqualizerCalibration.computeAutoPreampDb(
                 calibratedGainsDb = targetCalibratedGains,
@@ -473,10 +502,14 @@ class SonoraDspProcessor {
                 coeffScratch = eqCoeffScratch,
                 activeScratch = eqActiveScratch
             )
-            targetEqPreampLinear = if (abs(autoPreampDb) < 0.01f) {
+            val combinedPreampDb = EqualizerCalibration.computeEffectivePreampDb(
+                userPreampDb = userPreampClamped,
+                autoHeadroomDb = autoPreampDb
+            )
+            targetEqPreampLinear = if (abs(combinedPreampDb) < 0.01f) {
                 1.0f
             } else {
-                10.0.pow(autoPreampDb.toDouble() / 20.0).toFloat().coerceIn(0.20f, 1.0f)
+                10.0.pow(combinedPreampDb.toDouble() / 20.0).toFloat().coerceIn(0.06f, 4.0f)
             }
 
             // On sample-rate change, immediately update active coefficients for the new rate
@@ -486,6 +519,7 @@ class SonoraDspProcessor {
                 }
             }
             cachedQ = qClamped
+            cachedPreampDb = userPreampClamped
         }
 
         val clampedBass = cfg.bassBoostStrength.coerceIn(0, 1000)
@@ -527,6 +561,7 @@ class SonoraDspProcessor {
     ) {
         val targetEqWet = if (cfg.eqEnabled) 1f else 0f
         val targetPreamp = if (cfg.eqEnabled) targetEqPreampLinear else 1.0f
+        val targetNightMix = if (cfg.eqEnabled && cfg.nightModeCompression) 1f else 0f
 
         var anyBandActiveOrMoving = false
         for (b in 0 until 15) {
@@ -540,13 +575,21 @@ class SonoraDspProcessor {
         }
 
         val preampNeutral = abs(targetPreamp - 1.0f) < 0.0002f && abs(smoothedEqPreampLinear - 1.0f) < 0.0002f
+        val nightCompInactive = targetNightMix < 0.0002f && smoothedNightCompMix < 0.0002f
 
-        // Bit-exact fast path when EQ is flat/off and Bass Boost is off
-        if (!anyBandActiveOrMoving && preampNeutral && !bassActive) {
+        // Bit-exact fast path when EQ is flat/off, preamp is 0 dB, Night Mode DRC is off, and Bass Boost is off
+        if (!anyBandActiveOrMoving && preampNeutral && nightCompInactive && !bassActive) {
             smoothedEqWet = targetEqWet
             smoothedEqPreampLinear = 1.0f
+            smoothedNightCompMix = 0f
+            nightCompEnv = 0f
             return
         }
+
+        // Smooth Night Mode soft-knee compressor coefficients (10ms attack, 160ms release)
+        val nightAttack = (1.0 - exp(-1.0 / (0.010 * sr.toDouble()))).toFloat().coerceIn(0.001f, 0.25f)
+        val nightRelease = (1.0 - exp(-1.0 / (0.160 * sr.toDouble()))).toFloat().coerceIn(0.00005f, 0.03f)
+        val nightThreshold = 0.125f // ~ -18 dBFS
 
         val subBlockSize = 32
         var blockStart = 0
@@ -584,6 +627,7 @@ class SonoraDspProcessor {
             for (f in blockStart until blockEnd) {
                 smoothedEqWet += alpha * (targetEqWet - smoothedEqWet)
                 smoothedEqPreampLinear += alpha * (targetPreamp - smoothedEqPreampLinear)
+                smoothedNightCompMix += alpha * (targetNightMix - smoothedNightCompMix)
 
                 val lIdx = f * 2
                 val rIdx = lIdx + 1
@@ -622,6 +666,26 @@ class SonoraDspProcessor {
                             eqZ1R[b] = 0.0; eqZ2R[b] = 0.0
                         }
                     }
+                }
+
+                // Smooth Night Mode Dynamic Range Compression (reduces loud peak-to-average swings)
+                if (smoothedNightCompMix > 0.0005f) {
+                    val peak = maxOf(abs(l.toFloat()), abs(r.toFloat()))
+                    val coeff = if (peak > nightCompEnv) nightAttack else nightRelease
+                    nightCompEnv += coeff * (peak - nightCompEnv)
+                    if (nightCompEnv < 1e-6f) nightCompEnv = 0f
+
+                    val compGain = if (nightCompEnv > nightThreshold) {
+                        // Soft-knee ~3.2:1 compression above -18 dBFS
+                        val ratioPow = (nightCompEnv / nightThreshold).toDouble().pow(-0.6875).toFloat()
+                        ratioPow.coerceIn(0.28f, 1.0f)
+                    } else {
+                        1.0f
+                    }
+                    // Gentle +1.8 dB quiet-detail makeup while compressing loud peaks cleanly
+                    val nightScale = (1.0f + smoothedNightCompMix * (compGain * 1.18f - 1.0f)).toDouble()
+                    l *= nightScale
+                    r *= nightScale
                 }
 
                 val eqOnlyWet = smoothedEqWet

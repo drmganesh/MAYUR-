@@ -120,17 +120,21 @@ class SonoraMedia3DspProcessor(
 
         if (encoding == C.ENCODING_PCM_FLOAT) {
             for (i in 0 until neededFloats) {
-                outBuf.putFloat(stereoFloats[i].coerceIn(-1f, 1f))
+                val v = stereoFloats[i]
+                outBuf.putFloat(if (v.isFinite()) v.coerceIn(-1f, 1f) else 0f)
             }
         } else {
             for (i in 0 until neededFloats) {
-                val s = (stereoFloats[i].coerceIn(-1f, 1f) * 32767f).toInt().coerceIn(-32768, 32767)
+                val v = stereoFloats[i]
+                val safe = if (v.isFinite()) v.coerceIn(-1f, 1f) else 0f
+                val s = (safe * 32767f).toInt().coerceIn(-32768, 32767)
                 outBuf.putShort(s.toShort())
             }
         }
         outBuf.flip()
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onFlush() {
         dspProcessor.notifyStreamDiscontinuity()
     }

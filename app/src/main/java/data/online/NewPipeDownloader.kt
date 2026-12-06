@@ -1,11 +1,14 @@
 package data.online
 
 import android.util.Log
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -86,6 +89,16 @@ class NewPipeDownloader(
     val okHttpClient: OkHttpClient = createDefaultClient()
 ) : Downloader() {
 
+    /**
+     * Dedicated streaming client derived from [okHttpClient] so it reuses the exact same
+     * [ConnectionPool], [Dispatcher], and [CookieJar] (warm DNS/TLS/HTTP2 sockets) while
+     * disabling whole-call timeout (`callTimeout = 0`) so long progressive audio streams
+     * are never abruptly aborted mid-track.
+     */
+    val mediaStreamingClient: OkHttpClient by lazy {
+        createMediaStreamingClient(okHttpClient)
+    }
+
     companion object {
         private const val TAG = "NewPipeDownloader"
 
@@ -93,13 +106,32 @@ class NewPipeDownloader(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         fun createDefaultClient(): OkHttpClient {
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 12
+            }
             return OkHttpClient.Builder()
-                .connectionPool(okhttp3.ConnectionPool(6, 3, TimeUnit.MINUTES))
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .cookieJar(SessionCookieJar())
-                .connectTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(25, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        fun createMediaStreamingClient(baseClient: OkHttpClient = createDefaultClient()): OkHttpClient {
+            return baseClient.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                // Critical for progressive/range audio streaming: never cap total open stream duration
+                .callTimeout(0, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)

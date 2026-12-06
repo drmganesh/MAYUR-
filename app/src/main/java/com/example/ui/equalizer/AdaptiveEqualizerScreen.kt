@@ -99,6 +99,7 @@ fun AdaptiveEqualizerScreen(
 
     val settings by viewModel.equalizerSettings.collectAsState()
     val responseCurve by viewModel.equalizerResponseCurve.collectAsState()
+    val autoHeadroomDb by viewModel.equalizerAutoHeadroomDb.collectAsState()
     val customPresets by viewModel.customEqPresets.collectAsState()
     val spatialConfig by viewModel.spatialConfig.collectAsState()
     val playbackSpeed by viewModel.playbackSpeed.collectAsState()
@@ -113,13 +114,17 @@ fun AdaptiveEqualizerScreen(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
 
-    val bassAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour) {
-        val eff = settings.getEffectiveGains()
-        ((eff[0] + eff[1]) / 2f).coerceIn(-12f, 12f)
+    val hasCustomCurve = remember(settings.customBands, settings.customPreampDb) {
+        settings.customBands.any { kotlin.math.abs(it) >= 0.05f } || kotlin.math.abs(settings.customPreampDb) >= 0.05f
     }
-    val trebleAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour) {
+
+    val bassAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour, settings.selectedProfileId) {
         val eff = settings.getEffectiveGains()
-        ((eff[13] + eff[14]) / 2f).coerceIn(-12f, 12f)
+        ((eff[0] + eff[1]) / 2f).coerceIn(-15f, 15f)
+    }
+    val trebleAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour, settings.selectedProfileId) {
+        val eff = settings.getEffectiveGains()
+        ((eff[13] + eff[14]) / 2f).coerceIn(-15f, 15f)
     }
     var bassShelf by remember(bassAvg) { mutableFloatStateOf(bassAvg) }
     var trebleShelf by remember(trebleAvg) { mutableFloatStateOf(trebleAvg) }
@@ -204,7 +209,7 @@ fun AdaptiveEqualizerScreen(
                 IconButton(
                     onClick = {
                         performHaptic(HapticFeedbackType.TextHandleMove)
-                        viewModel.resetEqualizerToNeutral()
+                        viewModel.resetEqualizerToFlat()
                     },
                     enabled = isEnabled,
                     modifier = Modifier.size(48.dp).testTag("eq_reset_button")
@@ -328,6 +333,18 @@ fun AdaptiveEqualizerScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 3b. 16 Professional Audio Presets + Custom Recall
+            AudioPresetSelector(
+                selectedProfileId = settings.selectedProfileId,
+                isEnabled = isEnabled,
+                hasCustomCurve = hasCustomCurve,
+                onSelectPreset = { viewModel.selectEqualizerSoundProfile(it) },
+                onSelectCustom = { viewModel.restoreCustomEqualizer() },
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Spacer(modifier = Modifier.height(16.dp))
 
             // 4. Mode-Dependent Controls
@@ -382,7 +399,7 @@ fun AdaptiveEqualizerScreen(
                                     viewModel.setEqualizerBandGain(index, gainDb)
                                 },
                                 onResetAllBands = {
-                                    viewModel.resetEqualizerToNeutral()
+                                    viewModel.resetEqualizerToFlat()
                                 }
                             )
 
@@ -533,7 +550,7 @@ fun AdaptiveEqualizerScreen(
                         label = "Bass Shelf (25–100 Hz)",
                         valueText = "${if (bassShelf > 0) "+" else ""}${String.format("%.1f", bassShelf)} dB",
                         value = bassShelf,
-                        valueRange = -12f..12f,
+                        valueRange = -15f..15f,
                         enabled = isEnabled,
                         colors = colors,
                         onValueChange = {
@@ -547,7 +564,7 @@ fun AdaptiveEqualizerScreen(
                         label = "Treble Shelf (6.3–16 kHz)",
                         valueText = "${if (trebleShelf > 0) "+" else ""}${String.format("%.1f", trebleShelf)} dB",
                         value = trebleShelf,
-                        valueRange = -12f..12f,
+                        valueRange = -15f..15f,
                         enabled = isEnabled,
                         colors = colors,
                         onValueChange = {
@@ -591,7 +608,17 @@ fun AdaptiveEqualizerScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 7. Volume Boost Preamp Slider
+            // 7. Bipolar Preamp & Automatic Anti-Clipping Headroom
+            PreampControlCard(
+                preampDb = settings.preampDb,
+                autoHeadroomDb = autoHeadroomDb,
+                isEnabled = isEnabled,
+                onPreampChanged = { viewModel.setEqualizerPreampDb(it) }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 8. Volume Boost Output Makeup Slider
             VolumeBoostSlider(
                 boostDb = settings.volumeBoostDb,
                 isEnabled = isEnabled,

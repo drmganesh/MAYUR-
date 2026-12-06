@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v1.4.8)"
+        description: "Release tag (e.g. v1.4.9)"
         required: true
-        default: "v1.4.8"
+        default: "v1.4.9"
         type: string
       release_name:
         description: "Release title (optional)"
         required: false
-        default: "MAYUR v1.4.8 — Cinematic Movie Poster Backdrop & Ultra-Smooth Scrolling"
+        default: "MAYUR v1.4.9 — Upgraded 15-Band Equalizer, Audio Presets & Lag-Free Online Streaming"
         type: string
       draft:
         description: "Create as a Draft release"

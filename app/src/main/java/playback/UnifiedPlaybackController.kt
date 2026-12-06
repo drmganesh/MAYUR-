@@ -14,9 +14,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
@@ -40,6 +42,11 @@ class UnifiedPlaybackController(
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var resolveJob: Job? = null
     private var preloadJob: Job? = null
+    private var networkRecoveryJob: Job? = null
+
+    @Volatile
+    var isWaitingForNetworkRecovery: Boolean = false
+        private set
 
     @Volatile
     private var resolvingContentUrl: String? = null
@@ -182,6 +189,9 @@ class UnifiedPlaybackController(
         val generation = activePlaybackGeneration.incrementAndGet()
         resolveJob?.cancel()
         resolveJob = null
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = null
+        isWaitingForNetworkRecovery = false
         preloadGeneration.incrementAndGet()
         preloadJob?.cancel()
         preloadJob = null
@@ -381,6 +391,7 @@ class UnifiedPlaybackController(
         if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) return
 
         _currentResolvedStream.value = resolved
+        val extractedSampleRate = resolved.selectedStream.sampleRateHz.coerceAtLeast(0)
         val enrichedSong = song.copy(
             title = resolved.title.ifBlank { song.title },
             artist = resolved.artist.ifBlank { song.artist },
@@ -389,10 +400,11 @@ class UnifiedPlaybackController(
             uploaderUrl = resolved.artistUrl ?: song.uploaderUrl,
             mimeType = resolved.selectedStream.mimeType,
             bitrateKbps = resolved.selectedStream.averageBitrateKbps,
+            sampleRateHz = extractedSampleRate,
             streamCodec = resolved.selectedStream.codec,
             streamQualityLabel = resolved.selectedStream.qualityLabel,
             isBitrateKnown = resolved.selectedStream.averageBitrateKbps > 0,
-            isSampleRateKnown = false
+            isSampleRateKnown = extractedSampleRate > 0
         )
 
         audioEngine.prepareAndPlayOnlineStream(
@@ -402,8 +414,19 @@ class UnifiedPlaybackController(
                 if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) {
                     return@prepareAndPlayOnlineStream
                 }
+                isWaitingForNetworkRecovery = false
+                val realSampleRate = audioEngine.onlineDecodedSampleRateHz.takeIf { it > 0 }
+                    ?: enrichedSong.sampleRateHz
+                val realBitrate = enrichedSong.bitrateKbps.takeIf { it > 0 }
+                    ?: audioEngine.onlineDecodedBitrateKbps
+                val finalSong = enrichedSong.copy(
+                    sampleRateHz = realSampleRate,
+                    isSampleRateKnown = realSampleRate > 0,
+                    bitrateKbps = realBitrate,
+                    isBitrateKnown = realBitrate > 0
+                )
                 onStageChanged(OnlinePlaybackStage.PLAYING, OnlinePlaybackStage.PLAYING.defaultMessage)
-                onPrepared(enrichedSong, resolved, dur.coerceAtLeast(enrichedSong.durationMs))
+                onPrepared(finalSong, resolved, dur.coerceAtLeast(finalSong.durationMs))
             },
             onCompletion = {
                 if (generation != activePlaybackGeneration.get()) return@prepareAndPlayOnlineStream
@@ -413,13 +436,38 @@ class UnifiedPlaybackController(
                 if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) {
                     return@prepareAndPlayOnlineStream
                 }
+                val errorKind = audioEngine.lastOnlineErrorKind
+                val isTransientNetworkError = errorKind == OnlinePlaybackErrorKind.TRANSIENT_NETWORK ||
+                    !onlineRepository.connectivityMonitor.isCurrentlyOnline()
+                val isExpired = mayBeExpiredStream || errorKind == OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN
+                val isUnsupportedFormat = errorKind == OnlinePlaybackErrorKind.UNSUPPORTED_FORMAT
+                val lastPos = audioEngine.currentPosition.coerceAtLeast(resumePositionMs)
+
+                if (isTransientNetworkError && !isExpired && retriesRemaining > 0) {
+                    scheduleNetworkRecovery(
+                        generation = generation,
+                        song = enrichedSong,
+                        resolved = resolved,
+                        qualityPreference = qualityPreference,
+                        manualStreamId = manualStreamId,
+                        resumePositionMs = lastPos,
+                        retriesRemaining = retriesRemaining - 1,
+                        failedStreamIds = failedStreamIds,
+                        onStageChanged = onStageChanged,
+                        onPrepared = onPrepared,
+                        onCompletion = onCompletion,
+                        onError = onError,
+                        onAutoTransitionToNext = onAutoTransitionToNext
+                    )
+                    return@prepareAndPlayOnlineStream
+                }
+
                 failedStreamIds.add(resolved.selectedStream.id)
                 val hasAlternateFormat = resolved.availableStreams.any { it.id !in failedStreamIds }
-                val shouldTryAlternateCachedFormat = !mayBeExpiredStream &&
-                    hasAlternateFormat &&
-                    retriesRemaining > 0 &&
-                    manualStreamId == null
-                val shouldReExtract = mayBeExpiredStream && retriesRemaining > 0
+                val shouldTryAlternateCachedFormat = !isExpired &&
+                    (hasAlternateFormat && (isUnsupportedFormat || manualStreamId == null)) &&
+                    retriesRemaining > 0
+                val shouldReExtract = isExpired && retriesRemaining > 0
 
                 if (shouldTryAlternateCachedFormat || shouldReExtract) {
                     if (shouldReExtract) {
@@ -434,7 +482,6 @@ class UnifiedPlaybackController(
                             OnlinePlaybackStage.PREPARING_PLAYER.defaultMessage
                         )
                     }
-                    val lastPos = audioEngine.currentPosition.coerceAtLeast(resumePositionMs)
                     resolveAndStartOnlineStream(
                         generation = generation,
                         song = enrichedSong,
@@ -452,10 +499,18 @@ class UnifiedPlaybackController(
                     )
                 } else {
                     onStageChanged(OnlinePlaybackStage.FAILED, OnlinePlaybackStage.FAILED.defaultMessage)
-                    onError(
-                        errMsg,
-                        if (mayBeExpiredStream) OnlineErrorKind.STREAM_EXPIRED else OnlineErrorKind.EXTRACTION_FAILED
-                    )
+                    val mappedKind = when {
+                        isExpired -> OnlineErrorKind.STREAM_EXPIRED
+                        isTransientNetworkError -> {
+                            if (!onlineRepository.connectivityMonitor.isCurrentlyOnline()) {
+                                OnlineErrorKind.OFFLINE
+                            } else {
+                                OnlineErrorKind.TIMEOUT
+                            }
+                        }
+                        else -> OnlineErrorKind.EXTRACTION_FAILED
+                    }
+                    onError(errMsg, mappedKind)
                 }
             },
             onAutoTransitionToNext = { mediaId ->
@@ -475,6 +530,107 @@ class UnifiedPlaybackController(
         )
     }
 
+    /**
+     * Bounded, generation-guarded network recovery for active online playback:
+     * - If offline, waits cleanly for [NetworkConnectivityMonitor.isOnline] to become true before resuming
+     *   at [resumePositionMs], refreshing the URL automatically if it expired while disconnected.
+     * - If online (transient socket/5xx hiccup), applies a brief cooldown before re-preparing at [resumePositionMs].
+     * - Immediately cancels on any user track switch or explicit stop (zero background loops).
+     */
+    private fun scheduleNetworkRecovery(
+        generation: Long,
+        song: Song,
+        resolved: ResolvedOnlineStreamResult,
+        qualityPreference: AudioQualityPreference,
+        manualStreamId: String?,
+        resumePositionMs: Long,
+        retriesRemaining: Int,
+        failedStreamIds: MutableSet<String>,
+        onStageChanged: (OnlinePlaybackStage, String) -> Unit,
+        onPrepared: (updatedSong: Song, resolved: ResolvedOnlineStreamResult?, durationMs: Long) -> Unit,
+        onCompletion: () -> Unit,
+        onError: (String, OnlineErrorKind?) -> Unit,
+        onAutoTransitionToNext: ((resolvedNext: ResolvedOnlineStreamResult) -> Unit)?
+    ) {
+        networkRecoveryJob?.cancel()
+        isWaitingForNetworkRecovery = true
+        val offlineNow = !onlineRepository.connectivityMonitor.isCurrentlyOnline()
+        onStageChanged(
+            OnlinePlaybackStage.BUFFERING_AUDIO,
+            if (offlineNow) "Waiting for network connection..." else "Reconnecting audio stream..."
+        )
+        networkRecoveryJob = scope.launch {
+            try {
+                if (offlineNow) {
+                    onlineRepository.connectivityMonitor.isOnline.first { it }
+                    delay(250L) // Brief settle window after network interface comes up
+                } else {
+                    delay(650L)
+                }
+                if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) {
+                    return@launch
+                }
+                isWaitingForNetworkRecovery = false
+                if (resolved.isExpired()) {
+                    onlineRepository.invalidateStreamCache(resolved.contentUrl)
+                    onStageChanged(
+                        OnlinePlaybackStage.RESOLVING_STREAM,
+                        OnlinePlaybackStage.RESOLVING_STREAM.defaultMessage
+                    )
+                    resolveAndStartOnlineStream(
+                        generation = generation,
+                        song = song,
+                        qualityPreference = qualityPreference,
+                        manualStreamId = manualStreamId,
+                        resumePositionMs = resumePositionMs,
+                        retriesRemaining = retriesRemaining,
+                        forceRefresh = true,
+                        failedStreamIds = failedStreamIds,
+                        onStageChanged = onStageChanged,
+                        onPrepared = onPrepared,
+                        onCompletion = onCompletion,
+                        onError = onError,
+                        onAutoTransitionToNext = onAutoTransitionToNext
+                    )
+                } else {
+                    onStageChanged(
+                        OnlinePlaybackStage.BUFFERING_AUDIO,
+                        OnlinePlaybackStage.BUFFERING_AUDIO.defaultMessage
+                    )
+                    startResolvedOnlineStream(
+                        generation = generation,
+                        song = song,
+                        resolved = resolved,
+                        qualityPreference = qualityPreference,
+                        manualStreamId = manualStreamId,
+                        resumePositionMs = resumePositionMs,
+                        retriesRemaining = retriesRemaining,
+                        failedStreamIds = failedStreamIds,
+                        onStageChanged = onStageChanged,
+                        onPrepared = onPrepared,
+                        onCompletion = onCompletion,
+                        onError = onError,
+                        onAutoTransitionToNext = onAutoTransitionToNext
+                    )
+                }
+            } catch (ce: CancellationException) {
+                isWaitingForNetworkRecovery = false
+                throw ce
+            } catch (t: Throwable) {
+                isWaitingForNetworkRecovery = false
+                if (generation == activePlaybackGeneration.get() && activeTargetContentUrl == resolved.contentUrl) {
+                    onStageChanged(OnlinePlaybackStage.FAILED, OnlinePlaybackStage.FAILED.defaultMessage)
+                    val netKind = if (!onlineRepository.connectivityMonitor.isCurrentlyOnline()) {
+                        OnlineErrorKind.OFFLINE
+                    } else {
+                        OnlineErrorKind.TIMEOUT
+                    }
+                    onError(t.message ?: "Network connection interrupted while streaming.", netKind)
+                }
+            }
+        }
+    }
+
     fun cancelPendingResolution() {
         activePlaybackGeneration.incrementAndGet()
         preloadGeneration.incrementAndGet()
@@ -484,8 +640,11 @@ class UnifiedPlaybackController(
         activeTargetContentUrl = null
         preloadedNextTrack = null
         stagedNextResolved = null
+        isWaitingForNetworkRecovery = false
         resolveJob?.cancel()
         resolveJob = null
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = null
         preloadJob?.cancel()
         preloadJob = null
         audioEngine.clearStagedNextOnlineStream()

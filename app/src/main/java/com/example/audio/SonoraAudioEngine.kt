@@ -83,6 +83,12 @@ class SonoraAudioEngine(private val context: Context) {
                 _playbackStage.value = stage
                 _statusMessage.value = msg
             }
+        },
+        onAudioSessionIdChanged = { newSessionId ->
+            if (usingOnlinePlayer && newSessionId != 0) {
+                currentSessionId = newSessionId
+                adaptiveEqualizer.attachToAudioSession(newSessionId, softwareDspHandled = true)
+            }
         }
     )
 
@@ -102,6 +108,24 @@ class SonoraAudioEngine(private val context: Context) {
 
     val bufferedPositionMs: Long
         get() = if (usingOnlinePlayer) onlinePlaybackHandler.cachedBufferedPositionMs else 0L
+
+    val lastOnlineErrorKind: playback.OnlinePlaybackErrorKind?
+        get() = if (usingOnlinePlayer) onlinePlaybackHandler.lastErrorKind else null
+
+    val onlineDecodedSampleRateHz: Int
+        get() = if (usingOnlinePlayer) onlinePlaybackHandler.decodedSampleRateHz else 0
+
+    val onlineDecodedChannelCount: Int
+        get() = if (usingOnlinePlayer) onlinePlaybackHandler.decodedChannelCount else 0
+
+    val onlineDecodedBitrateKbps: Int
+        get() = if (usingOnlinePlayer) onlinePlaybackHandler.decodedBitrateKbps else 0
+
+    val onlineDecodedCodec: String
+        get() = if (usingOnlinePlayer) onlinePlaybackHandler.decodedCodec else ""
+
+    val activeOnlineBufferProfile: playback.OnlineAudioBufferProfile?
+        get() = onlinePlaybackHandler.activeBufferProfile
 
     @Volatile
     private var lastRealTelemetryMs: Long = 0L
@@ -225,6 +249,9 @@ class SonoraAudioEngine(private val context: Context) {
     private var eqObserverJob: Job? = null
 
     init {
+        dspProcessor.onSampleRateConfigured = { sr ->
+            adaptiveEqualizer.updateSampleRate(sr)
+        }
         setupAudioDeviceDetection()
         observeEqualizerChanges()
         pushDspSnapshot()
@@ -251,6 +278,8 @@ class SonoraAudioEngine(private val context: Context) {
                 eqEnabled = eqSettings.isEnabled,
                 eqGainsDb = eqSettings.getEffectiveGains(),
                 eqQFactor = eqSettings.macroProfile.qFactor,
+                eqPreampDb = if (eqSettings.isEnabled) eqSettings.preampDb else 0f,
+                nightModeCompression = eqSettings.isEnabled && eqSettings.nightModeCompression,
                 volumeBoostDb = totalBoostDb,
                 bassBoostStrength = bassBoostStrength,
                 virtualizerStrength = virtualizerStrength,

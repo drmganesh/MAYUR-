@@ -6,11 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -20,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,7 +34,140 @@ import com.example.ui.theme.PlusJakartaFontFamily
 import ui.theme.LocalEditorialColors
 
 /**
- * Sound Profile Selector — SONORA AESTHETIC UI.
+ * Professional 15-Band Audio Presets Selector — MAYUR EDITORIAL UI.
+ * Displays all 16 tuned audio presets plus quick recall for the preserved Custom curve.
+ */
+@Composable
+fun AudioPresetSelector(
+    selectedProfileId: String,
+    isEnabled: Boolean,
+    hasCustomCurve: Boolean,
+    onSelectPreset: (String) -> Unit,
+    onSelectCustom: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val colors = LocalEditorialColors.current
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "AUDIO PRESETS",
+                fontFamily = PlusJakartaFontFamily,
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+
+            Text(
+                text = EqualizerPresets.resolveDisplayName(selectedProfileId),
+                fontFamily = OutfitFontFamily,
+                color = if (isEnabled) colors.accentStrong else colors.textMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("eq_active_preset_label")
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("eq_audio_presets_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hasCustomCurve || selectedProfileId == EqualizerPresets.CUSTOM_PRESET_ID) {
+                item(key = EqualizerPresets.CUSTOM_PRESET_ID) {
+                    val isSelected = selectedProfileId == EqualizerPresets.CUSTOM_PRESET_ID
+                    PresetChip(
+                        label = "Custom",
+                        isSelected = isSelected,
+                        isEnabled = isEnabled,
+                        testTag = "eq_preset_custom",
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            onSelectCustom()
+                        }
+                    )
+                }
+            }
+
+            items(
+                items = EqualizerPresets.AUDIO_PRESETS,
+                key = { it.id }
+            ) { preset ->
+                val isSelected = preset.id == selectedProfileId ||
+                    (preset.id == EqualizerPresets.FLAT_PRESET_ID && selectedProfileId == "balanced")
+                PresetChip(
+                    label = preset.name,
+                    isSelected = isSelected,
+                    isEnabled = isEnabled,
+                    testTag = "eq_preset_${preset.id}",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onSelectPreset(preset.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetChip(
+    label: String,
+    isSelected: Boolean,
+    isEnabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalEditorialColors.current
+    val activeBg = if (isSelected && isEnabled) colors.accentPill else colors.surface
+    val activeBorder = if (isSelected && isEnabled) colors.accentStrong else colors.cardBorder
+    val textColor = when {
+        isSelected && isEnabled -> colors.onAccentPill
+        isEnabled -> colors.textPrimary
+        else -> colors.textMuted
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = activeBg,
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, activeBorder, RoundedCornerShape(16.dp))
+            .clickable(enabled = isEnabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                fontFamily = PlusJakartaFontFamily,
+                color = textColor,
+                fontSize = 12.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
+}
+
+/**
+ * Sound Profile Selector — SONORA AESTHETIC UI (Dynamic Pad tonal presets).
  */
 @Composable
 fun SoundProfileSelector(
@@ -59,9 +197,8 @@ fun SoundProfileSelector(
                 letterSpacing = 1.sp
             )
 
-            val activeProfile = EqualizerPresets.getById(selectedProfileId)
             Text(
-                text = if (selectedProfileId == "custom" || selectedProfileId.startsWith("user_")) "Custom Tuning" else activeProfile.name,
+                text = EqualizerPresets.resolveDisplayName(selectedProfileId),
                 fontFamily = OutfitFontFamily,
                 color = if (isEnabled) colors.accentStrong else colors.textMuted,
                 fontSize = 12.sp,
@@ -80,38 +217,16 @@ fun SoundProfileSelector(
         ) {
             EqualizerPresets.PROFILES.forEach { profile ->
                 val isSelected = profile.id == selectedProfileId
-                val activeBg = if (isSelected && isEnabled) colors.accentPill else colors.surface
-                val activeBorder = if (isSelected && isEnabled) colors.accentStrong else colors.cardBorder
-                val textColor = when {
-                    isSelected && isEnabled -> colors.onAccentPill
-                    isEnabled -> colors.textPrimary
-                    else -> colors.textMuted
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = activeBg,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, activeBorder, RoundedCornerShape(16.dp))
-                        .clickable(enabled = isEnabled) {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onSelectProfile(profile.id)
-                        }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = profile.name,
-                            fontFamily = PlusJakartaFontFamily,
-                            color = textColor,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        )
+                PresetChip(
+                    label = profile.name,
+                    isSelected = isSelected,
+                    isEnabled = isEnabled,
+                    testTag = "eq_sound_profile_${profile.id}",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onSelectProfile(profile.id)
                     }
-                }
+                )
             }
         }
     }

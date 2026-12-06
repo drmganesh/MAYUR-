@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sonora.musica"
     minSdk = 26
     targetSdk = 36
-    versionCode = 15
-    versionName = "1.4.8"
+    versionCode = 16
+    versionName = "1.4.9"
 
     val trustedReleaseCert = (System.getenv("MAYUR_RELEASE_CERT_SHA256") ?: "")
       .trim()

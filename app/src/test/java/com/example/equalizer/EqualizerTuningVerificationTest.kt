@@ -467,8 +467,9 @@ class EqualizerTuningVerificationTest {
         // Reset back to flat neutral and confirm persistence
         engine.resetToNeutral()
         val restoredFlat = prefs.loadSettings()
-        assertEquals("balanced", restoredFlat.selectedProfileId)
+        assertEquals(EqualizerPresets.FLAT_PRESET_ID, restoredFlat.selectedProfileId)
         assertEquals(0f, restoredFlat.volumeBoostDb, 0.001f)
+        assertEquals(0f, restoredFlat.preampDb, 0.001f)
         assertTrue(restoredFlat.manualBands.all { abs(it) < 0.001f })
         assertTrue(engine.frequencyResponseCurve.value.all { abs(it) < 0.001f })
     }

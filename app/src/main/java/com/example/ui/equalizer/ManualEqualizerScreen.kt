@@ -114,7 +114,7 @@ fun ManualEqualizerScreen(
                     .height(48.dp)
                     .testTag("eq_zero_all_button")
             ) {
-                Text("Zero All", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("Reset to Flat", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -162,7 +162,7 @@ private fun SingleBandVerticalSlider(
     val zeroLineColor = colors.textMuted.copy(alpha = 0.45f)
 
     val animatedGain by animateFloatAsState(
-        targetValue = gainDb.coerceIn(-12f, 12f),
+        targetValue = gainDb.coerceIn(-15f, 15f),
         animationSpec = if (motionState.animationsEnabled) {
             spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
         } else {
@@ -207,8 +207,8 @@ private fun SingleBandVerticalSlider(
                     detectTapGestures(
                         onTap = { offset ->
                             val fraction = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            val newGain = (fraction * 24f - 12f)
-                            val rounded = (Math.round(newGain * 2f) / 2f).coerceIn(-12f, 12f)
+                            val newGain = (fraction * 30f - 15f)
+                            val rounded = (Math.round(newGain * 2f) / 2f).coerceIn(-15f, 15f)
                             performHaptic(HapticFeedbackType.TextHandleMove)
                             lastHapticIntStep = rounded.roundToInt()
                             onGainChanged(rounded)
@@ -226,8 +226,8 @@ private fun SingleBandVerticalSlider(
                         onDragStart = { offset ->
                             performHaptic(HapticFeedbackType.TextHandleMove)
                             val fraction = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            val newGain = (fraction * 24f - 12f)
-                            val rounded = (Math.round(newGain * 2f) / 2f).coerceIn(-12f, 12f)
+                            val newGain = (fraction * 30f - 15f)
+                            val rounded = (Math.round(newGain * 2f) / 2f).coerceIn(-15f, 15f)
                             lastHapticIntStep = rounded.roundToInt()
                             onGainChanged(rounded)
                         },
@@ -235,8 +235,8 @@ private fun SingleBandVerticalSlider(
                             change.consume()
                             val offset = change.position
                             val fraction = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            val newGain = (fraction * 24f - 12f)
-                            val snapped = if (kotlin.math.abs(newGain) < 0.35f) 0f else (Math.round(newGain * 2f) / 2f).coerceIn(-12f, 12f)
+                            val newGain = (fraction * 30f - 15f)
+                            val snapped = if (kotlin.math.abs(newGain) < 0.35f) 0f else (Math.round(newGain * 2f) / 2f).coerceIn(-15f, 15f)
                             val intStep = snapped.roundToInt()
                             if (intStep != lastHapticIntStep) {
                                 lastHapticIntStep = intStep
@@ -251,7 +251,7 @@ private fun SingleBandVerticalSlider(
                 val widthPx = size.width
                 val heightPx = size.height
                 val centerY = heightPx / 2f
-                val clampedGain = animatedGain.coerceIn(-12f, 12f)
+                val clampedGain = animatedGain.coerceIn(-15f, 15f)
 
                 drawLine(
                     color = zeroLineColor,
@@ -269,7 +269,7 @@ private fun SingleBandVerticalSlider(
                     cap = StrokeCap.Round
                 )
 
-                val gainFraction = (clampedGain + 12f) / 24f
+                val gainFraction = (clampedGain + 15f) / 30f
                 val thumbY = (1f - gainFraction) * (heightPx - 32.dp.toPx()) + 16.dp.toPx()
 
                 if (clampedGain != 0f && isEnabled) {

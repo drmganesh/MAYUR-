@@ -496,6 +496,55 @@ class OnlineStreamResolver(
         kioskContinuationCache.evictAll()
     }
 
+    internal fun isPlayableAudioOption(option: OnlineAudioStreamOption): Boolean {
+        val url = option.url.trim()
+        return url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+    }
+
+    internal fun isIncompatibleSurroundCodec(option: OnlineAudioStreamOption): Boolean {
+        val c = "${option.codec}|${option.mimeType}|${option.formatName}".lowercase()
+        return c.contains("ec-3") ||
+            c.contains("ac-3") ||
+            c.contains("ac-4") ||
+            c.contains("dtsc") ||
+            c.contains("dtsh") ||
+            c.contains("dtse") ||
+            c.contains("dtsl") ||
+            c.contains("mlpa")
+    }
+
+    internal fun codecQualityRank(option: OnlineAudioStreamOption): Int {
+        if (option.isLossless) return 6
+        val c = "${option.codec}|${option.mimeType}|${option.formatName}".lowercase()
+        return when {
+            c.contains("opus") -> 5
+            c.contains("mp4a.40.2") || c.contains("aac") || c.contains("m4a") -> {
+                if (c.contains("mp4a.40.5") || c.contains("mp4a.40.29")) 1 else 4
+            }
+            c.contains("vorbis") -> 3
+            c.contains("mp3") || c.contains("mpeg") -> 2
+            else -> 0
+        }
+    }
+
+    /**
+     * Perceptual quality score used ONLY for tie-breaking and ranking genuine audio options.
+     * Opus achieves higher perceptual fidelity per kbps than legacy lossy codecs; genuine lossless
+     * ranks above lossy formats. Never modifies or inflates reported bitrate metadata.
+     */
+    internal fun effectiveQualityScore(option: OnlineAudioStreamOption): Int {
+        if (option.isLossless) return 10_000 + option.averageBitrateKbps.coerceAtLeast(0)
+        val br = option.averageBitrateKbps.coerceAtLeast(0)
+        if (br == 0) return codecQualityRank(option)
+        val codecBonus = when (codecQualityRank(option)) {
+            5 -> (br * 15) / 100 // Opus perceptual efficiency (~15% headroom over AAC-LC at equal kbps)
+            4 -> (br * 5) / 100  // AAC-LC
+            3 -> (br * 3) / 100  // Vorbis
+            else -> 0
+        }
+        return br + codecBonus
+    }
+
     fun selectBestAudioStream(
         options: List<OnlineAudioStreamOption>,
         preference: AudioQualityPreference,
@@ -505,10 +554,12 @@ class OnlineStreamResolver(
     ): OnlineAudioStreamOption? {
         if (options.isEmpty()) return null
 
+        val validUrls = options.filter(::isPlayableAudioOption).ifEmpty { options }
+
         val nonExcluded = if (excludedStreamIds.isNotEmpty()) {
-            options.filterNot { it.id in excludedStreamIds }.ifEmpty { options }
+            validUrls.filterNot { it.id in excludedStreamIds }.ifEmpty { validUrls }
         } else {
-            options
+            validUrls
         }
 
         if (!manualStreamId.isNullOrBlank()) {
@@ -516,30 +567,40 @@ class OnlineStreamResolver(
         }
 
         val audioOnly = nonExcluded.filter { it.isAudioOnly }
-        val pool = if (audioOnly.isNotEmpty()) audioOnly else nonExcluded
+        val basePool = if (audioOnly.isNotEmpty()) audioOnly else nonExcluded
 
-        val progressivePreferred = pool.filter {
+        // Prefer Android-native stereo codecs over exotic Dolby/DTS surround formats when available
+        val compatiblePool = basePool.filterNot(::isIncompatibleSurroundCodec).ifEmpty { basePool }
+
+        val progressivePreferred = compatiblePool.filter {
             it.deliveryType == StreamDeliveryType.PROGRESSIVE_HTTP ||
                 it.deliveryType == StreamDeliveryType.DASH ||
                 it.deliveryType == StreamDeliveryType.HLS
-        }.ifEmpty { pool }
+        }.ifEmpty { compatiblePool }
 
         return when (preference) {
             AudioQualityPreference.HIGHEST -> {
                 progressivePreferred.maxWithOrNull(
                     compareBy<OnlineAudioStreamOption> { it.isAudioOnly }
+                        .thenBy { it.isLossless }
+                        .thenBy { effectiveQualityScore(it) }
                         .thenBy { it.averageBitrateKbps }
+                        .thenBy { it.sampleRateHz }
                         .thenBy { it.deliveryType == StreamDeliveryType.PROGRESSIVE_HTTP }
-                        .thenBy { it.codec.contains("opus", ignoreCase = true) }
+                        .thenBy { codecQualityRank(it) }
                 )
             }
 
             AudioQualityPreference.DATA_SAVER -> {
                 val withBitrate = progressivePreferred.filter { it.averageBitrateKbps > 0 }
                 if (withBitrate.isNotEmpty()) {
-                    withBitrate.filter { it.averageBitrateKbps >= 48 }
-                        .minByOrNull { it.averageBitrateKbps }
-                        ?: withBitrate.minByOrNull { it.averageBitrateKbps }
+                    val audibleFloor = withBitrate.filter { it.averageBitrateKbps >= 48 }
+                    val candidates = audibleFloor.ifEmpty { withBitrate }
+                    candidates.minWithOrNull(
+                        compareBy<OnlineAudioStreamOption> { it.averageBitrateKbps }
+                            .thenByDescending { codecQualityRank(it) }
+                            .thenByDescending { it.deliveryType == StreamDeliveryType.PROGRESSIVE_HTTP }
+                    )
                 } else {
                     progressivePreferred.lastOrNull()
                 }
@@ -550,12 +611,19 @@ class OnlineStreamResolver(
                 if (withBitrate.isEmpty()) {
                     progressivePreferred.firstOrNull()
                 } else if (isMeteredConnection) {
-                    withBitrate.minByOrNull { kotlin.math.abs(it.averageBitrateKbps - 128) }
+                    withBitrate.minWithOrNull(
+                        compareBy<OnlineAudioStreamOption> { kotlin.math.abs(it.averageBitrateKbps - 128) }
+                            .thenByDescending { it.deliveryType == StreamDeliveryType.PROGRESSIVE_HTTP }
+                            .thenByDescending { codecQualityRank(it) }
+                    )
                 } else {
                     withBitrate.maxWithOrNull(
                         compareBy<OnlineAudioStreamOption> { it.deliveryType == StreamDeliveryType.PROGRESSIVE_HTTP }
+                            .thenBy { it.isLossless }
+                            .thenBy { effectiveQualityScore(it) }
                             .thenBy { it.averageBitrateKbps }
-                            .thenBy { it.codec.contains("opus", ignoreCase = true) }
+                            .thenBy { it.sampleRateHz }
+                            .thenBy { codecQualityRank(it) }
                     )
                 }
             }
@@ -851,11 +919,14 @@ class OnlineStreamResolver(
 
         coroutineContext.ensureActive()
 
-        // Recover YouTube / YT Music playback when VISIONOS triggers IP anti-bot verification or fails playability
+        // Recover YouTube / YT Music playback when primary extraction triggers anti-bot, fails playability,
+        // or encounters a client-specific transport/server error while online
         val recoverableFailure = primaryFailure
-        val shouldTryYoutubeFallbacks = isYouTube && (
+        val shouldTryYoutubeFallbacks = isYouTube && connectivityMonitor.isCurrentlyOnline() && (
             recoverableFailure is SignInConfirmNotBotException ||
                 recoverableFailure is ExtractionException ||
+                recoverableFailure is HttpTransportException ||
+                recoverableFailure is java.io.IOException ||
                 recoverableFailure?.message?.contains("a bot", ignoreCase = true) == true ||
                 recoverableFailure?.message?.contains("LOGIN_REQUIRED", ignoreCase = true) == true
             )

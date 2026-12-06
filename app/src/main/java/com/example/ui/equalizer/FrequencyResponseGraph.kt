@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +45,9 @@ fun FrequencyResponseGraph(
     val strokeColor = if (isEnabled) colors.accentStrong else colors.textMuted.copy(alpha = 0.5f)
     val glowColor = if (isEnabled) colors.accentStrong else colors.textMuted
     val gridColor = colors.textMuted
+    val curvePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val dashedEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
 
     Column(
         modifier = modifier
@@ -67,7 +71,7 @@ fun FrequencyResponseGraph(
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = "20 Hz – 20 kHz • ±12 dB",
+                text = "20 Hz – 20 kHz • ±15 dB",
                 color = colors.textSecondary,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace
@@ -85,8 +89,8 @@ fun FrequencyResponseGraph(
                 val widthPx = size.width
                 val heightPx = size.height
 
-                val minDb = -12f
-                val maxDb = 12f
+                val minDb = -15f
+                val maxDb = 15f
                 val dbSpan = maxDb - minDb
 
                 fun dbToY(db: Float): Float {
@@ -95,10 +99,9 @@ fun FrequencyResponseGraph(
                     return normalized * heightPx
                 }
 
-                val y12 = dbToY(12f)
+                val yTop = dbToY(15f)
                 val y0 = dbToY(0f)
-                val yMinus12 = dbToY(-12f)
-                val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                val yBottom = dbToY(-15f)
 
                 drawLine(
                     color = gridColor.copy(alpha = 0.35f),
@@ -108,23 +111,23 @@ fun FrequencyResponseGraph(
                 )
                 drawLine(
                     color = gridColor.copy(alpha = 0.16f),
-                    start = Offset(0f, y12),
-                    end = Offset(widthPx, y12),
+                    start = Offset(0f, yTop),
+                    end = Offset(widthPx, yTop),
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = dashedEffect
                 )
                 drawLine(
                     color = gridColor.copy(alpha = 0.16f),
-                    start = Offset(0f, yMinus12),
-                    end = Offset(widthPx, yMinus12),
+                    start = Offset(0f, yBottom),
+                    end = Offset(widthPx, yBottom),
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = dashedEffect
                 )
 
                 if (responseDb.isEmpty()) return@Canvas
 
-                val curvePath = Path()
-                val fillPath = Path()
+                curvePath.reset()
+                fillPath.reset()
 
                 val numPoints = responseDb.size
                 val stepX = widthPx / (numPoints - 1).coerceAtLeast(1)
@@ -158,8 +161,8 @@ fun FrequencyResponseGraph(
                                 strokeColor.copy(alpha = 0.10f),
                                 Color.Transparent
                             ),
-                            startY = y12,
-                            endY = yMinus12
+                            startY = yTop,
+                            endY = yBottom
                         )
                     )
                 }

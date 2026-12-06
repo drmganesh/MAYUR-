@@ -1348,6 +1348,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     val adaptiveEqualizer = com.example.equalizer.AdaptiveEqualizerEngine.getInstance(application)
     val equalizerSettings: StateFlow<com.example.equalizer.AdaptiveEqualizerSettings> = adaptiveEqualizer.settings
     val equalizerResponseCurve: StateFlow<FloatArray> = adaptiveEqualizer.frequencyResponseCurve
+    val equalizerAutoHeadroomDb: StateFlow<Float> = adaptiveEqualizer.autoHeadroomDb
     val isHardwareEqSupported: StateFlow<Boolean> = adaptiveEqualizer.isHardwareEqSupported
 
     val customEqPresets: StateFlow<List<com.example.data.CustomEqPresetEntity>> =
@@ -1359,8 +1360,11 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun setEqualizerDynamicPad(tilt: Float, contour: Float) = adaptiveEqualizer.setDynamicPad(tilt, contour)
     fun setEqualizerMacroProfile(profile: com.example.equalizer.MacroProfile) = adaptiveEqualizer.setMacroProfile(profile)
     fun setEqualizerBandGain(index: Int, gainDb: Float) = adaptiveEqualizer.setManualBandGain(index, gainDb)
+    fun setEqualizerPreampDb(preampDb: Float) = adaptiveEqualizer.setPreampDb(preampDb)
     fun setEqualizerVolumeBoost(boostDb: Float) = adaptiveEqualizer.setVolumeBoost(boostDb)
     fun selectEqualizerSoundProfile(profileId: String) = adaptiveEqualizer.selectSoundProfile(profileId)
+    fun restoreCustomEqualizer() = adaptiveEqualizer.restoreCustomPreset()
+    fun resetEqualizerToFlat() = adaptiveEqualizer.resetToFlat()
     fun resetEqualizerToNeutral() = adaptiveEqualizer.resetToNeutral()
     fun applyStudioEqShelf(isBass: Boolean, levelDb: Float) = adaptiveEqualizer.applyStudioShelf(isBass, levelDb)
 

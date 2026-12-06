@@ -408,6 +408,20 @@ class YoutubeFallbackPlayerClient {
                 itagInfo != null && itagInfo.bitrate > 0 -> itagInfo.bitrate
                 else -> 0
             }
+            val rawSampleRate = obj.optString("audioSampleRate", "").toIntOrNull()
+                ?: obj.optInt("audioSampleRate", 0)
+            val sampleRateHz = when {
+                rawSampleRate > 0 -> rawSampleRate
+                itagInfo != null && itagInfo.sampleRate > 0 -> itagInfo.sampleRate
+                else -> 0
+            }
+            val rawChannels = obj.optInt("audioChannels", 0)
+            val audioChannels = when {
+                rawChannels > 0 -> rawChannels
+                itagInfo != null && itagInfo.audioChannels > 0 -> itagInfo.audioChannels
+                else -> 0
+            }
+            val isLossless = OnlineTrackMapper.isGenuinelyLosslessFormat(mimeBase, codec, formatName)
 
             val option = OnlineAudioStreamOption(
                 id = "${clientName}_itag_${itag}_${bitrateKbps}",
@@ -418,8 +432,10 @@ class YoutubeFallbackPlayerClient {
                 averageBitrateKbps = bitrateKbps,
                 deliveryType = StreamDeliveryType.PROGRESSIVE_HTTP,
                 isAudioOnly = isAudio,
-                isLossless = false,
-                headers = clientHeaders
+                isLossless = isLossless,
+                headers = clientHeaders,
+                sampleRateHz = sampleRateHz,
+                audioChannels = audioChannels
             )
             if (isAudio) outAudio.add(option) else outMuxed.add(option)
         }

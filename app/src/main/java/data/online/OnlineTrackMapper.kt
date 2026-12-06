@@ -144,9 +144,9 @@ object OnlineTrackMapper {
             DeliveryMethod.HLS -> StreamDeliveryType.HLS
             else -> StreamDeliveryType.UNKNOWN
         }
-        val isLossless = mimeType.contains("flac", ignoreCase = true) ||
-            codec.contains("flac", ignoreCase = true) ||
-            codec.contains("alac", ignoreCase = true)
+        val isLossless = isGenuinelyLosslessFormat(mimeType, codec, formatName)
+        val extractedSampleRate = runCatching { stream.itagItem?.sampleRate ?: 0 }.getOrDefault(0).coerceAtLeast(0)
+        val extractedChannels = runCatching { stream.itagItem?.audioChannels ?: 0 }.getOrDefault(0).coerceAtLeast(0)
         return OnlineAudioStreamOption(
             id = stream.id.orEmpty().ifBlank { "audio_${index}_${stream.averageBitrate}_${formatName}" },
             url = url,
@@ -156,8 +156,21 @@ object OnlineTrackMapper {
             averageBitrateKbps = stream.averageBitrate.coerceAtLeast(0),
             deliveryType = delivery,
             isAudioOnly = true,
-            isLossless = isLossless
+            isLossless = isLossless,
+            sampleRateHz = extractedSampleRate,
+            audioChannels = extractedChannels
         )
+    }
+
+    internal fun isGenuinelyLosslessFormat(mimeType: String, codec: String, formatName: String): Boolean {
+        val combined = "$mimeType|$codec|$formatName".lowercase()
+        return combined.contains("flac") ||
+            combined.contains("alac") ||
+            combined.contains("audio/wav") ||
+            combined.contains("audio/x-wav") ||
+            combined.contains("audio/pcm") ||
+            combined.contains("audio/l16") ||
+            combined.contains("aiff")
     }
 
     fun mapFallbackVideoStream(stream: VideoStream, index: Int): OnlineAudioStreamOption? {
@@ -232,6 +245,7 @@ object OnlineTrackMapper {
     ): Song {
         val opt = resolved?.selectedStream
         val bitrate = opt?.averageBitrateKbps ?: 0
+        val sampleRate = opt?.sampleRateHz?.takeIf { it > 0 } ?: 0
         val effectiveDuration = if ((resolved?.durationMs ?: 0L) > 0L) {
             resolved!!.durationMs
         } else {
@@ -250,7 +264,7 @@ object OnlineTrackMapper {
             mimeType = opt?.mimeType ?: "",
             sizeBytes = 0L,
             bitrateKbps = bitrate,
-            sampleRateHz = 0,
+            sampleRateHz = sampleRate,
             bitDepth = 0,
             isFavorite = track.isFavorite,
             playCount = track.playCount,
@@ -267,7 +281,7 @@ object OnlineTrackMapper {
             streamCodec = opt?.codec ?: "",
             streamQualityLabel = opt?.qualityLabel ?: "",
             isBitrateKnown = bitrate > 0,
-            isSampleRateKnown = false
+            isSampleRateKnown = sampleRate > 0
         )
     }
 

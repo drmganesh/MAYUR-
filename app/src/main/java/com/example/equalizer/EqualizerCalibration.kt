@@ -6,12 +6,12 @@ import kotlin.math.sqrt
 
 /**
  * Shared acoustic calibration math for MAYUR's 15-band ISO graphic equalizer
- * (`25 Hz – 16 kHz`, 2/3-octave spacing).
+ * (`25 Hz – 16 kHz`, 2/3-octave spacing, `-15 dB` to `+15 dB` range).
  *
  * Solves three classic cascaded graphic-EQ flaws without altering the 15-band layout:
  * 1. Per-band Q calibration: smooth sub-bass & air shelves, tight low-mid mud & sibilance control.
  * 2. Sign-preserving active-band interaction compensation: prevents adjacent 2/3-octave bands
- *    from piling up into +12..+18 dB humps when multiple neighboring bands are boosted/cut,
+ *    from piling up into excessive humps when multiple neighboring bands are boosted/cut,
  *    while preserving 100% pure single-band response when only one band is moved.
  * 3. Automatic headroom preamp calculation: reserves clean digital headroom whenever the
  *    cascaded EQ curve has positive peak gain, preventing clipping and unwanted volume jumps
@@ -20,6 +20,10 @@ import kotlin.math.sqrt
 object EqualizerCalibration {
 
     const val BAND_COUNT = 15
+    const val MIN_GAIN_DB = -15f
+    const val MAX_GAIN_DB = 15f
+    const val MIN_PREAMP_DB = -12f
+    const val MAX_PREAMP_DB = 12f
 
     // Subtle per-band Q multipliers tailored to the 15 ISO frequencies:
     //   25, 40 Hz: slightly gentler Q (0.86..0.92) for smooth, non-boomy sub-bass extension
@@ -78,7 +82,7 @@ object EqualizerCalibration {
         var anyActive = false
         for (i in 0 until BAND_COUNT) {
             val raw = targetGainsDb.getOrElse(i) { 0f }
-            val safe = if (raw.isFinite()) raw.coerceIn(-12f, 12f) else 0f
+            val safe = if (raw.isFinite()) raw.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB) else 0f
             outBandQ[i] = bandQ(i, baseQ)
             if (abs(safe) >= 0.02f && freqs[i].toDouble() < sr * 0.465) {
                 outCalibrated[i] = safe
@@ -132,7 +136,7 @@ object EqualizerCalibration {
         repeat(6) {
             for (k in 0 until BAND_COUNT) {
                 val target = targetGainsDb.getOrElse(k) { 0f }.let {
-                    if (it.isFinite()) it.coerceIn(-12f, 12f) else 0f
+                    if (it.isFinite()) it.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB) else 0f
                 }
                 if (abs(target) < 0.02f || freqs[k].toDouble() >= sr * 0.465) {
                     outCalibrated[k] = 0f
@@ -151,9 +155,9 @@ object EqualizerCalibration {
 
                 val needed = target - bleed
                 val clampedNeeded = if (target > 0f) {
-                    needed.coerceIn(0f, (target * 1.15f).coerceAtMost(12f))
+                    needed.coerceIn(0f, (target * 1.15f).coerceAtMost(MAX_GAIN_DB))
                 } else {
-                    needed.coerceIn((target * 1.15f).coerceAtLeast(-12f), 0f)
+                    needed.coerceIn((target * 1.15f).coerceAtLeast(MIN_GAIN_DB), 0f)
                 }
                 outCalibrated[k] = outCalibrated[k] + 0.65f * (clampedNeeded - outCalibrated[k])
             }
@@ -225,10 +229,20 @@ object EqualizerCalibration {
         if (peakPositiveDb <= 0.05f) return 0f
 
         val meanPositiveDb = if (isoCount > 0) (isoSumDb / isoCount).coerceAtLeast(0f) else 0f
-        // Reserve ~72% of peak boost headroom (or full average boost when shifting the whole spectrum up)
+        // Reserve ~76% of peak boost headroom (or full average boost when shifting the whole spectrum up)
         // so bass/treble boosts stay clearly audible while maintaining generous anti-clipping headroom
-        // and preventing unwanted overall loudness jumps.
-        val attenuationDb = max(meanPositiveDb, peakPositiveDb * 0.72f).coerceIn(0f, 12f)
+        // across the full ±15 dB range and preventing sudden loudness jumps.
+        val attenuationDb = max(meanPositiveDb, peakPositiveDb * 0.76f).coerceIn(0f, MAX_GAIN_DB)
         return -attenuationDb
+    }
+
+    /**
+     * Combines the user's manual preamp adjustment (`-12..+12 dB`) with automatic headroom
+     * attenuation (`<= 0 dB`) so boosts never clip uncontrollably while preserving clean gain staging.
+     */
+    fun computeEffectivePreampDb(userPreampDb: Float, autoHeadroomDb: Float): Float {
+        val safeUser = if (userPreampDb.isFinite()) userPreampDb.coerceIn(MIN_PREAMP_DB, MAX_PREAMP_DB) else 0f
+        val safeAuto = if (autoHeadroomDb.isFinite()) autoHeadroomDb.coerceIn(-MAX_GAIN_DB, 0f) else 0f
+        return (safeUser + safeAuto).coerceIn(-24f, MAX_PREAMP_DB)
     }
 }
