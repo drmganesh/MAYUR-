@@ -164,13 +164,21 @@ class PublicFestivalCalendarDataSource(
         private val HAS_LETTER_REGEX = Regex("[\\p{L}]")
 
         private fun defaultConditionalTransport(): FestivalConditionalHttpTransport {
-            val client = OkHttpClient.Builder()
+            val builder = OkHttpClient.Builder()
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
                 .callTimeout(12, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
-                .build()
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false
+            )
+            val client = builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
             return FestivalConditionalHttpTransport { url, ifNoneMatch, ifModifiedSince ->
                 val safeUrl = util.SecureUrlValidator.parseSafeHttpUrl(
                     rawUrl = url,

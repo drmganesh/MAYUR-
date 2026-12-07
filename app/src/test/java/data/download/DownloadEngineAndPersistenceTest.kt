@@ -152,7 +152,10 @@ class DownloadEngineAndPersistenceTest {
                 SonoraDatabase.MIGRATION_9_10,
                 SonoraDatabase.MIGRATION_10_11,
                 SonoraDatabase.MIGRATION_11_12,
-                SonoraDatabase.MIGRATION_12_13
+                SonoraDatabase.MIGRATION_12_13,
+                SonoraDatabase.MIGRATION_13_14,
+                SonoraDatabase.MIGRATION_14_15,
+                SonoraDatabase.MIGRATION_15_16
             )
             .allowMainThreadQueries()
             .build()

@@ -3,6 +3,9 @@ package util
 import android.net.Uri
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -12,8 +15,16 @@ import java.nio.charset.Charset
 import java.util.Locale
 
 /**
+ * Thrown when MAYUR's Automatic Internet Activity Protection blocks a background network request
+ * because the user closed the app from Recent Apps.
+ */
+class InternetActivityBlockedException(
+    message: String = "Background network request blocked while MAYUR is closed."
+) : IOException(message)
+
+/**
  * Centralized URL validation, SSRF host filtering, bounded HTTP body reading,
- * and diagnostic log redaction for SONORA.
+ * safe redirect/network interception, and diagnostic log redaction for MAYUR.
  */
 object SecureUrlValidator {
 
@@ -224,5 +235,68 @@ object SecureUrlValidator {
         sanitized = SENSITIVE_QUERY_PARAM_REGEX.replace(sanitized, "$1[REDACTED]")
         sanitized = SENSITIVE_HEADER_REGEX.replace(sanitized, "$1[REDACTED]")
         return sanitized.take(512)
+    }
+
+    /**
+     * Application-level OkHttp interceptor that blocks outgoing background network requests
+     * when MAYUR's Automatic Internet Activity Protection shutdown gate is active.
+     */
+    fun createClosedAppGuardInterceptor(): Interceptor = Interceptor { chain ->
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork()) {
+            throw InternetActivityBlockedException()
+        }
+        chain.proceed(chain.request())
+    }
+
+    /**
+     * Network-level OkHttp interceptor that validates EVERY outgoing hop (including redirects)
+     * against HTTPS enforcement, private/loopback/metadata IP SSRF rules, and optional host allowlists.
+     */
+    fun createSafeRedirectGuardInterceptor(
+        allowHttp: Boolean = false,
+        allowPrivateHosts: Boolean = false,
+        allowedHosts: Set<String>? = null
+    ): Interceptor = Interceptor { chain ->
+        val request = chain.request()
+        val url = request.url
+        val safeUrl = parseSafeHttpUrl(
+            rawUrl = url.toString(),
+            allowHttp = allowHttp,
+            allowPrivateHosts = allowPrivateHosts
+        ) ?: throw IOException("Blocked unsafe network hop to ${url.scheme}://${url.host}")
+
+        if (!allowedHosts.isNullOrEmpty()) {
+            val hostLower = safeUrl.host.lowercase(Locale.ROOT)
+            val permitted = allowedHosts.any { allowed ->
+                hostLower == allowed.lowercase(Locale.ROOT)
+            }
+            if (!permitted) {
+                throw IOException("Blocked network request to untrusted host $hostLower")
+            }
+        }
+        chain.proceed(request)
+    }
+
+    /**
+     * Applies MAYUR's standard network hardening interceptors to an [OkHttpClient.Builder].
+     */
+    fun applyMayurNetworkSecurity(
+        builder: OkHttpClient.Builder,
+        allowHttp: Boolean = false,
+        allowPrivateHosts: Boolean = false,
+        allowedHosts: Set<String>? = null,
+        enforceClosedAppBlock: Boolean = true
+    ): OkHttpClient.Builder {
+        if (enforceClosedAppBlock) {
+            builder.addInterceptor(createClosedAppGuardInterceptor())
+        }
+        builder.addNetworkInterceptor(
+            createSafeRedirectGuardInterceptor(
+                allowHttp = allowHttp,
+                allowPrivateHosts = allowPrivateHosts,
+                allowedHosts = allowedHosts
+            )
+        )
+        return builder
     }
 }

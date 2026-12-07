@@ -257,11 +257,20 @@ class LrcLibOnlineLyricsClient(
         }
 
         fun defaultClient(): OkHttpClient {
-            return OkHttpClient.Builder()
+            val builder = OkHttpClient.Builder()
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(7, TimeUnit.SECONDS)
                 .callTimeout(12, TimeUnit.SECONDS)
-                .build()
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = setOf("lrclib.net")
+            )
+            return builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
         }
     }
 }

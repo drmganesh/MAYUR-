@@ -55,12 +55,26 @@ class TmdbApiClient(
         private const val MAX_DISCOVERED_DETAIL_FETCHES = 18
         private const val POLITE_DELAY_MS = 90L
 
-        fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
+        private const val MAX_TMDB_RESPONSE_BYTES = 2L * 1024L * 1024L
+
+        fun defaultOkHttpClient(): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(true)
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = setOf("api.themoviedb.org")
+            )
+            return builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
+        }
 
         /**
          * Parses official TMDB `/3/discover/movie` JSON response into candidate TMDB movie IDs.
@@ -342,7 +356,10 @@ class TmdbApiClient(
     private fun executeRequest(request: Request, credential: String): TmdbApiOutcome<String> {
         return try {
             httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
+                val body = util.SecureUrlValidator.readBoundedString(
+                    body = response.body,
+                    maxBytes = MAX_TMDB_RESPONSE_BYTES
+                )
                 when (response.code) {
                     in 200..299 -> TmdbApiOutcome.Success(body)
                     401, 403 -> TmdbApiOutcome.Unauthorized(

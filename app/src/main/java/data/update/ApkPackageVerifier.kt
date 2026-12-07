@@ -275,6 +275,13 @@ class ApkPackageVerifier(
             )
         }
 
+        if (archiveIdentity.versionName.isBlank()) {
+            return ApkVerificationResult.Invalid(
+                UpdateErrorKind.INVALID_APK,
+                "The downloaded APK is missing version metadata."
+            )
+        }
+
         // Verify device Android version compatibility
         val archiveMinSdk = archiveIdentity.minSdkVersion
         if (archiveMinSdk != null && archiveMinSdk > deviceSdkInt) {
@@ -335,7 +342,8 @@ class ApkPackageVerifier(
 
         // Optional build-time trusted release certificate fingerprint pin (never supplied by the APK)
         val normalizedTrustedPin = normalizeCertFingerprint(trustedReleaseCertSha256)
-        if (normalizedTrustedPin != null && installedIsDebuggable != true) {
+        val pinEnforced = normalizedTrustedPin != null && installedIsDebuggable != true
+        if (pinEnforced) {
             if (normalizedTrustedPin !in archiveCerts) {
                 if (installedIsDebuggable == false && archiveIsDebuggable == true) {
                     return ApkVerificationResult.Invalid(
@@ -348,6 +356,15 @@ class ApkPackageVerifier(
                     "This update is signed with a different certificate."
                 )
             }
+        }
+
+        // Fail closed: if neither a trusted release cert pin nor installed signing certs could be verified,
+        // refuse to trust the update rather than skipping certificate comparison.
+        if (!pinEnforced && installedCerts.isEmpty()) {
+            return ApkVerificationResult.Invalid(
+                UpdateErrorKind.SIGNATURE_MISMATCH,
+                "Unable to verify the update signing certificate against the installed app."
+            )
         }
 
         if (installedCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {

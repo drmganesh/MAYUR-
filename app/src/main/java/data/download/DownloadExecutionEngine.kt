@@ -259,14 +259,21 @@ class DownloadExecutionEngine(
             )
             dao.upsertDownloadTask(DownloadTaskEntity.fromDomain(workingTask))
 
-            val transferClient = okHttpClient.newBuilder()
+            val transferBuilder = okHttpClient.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS)
-                .build()
+                .writeTimeout(15, TimeUnit.SECONDS)
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = transferBuilder,
+                allowHttp = allowPrivateHostsForTests,
+                allowPrivateHosts = allowPrivateHostsForTests,
+                enforceClosedAppBlock = !allowPrivateHostsForTests
+            )
+            val transferClient = transferBuilder.build()
 
             val safeStreamUrl = util.SecureUrlValidator.parseSafeHttpUrl(
                 rawUrl = selectedCandidate.streamUrl,
-                allowHttp = true,
+                allowHttp = allowPrivateHostsForTests,
                 allowPrivateHosts = allowPrivateHostsForTests
             )
             if (safeStreamUrl == null) {
@@ -308,6 +315,17 @@ class DownloadExecutionEngine(
                         val msg = "Download failed with HTTP $code."
                         dao.updateDownloadState(taskId, DownloadState.FAILED.name, msg)
                         return@withContext DownloadExecutionOutcome.Failed(msg, isRetryable = code >= 500)
+                    }
+
+                    val responseContentType = response.header("Content-Type")
+                        ?.substringBefore(';')
+                        ?.trim()
+                        ?.lowercase()
+                        .orEmpty()
+                    if (isDisallowedMediaContentType(responseContentType)) {
+                        val msg = "Download aborted: server returned non-media content ($responseContentType)."
+                        dao.updateDownloadState(taskId, DownloadState.FAILED.name, msg)
+                        return@withContext DownloadExecutionOutcome.Failed(msg, isRetryable = false)
                     }
 
                     val body = response.body
@@ -580,6 +598,16 @@ class DownloadExecutionEngine(
         return if (responseContentLength > 0L) startOffset + responseContentLength else -1L
     }
 
+    private fun isDisallowedMediaContentType(mediaType: String): Boolean {
+        if (mediaType.isBlank()) return false
+        return mediaType.startsWith("text/") ||
+            mediaType == "application/json" ||
+            mediaType == "application/xml" ||
+            mediaType == "application/xhtml+xml" ||
+            mediaType.endsWith("+json") ||
+            mediaType.endsWith("+xml")
+    }
+
     private fun fetchRemoteArtworkBytes(client: OkHttpClient, artworkUrl: String?): ByteArray? {
         val safeUrl = util.SecureUrlValidator.parseSafeHttpUrl(
             rawUrl = artworkUrl,
@@ -590,6 +618,8 @@ class DownloadExecutionEngine(
             val req = Request.Builder().url(safeUrl).build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
+                val ct = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                if (ct.isNotEmpty() && !ct.startsWith("image/")) return@use null
                 val body = resp.body ?: return@use null
                 val declaredLen = body.contentLength()
                 val maxArtworkBytes = 4L * 1024L * 1024L

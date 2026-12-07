@@ -77,6 +77,33 @@ class DownloadManagerCoordinator(
                 ).also { INSTANCE = it }
             }
         }
+
+        /**
+         * Cleanly pauses only in-flight (`WAITING`, `RESOLVING`, `DOWNLOADING`) download tasks
+         * when MAYUR is closed from Recent Apps with Internet Activity Protection enabled.
+         * Never modifies `COMPLETED` rows or touches already-committed downloaded files.
+         */
+        suspend fun pauseAllActiveDownloadsSafely(context: Context): Int = withContext(Dispatchers.IO) {
+            val instance = INSTANCE
+            if (instance != null) {
+                return@withContext instance.pauseAllActiveDownloadsForAppClose()
+            }
+            val appCtx = context.applicationContext
+            runCatching { WorkManager.getInstance(appCtx).cancelAllWorkByTag(WORK_TAG_DOWNLOAD) }
+            val dao = SonoraDatabase.getDatabase(appCtx).dao()
+            val inFlight = dao.getInFlightDownloadTasks()
+            var pausedCount = 0
+            inFlight.forEach { task ->
+                if (task.state == DownloadState.WAITING.name ||
+                    task.state == DownloadState.RESOLVING.name ||
+                    task.state == DownloadState.DOWNLOADING.name
+                ) {
+                    dao.updateDownloadState(task.taskId, DownloadState.PAUSED.name, null)
+                    pausedCount++
+                }
+            }
+            pausedCount
+        }
     }
 
     val maxConcurrentDownloads: Int by lazy {
@@ -394,7 +421,31 @@ class DownloadManagerCoordinator(
         recovered
     }
 
+    /**
+     * Cleanly pauses all active (`WAITING`, `RESOLVING`, `DOWNLOADING`) download tasks on app closure
+     * without corrupting staging files, completed records, or committed media files.
+     */
+    suspend fun pauseAllActiveDownloadsForAppClose(): Int = withContext(Dispatchers.IO) {
+        val inFlight = dao.getInFlightDownloadTasks()
+        var pausedCount = 0
+        inFlight.forEach { task ->
+            if (task.state == DownloadState.WAITING.name ||
+                task.state == DownloadState.RESOLVING.name ||
+                task.state == DownloadState.DOWNLOADING.name
+            ) {
+                executionEngine.signalPause(task.taskId)
+                runCatching { workManagerProvider().cancelUniqueWork(uniqueWorkName(task.taskId)) }
+                dao.updateDownloadState(task.taskId, DownloadState.PAUSED.name, null)
+                pausedCount++
+            }
+        }
+        pausedCount
+    }
+
     private fun scheduleWorker(taskId: String) {
+        if (!data.network.InternetActivityProtectionController.canScheduleBackgroundNetworkWork(appContext)) {
+            return
+        }
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()

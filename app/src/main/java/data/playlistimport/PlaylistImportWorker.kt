@@ -51,6 +51,9 @@ class PlaylistImportWorker(
             duplicateResolution: DuplicatePlaylistResolution = DuplicatePlaylistResolution.MERGE_MISSING_TRACKS,
             autoFinalizeIfNoUncertain: Boolean = true
         ) {
+            if (!data.network.InternetActivityProtectionController.canScheduleBackgroundNetworkWork(context)) {
+                return
+            }
             val input = workDataOf(
                 KEY_JOB_ID to jobId,
                 KEY_RETRY_ONLY_FAILED to retryOnlyFailed,
@@ -82,6 +85,9 @@ class PlaylistImportWorker(
     }
 
     override suspend fun doWork(): Result {
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
+            return Result.success()
+        }
         val jobId = inputData.getString(KEY_JOB_ID)?.takeIf { it.isNotBlank() }
             ?: return Result.failure(workDataOf(OUTPUT_ERROR to "Missing import job ID."))
 

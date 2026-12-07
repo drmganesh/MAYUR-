@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.Lock
@@ -169,6 +171,7 @@ fun SettingsScreen(
     val userProfile by viewModel.userProfile.collectAsState()
     val authSessionState by viewModel.authSessionState.collectAsState()
     val analyticsConsentState by viewModel.analyticsConsentState.collectAsState()
+    val stopInternetWhenClosed by viewModel.stopInternetWhenClosed.collectAsState()
 
     val homeThemeMode by viewModel.homeThemeMode.collectAsState()
     val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsState()
@@ -215,6 +218,9 @@ fun SettingsScreen(
     val onlineContentCountry by viewModel.onlineContentCountry.collectAsState()
     val onlineContentLanguage by viewModel.onlineContentLanguage.collectAsState()
     val selectedOnlineProvider by viewModel.selectedOnlineProvider.collectAsState()
+    val hqAudioSettings by viewModel.hqAudioSettings.collectAsState()
+    val hqProviderStatus by viewModel.hqProviderStatus.collectAsState()
+    val pendingReturnToHqSettings by viewModel.pendingReturnToHqSettings.collectAsState()
     val videoGestureSettings by viewModel.videoController.gestureSettings.collectAsState()
     val videoExperienceSettings by viewModel.videoExperienceSettings.collectAsState()
     val musicExperienceSettings by viewModel.musicExperienceSettings.collectAsState()
@@ -236,6 +242,7 @@ fun SettingsScreen(
     var showVideoExperienceSettings by remember { mutableStateOf(false) }
     var showMusicExperienceSettings by remember { mutableStateOf(false) }
     var showOnlineMusicSettings by remember { mutableStateOf(false) }
+    var showHqAudioSettings by remember { mutableStateOf(false) }
     var showHomeAnimationSettings by remember { mutableStateOf(false) }
     var showAmbientEffectsSettings by remember { mutableStateOf(false) }
     var showFestivalAtmosphereSettings by remember { mutableStateOf(false) }
@@ -267,6 +274,12 @@ fun SettingsScreen(
             domain.auth.RestrictedFeature.ONLINE_AUDIO_DOWNLOAD -> {
                 viewModel.consumePendingReturnFeature()
             }
+        }
+    }
+    LaunchedEffect(authSessionState.isSignedIn, pendingReturnToHqSettings) {
+        if (authSessionState.isSignedIn && pendingReturnToHqSettings) {
+            showHqAudioSettings = true
+            viewModel.consumePendingReturnToHqSettings()
         }
     }
     var showDynamicThemeSettings by remember { mutableStateOf(false) }
@@ -470,6 +483,27 @@ fun SettingsScreen(
                             },
                             colors = colors,
                             switchModifier = Modifier.testTag("settings_analytics_consent_switch")
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        SettingsSwitchRow(
+                            title = if (authSessionState.isSignedIn) {
+                                androidx.compose.ui.res.stringResource(com.example.R.string.settings_stop_internet_when_closed_title)
+                            } else {
+                                "${androidx.compose.ui.res.stringResource(com.example.R.string.settings_stop_internet_when_closed_title)} (Sign in to disable)"
+                            },
+                            subtitle = if (authSessionState.isSignedIn) {
+                                androidx.compose.ui.res.stringResource(com.example.R.string.settings_stop_internet_when_closed_desc)
+                            } else {
+                                androidx.compose.ui.res.stringResource(com.example.R.string.settings_stop_internet_when_closed_guest_desc)
+                            },
+                            checked = stopInternetWhenClosed,
+                            onCheckedChange = { enabled ->
+                                viewModel.setStopInternetWhenClosed(enabled)
+                            },
+                            colors = colors,
+                            switchModifier = Modifier.testTag("settings_stop_internet_when_closed_switch")
                         )
                     }
                 }
@@ -1432,6 +1466,19 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_music_experience_row"),
                             onClick = { showMusicExperienceSettings = true }
                         )
+                        val hqSubtitle = when {
+                            !authSessionState.isSignedIn -> "Locked • Sign in to enable optional up to 320 kbps audio"
+                            hqAudioSettings.enabled -> "On • ${hqProviderStatus.status.label} • Automatic default fallback"
+                            else -> "Off • Prefer verified HQ streams when available"
+                        }
+                        SettingsLinkRow(
+                            icon = if (authSessionState.isSignedIn) Icons.Rounded.HighQuality else Icons.Rounded.Lock,
+                            title = stringResource(id = com.example.R.string.hq_audio_title),
+                            subtitle = hqSubtitle,
+                            colors = colors,
+                            modifier = Modifier.testTag("settings_hq_audio_row"),
+                            onClick = { showHqAudioSettings = true }
+                        )
                     }
                 }
 
@@ -1722,23 +1769,29 @@ fun SettingsScreen(
                 Text("Privacy Policy & Network Disclosures", fontFamily = OutfitFontFamily, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             },
             text = {
-                Text(
-                    text = "${domain.branding.AppBranding.APP_NAME} stores your offline library, local playlists, favorites, profile photo, listening analytics, MAYUR pet progress, and equalizer settings privately on your device only. Advertising IDs and ad personalization are disabled.\n\n" +
-                        "Optional network services occur only when you use online features or choose to enable them:\n" +
-                        "• Account Sign-In (Optional): Free Email/Password or Google Sign-In via Firebase Authentication. Offline music and Guest Mode work without an account, and local data is never uploaded.\n" +
-                        "• Optional App Analytics: Off by default until enabled in Settings → Account & Privacy. Records only non-identifying feature counts with zero personal details or ad tracking.\n" +
-                        "• Online Music, Video & Shorts: Direct HTTPS queries via NewPipe Extractor to YouTube / SoundCloud.\n" +
-                        "• Synced Lyrics: Track title & artist lookup via LRCLIB (lrclib.net).\n" +
-                        "• Weather Atmosphere: Optional manual town name lookup via Open-Meteo (no GPS).\n" +
-                        "• Festival Calendar Sync: Public Indian festival JSON via jsDelivr CDN.\n" +
-                        "• Ambient Movies: Optional India (region IN) theatrical release lookup via official TMDB API using your own API key encrypted with Android Keystore (no GPS/location).\n" +
-                        "• App Updates: Checks official public GitHub Releases at github.com/drmganesh/MAYUR- over HTTPS (no personal or device IDs sent).\n" +
-                        "• Optional YouTube Account Actions: Only if you explicitly connect OAuth; tokens are encrypted via Android Keystore.",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.textSecondary
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "${domain.branding.AppBranding.APP_NAME} stores your offline library, local playlists, favorites, profile photo, listening analytics, MAYUR pet progress, and equalizer settings privately on your device only. Advertising IDs and ad personalization are disabled.\n\n" +
+                            "Privacy & Background Protection:\n" +
+                            "• Stop Internet Activity When App Is Closed: Enabled by default for all users. When you remove MAYUR from Recent Apps, MAYUR cancels its background network jobs and in-flight API requests and pauses active downloads safely (minimizing MAYUR still allows background music playback). Signed-in users can customize this in Settings → Account & Privacy.\n\n" +
+                            "Optional network services occur only when you use online features or choose to enable them:\n" +
+                            "• Account Sign-In (Optional): Free Email/Password or Google Sign-In via Firebase Authentication. Offline music and Guest Mode work without an account, and local data is never uploaded.\n" +
+                            "• Optional App Analytics: Off by default until enabled in Settings → Account & Privacy. Records only non-identifying feature counts with zero personal details or ad tracking.\n" +
+                            "• Online Music, Video & Shorts: Direct HTTPS queries via NewPipe Extractor to YouTube / SoundCloud.\n" +
+                            "• Optional HQ Audio (JioSaavn): Off by default and requires sign-in. When enabled, sends track title and artist queries over HTTPS to open-source JioSaavn API endpoints to look up higher-bitrate streams, with automatic fallback to your default provider.\n" +
+                            "• Optional Spotify Playlist Import: Contacts official Spotify Web API endpoints over HTTPS only when you import a Spotify playlist; OAuth tokens are encrypted with Android Keystore and excluded from cloud backup.\n" +
+                            "• Synced Lyrics: Track title & artist lookup via LRCLIB (lrclib.net).\n" +
+                            "• Weather Atmosphere: Optional manual town name lookup via Open-Meteo (no GPS).\n" +
+                            "• Festival Calendar Sync: Public Indian festival JSON via jsDelivr CDN.\n" +
+                            "• Ambient Movies: Optional India (region IN) theatrical release lookup via official TMDB API using your own API key encrypted with Android Keystore (no GPS/location).\n" +
+                            "• App Updates: Checks official public GitHub Releases at github.com/drmganesh/MAYUR- over HTTPS (no personal or device IDs sent).\n" +
+                            "• Optional YouTube Account Actions: Only if you explicitly connect OAuth; tokens are encrypted via Android Keystore.",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textSecondary
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showPrivacyDialog = false }) {
@@ -1759,6 +1812,8 @@ fun SettingsScreen(
                 Text(
                     text = "• NewPipe Extractor v0.27.1-sonora.1 — TeamNewPipe (GNU GPL-3.0)\n" +
                         "  https://github.com/TeamNewPipe/NewPipeExtractor\n" +
+                        "• JioSaavn API Wrapper (sumitkolhe/jiosaavn-api) — Sumit Kolhe (MIT License; wrapper only)\n" +
+                        "  https://github.com/sumitkolhe/jiosaavn-api\n" +
                         "• Jetpack Media3 ExoPlayer & OkHttp DataSource (Apache 2.0)\n" +
                         "• AndroidX Core, Activity Compose & Lifecycle (Apache 2.0)\n" +
                         "• Jetpack Compose & Material Design 3 (Apache 2.0)\n" +
@@ -1857,6 +1912,17 @@ fun SettingsScreen(
                     onOpenOnlineMusic()
                 },
                 onBack = { showOnlineMusicSettings = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showHqAudioSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.settings.HqAudioSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showHqAudioSettings = false }
             )
         }
 

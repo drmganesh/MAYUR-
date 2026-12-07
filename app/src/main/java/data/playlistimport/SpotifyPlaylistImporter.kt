@@ -35,21 +35,56 @@ interface SpotifyHttpClient {
 }
 
 class OkHttpSpotifyHttpClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = defaultClient()
 ) : SpotifyHttpClient {
+
+    companion object {
+        private const val MAX_SPOTIFY_RESPONSE_BYTES = 4L * 1024L * 1024L
+        internal val ALLOWED_SPOTIFY_HOSTS = setOf("accounts.spotify.com", "api.spotify.com")
+
+        fun defaultClient(): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = ALLOWED_SPOTIFY_HOSTS
+            )
+            return builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
+        }
+
+        internal fun validateSpotifyEndpointUrl(rawUrl: String): okhttp3.HttpUrl {
+            val parsed = util.SecureUrlValidator.parseSafeHttpUrl(
+                rawUrl = rawUrl,
+                allowHttp = false,
+                allowPrivateHosts = false
+            ) ?: throw IOException("Blocked unsafe Spotify API URL")
+            if (parsed.host.lowercase() !in ALLOWED_SPOTIFY_HOSTS) {
+                throw IOException("Blocked untrusted Spotify host: ${parsed.host}")
+            }
+            return parsed
+        }
+    }
 
     override suspend fun get(url: String, headers: Map<String, String>): SpotifyHttpClient.HttpResponseData =
         withContext(Dispatchers.IO) {
-            val builder = Request.Builder().url(url).get()
+            val safeUrl = validateSpotifyEndpointUrl(url)
+            val builder = Request.Builder().url(safeUrl).get()
             headers.forEach { (k, v) -> builder.header(k, v) }
             client.newCall(builder.build()).execute().use { response ->
                 SpotifyHttpClient.HttpResponseData(
                     code = response.code,
-                    body = response.body?.string().orEmpty(),
+                    body = util.SecureUrlValidator.readBoundedString(
+                        body = response.body,
+                        maxBytes = MAX_SPOTIFY_RESPONSE_BYTES
+                    ),
                     retryAfterSeconds = response.header("Retry-After")?.trim()?.toIntOrNull()
                 )
             }
@@ -60,16 +95,20 @@ class OkHttpSpotifyHttpClient(
         formParams: Map<String, String>,
         headers: Map<String, String>
     ): SpotifyHttpClient.HttpResponseData = withContext(Dispatchers.IO) {
+        val safeUrl = validateSpotifyEndpointUrl(url)
         val formBuilder = FormBody.Builder()
         formParams.forEach { (k, v) -> formBuilder.add(k, v) }
         val builder = Request.Builder()
-            .url(url)
+            .url(safeUrl)
             .post(formBuilder.build())
         headers.forEach { (k, v) -> builder.header(k, v) }
         client.newCall(builder.build()).execute().use { response ->
             SpotifyHttpClient.HttpResponseData(
                 code = response.code,
-                body = response.body?.string().orEmpty(),
+                body = util.SecureUrlValidator.readBoundedString(
+                    body = response.body,
+                    maxBytes = MAX_SPOTIFY_RESPONSE_BYTES
+                ),
                 retryAfterSeconds = response.header("Retry-After")?.trim()?.toIntOrNull()
             )
         }
@@ -391,9 +430,7 @@ class SpotifyPlaylistImporter(
         onPageLoaded?.invoke(collected.size, maxOf(reportedTotal, collected.size))
 
         // Follow official Spotify pagination `next` URLs for large playlists (> 100 tracks)
-        var nextUrl = tracksObj?.optString("next", "")?.takeIf {
-            it.startsWith("https://api.spotify.com/v1/", ignoreCase = true)
-        }
+        var nextUrl = sanitizeSpotifyPaginationUrl(tracksObj?.optString("next", ""))
         val visitedUrls = HashSet<String>().apply { add(firstUrl) }
         var pageCounter = 0
 
@@ -415,9 +452,7 @@ class SpotifyPlaylistImporter(
             val pageObj = runCatching { JSONObject(pageResp.body) }.getOrNull() ?: break
             parseTrackItems(pageObj.optJSONArray("items"))
             onPageLoaded?.invoke(collected.size, maxOf(reportedTotal, collected.size))
-            nextUrl = pageObj.optString("next", "").takeIf {
-                it.startsWith("https://api.spotify.com/v1/", ignoreCase = true)
-            }
+            nextUrl = sanitizeSpotifyPaginationUrl(pageObj.optString("next", ""))
         }
 
         if (collected.isEmpty()) {
@@ -583,6 +618,17 @@ class SpotifyPlaylistImporter(
                 scope = scope
             )
         }.getOrNull()
+    }
+
+    private fun sanitizeSpotifyPaginationUrl(rawUrl: String?): String? {
+        val parsed = util.SecureUrlValidator.parseSafeHttpUrl(
+            rawUrl = rawUrl,
+            allowHttp = false,
+            allowPrivateHosts = false
+        ) ?: return null
+        if (!parsed.host.equals("api.spotify.com", ignoreCase = true)) return null
+        if (!parsed.encodedPath.startsWith("/v1/")) return null
+        return parsed.toString()
     }
 
     private fun selectBestSpotifyImage(images: JSONArray?): String? {

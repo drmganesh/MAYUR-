@@ -21,9 +21,11 @@ import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,7 +77,11 @@ fun FeatureSignInPromptDialog(
     onCreateAccount: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val featureIcon = featureIconFor(prompt.feature)
+    val featureIcon = when {
+        prompt.customDisplayName?.contains("HQ Audio", ignoreCase = true) == true -> Icons.Rounded.HighQuality
+        prompt.customDisplayName?.contains("Internet Activity", ignoreCase = true) == true -> Icons.Rounded.Security
+        else -> featureIconFor(prompt.feature)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -111,7 +117,7 @@ fun FeatureSignInPromptDialog(
                 ) {
                     Icon(
                         imageVector = featureIcon,
-                        contentDescription = prompt.feature.displayName,
+                        contentDescription = prompt.customDisplayName ?: prompt.feature.displayName,
                         tint = PromptGold,
                         modifier = Modifier.size(30.dp)
                     )
@@ -148,7 +154,7 @@ fun FeatureSignInPromptDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = prompt.feature.promptTitle,
+                    text = prompt.customTitle ?: prompt.feature.promptTitle,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
@@ -159,7 +165,7 @@ fun FeatureSignInPromptDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = prompt.feature.promptMessage,
+                    text = prompt.customMessage ?: prompt.feature.promptMessage,
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 13.5.sp,
                     lineHeight = 20.sp,

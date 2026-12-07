@@ -58,11 +58,20 @@ class OpenMeteoWeatherService(
         val HOURLY_VARIABLES = listOf("temperature_2m", "weather_code", "precipitation", "cloud_cover")
 
         private val sharedHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
+            val builder = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(15, TimeUnit.SECONDS)
-                .build()
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = setOf("api.open-meteo.com")
+            )
+            builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
         }
 
         private fun defaultTransport(): WeatherHttpTransport {

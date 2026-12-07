@@ -20,6 +20,9 @@ class AmbientMoviesRefreshWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
+            return Result.success()
+        }
         val vault = TmdbCredentialVault(applicationContext)
         if (!vault.hasCredential()) {
             return Result.success()

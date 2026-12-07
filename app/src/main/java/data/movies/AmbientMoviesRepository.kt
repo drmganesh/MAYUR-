@@ -66,6 +66,9 @@ class AmbientMoviesRepository(
         private const val MIN_AUTO_SYNC_COOLDOWN_MS = 15L * 60L * 1000L
 
         fun scheduleDailyBackgroundSync(context: Context) {
+            if (!data.network.InternetActivityProtectionController.canScheduleBackgroundNetworkWork(context)) {
+                return
+            }
             runCatching {
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)

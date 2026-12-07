@@ -186,16 +186,37 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNotificationVideoIntent(intent: Intent?) {
-        val videoId = intent?.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_ID)
+        val rawVideoId = intent?.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_ID)
+            ?.trim()
             ?.takeIf { it.isNotBlank() } ?: return
-        val contentUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_URL)
-            ?.takeIf { it.isNotBlank() } ?: "https://www.youtube.com/watch?v=$videoId"
+        // Reject malformed or injection-bearing video IDs from external callers
+        val videoId = rawVideoId.takeIf { it.length in 6..32 && it.all { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '-' } }
+            ?: run {
+                intent.removeExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_ID)
+                return
+            }
+
+        val rawContentUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_URL)
+        val contentUrl = util.SecureUrlValidator.parseSafeHttpUrl(
+            rawUrl = rawContentUrl,
+            allowHttp = false,
+            allowPrivateHosts = false
+        )?.toString() ?: "https://www.youtube.com/watch?v=$videoId"
+
         val title = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_TITLE)
-            ?.takeIf { it.isNotBlank() } ?: "New Upload"
+            ?.trim()?.take(200)?.takeIf { it.isNotBlank() } ?: "New Upload"
         val channelName = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_CHANNEL)
-            ?.takeIf { it.isNotBlank() } ?: "Channel"
-        val channelUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_CHANNEL_URL)
-        val thumbnailUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_THUMBNAIL)
+            ?.trim()?.take(120)?.takeIf { it.isNotBlank() } ?: "Channel"
+        val channelUrl = util.SecureUrlValidator.parseSafeHttpUrl(
+            rawUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_CHANNEL_URL),
+            allowHttp = false,
+            allowPrivateHosts = false
+        )?.toString()
+        val thumbnailUrl = util.SecureUrlValidator.parseSafeHttpUrl(
+            rawUrl = intent.getStringExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_THUMBNAIL),
+            allowHttp = false,
+            allowPrivateHosts = false
+        )?.toString()
 
         // Clear extra so configuration changes do not re-trigger the same notification intent
         intent.removeExtra(data.video.ChannelUploadNotificationWorker.EXTRA_OPEN_VIDEO_ID)
@@ -263,7 +284,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        data.network.InternetActivityProtectionController.onAppForegrounded(applicationContext)
         scrollPerformanceMonitor.attach(this)
+        viewModel.onAppForegroundedResumeInternetProtection()
         viewModel.refreshWeatherIfStaleOnAppActive()
         viewModel.onAppForegroundedForFestivalSync()
         viewModel.onAppForegroundedForMovieAmbient()

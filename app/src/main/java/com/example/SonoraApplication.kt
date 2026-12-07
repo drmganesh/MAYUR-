@@ -66,6 +66,7 @@ class SonoraApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        data.network.InternetActivityProtectionController.initialize(this)
         util.SonoraCrashDiagnostics.installIfDebug(this)
         // Pre-decode and cache the downsampled official splash logo on Dispatchers.IO before Frame 1
         ui.splash.SplashLogoPreloader.preloadAsync(this)

@@ -122,6 +122,12 @@ class NewPipeDownloader(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
+                .addNetworkInterceptor(
+                    util.SecureUrlValidator.createSafeRedirectGuardInterceptor(
+                        allowHttp = false,
+                        allowPrivateHosts = false
+                    )
+                )
                 .build()
         }
 
@@ -141,11 +147,14 @@ class NewPipeDownloader(
 
     @Throws(IOException::class, ReCaptchaException::class)
     override fun execute(request: Request): Response {
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork()) {
+            throw util.InternetActivityBlockedException()
+        }
         val httpMethod = request.httpMethod()
         val url = request.url()
         val parsedUrl = util.SecureUrlValidator.parseSafeHttpUrl(
             rawUrl = url,
-            allowHttp = true,
+            allowHttp = false,
             allowPrivateHosts = false
         ) ?: throw IOException("Blocked unsafe or unsupported NewPipe request URL")
 

@@ -217,6 +217,9 @@ class FestivalCalendarRepository(
      * with `ExistingPeriodicWorkPolicy.KEEP` so duplicate jobs are never created.
      */
     fun schedulePeriodicRefresh(context: Context) {
+        if (!data.network.InternetActivityProtectionController.canScheduleBackgroundNetworkWork(context)) {
+            return
+        }
         runCatching {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)

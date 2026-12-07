@@ -33,6 +33,12 @@ class AudioDownloadWorker(
 
     override suspend fun doWork(): Result {
         val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
+            runCatching {
+                DownloadManagerCoordinator.pauseAllActiveDownloadsSafely(applicationContext)
+            }
+            return Result.success()
+        }
         val coordinator = DownloadManagerCoordinator.getInstance(applicationContext)
         val initialTitle = coordinator.getTaskTitle(taskId) ?: "Downloading track"
 

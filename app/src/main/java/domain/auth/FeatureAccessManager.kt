@@ -59,7 +59,10 @@ enum class RestrictedFeature(
 data class FeatureSignInPromptState(
     val feature: RestrictedFeature,
     val detailNote: String? = null,
-    val promptNonce: Long = System.nanoTime()
+    val promptNonce: Long = System.nanoTime(),
+    val customTitle: String? = null,
+    val customMessage: String? = null,
+    val customDisplayName: String? = null
 )
 
 /**
@@ -97,6 +100,42 @@ class FeatureAccessManager(
     fun canPlayOfflineMusic(): Boolean = true
 
     fun canUseDefaultSeekbar(): Boolean = true
+
+    fun canUseHqAudio(): Boolean = authSessionState.value.isSignedIn
+
+    fun evaluateHqAudio(detailNote: String? = null): FeatureAccessDecision {
+        return if (authSessionState.value.isSignedIn) {
+            FeatureAccessDecision.Allowed
+        } else {
+            FeatureAccessDecision.RequiresSignIn(
+                FeatureSignInPromptState(
+                    feature = RestrictedFeature.ONLINE_AUDIO_DOWNLOAD,
+                    detailNote = detailNote?.trim()?.ifBlank { null },
+                    customTitle = "Sign in to unlock HQ Audio (JioSaavn)",
+                    customMessage = "Sign in to enable optional high-quality audio streaming (up to 320 kbps when available). Your default online music and video playback stay unlimited in Guest Mode.",
+                    customDisplayName = "HQ Audio (JioSaavn)"
+                )
+            )
+        }
+    }
+
+    fun canModifyInternetActivityProtection(): Boolean = authSessionState.value.isSignedIn
+
+    fun evaluateDisableInternetActivityProtection(detailNote: String? = null): FeatureAccessDecision {
+        return if (authSessionState.value.isSignedIn) {
+            FeatureAccessDecision.Allowed
+        } else {
+            FeatureAccessDecision.RequiresSignIn(
+                FeatureSignInPromptState(
+                    feature = RestrictedFeature.ONLINE_AUDIO_DOWNLOAD,
+                    detailNote = detailNote?.trim()?.ifBlank { null },
+                    customTitle = "Sign in to change Internet Activity Protection",
+                    customMessage = "Automatic Internet Activity Protection stays enabled in Guest Mode to protect your privacy when MAYUR is closed. Sign in to disable or customize this setting. Online music and video playback remain unlimited in Guest Mode.",
+                    customDisplayName = "Internet Activity Protection"
+                )
+            )
+        }
+    }
 
     fun canAccess(feature: RestrictedFeature): Boolean =
         Companion.canAccess(feature = feature, isSignedIn = authSessionState.value.isSignedIn)

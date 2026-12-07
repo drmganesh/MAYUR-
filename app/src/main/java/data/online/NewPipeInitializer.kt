@@ -51,6 +51,8 @@ object NewPipeInitializer {
         }
     }
 
+    fun getDownloaderOrNull(): NewPipeDownloader? = downloaderInstance
+
     internal fun resetForTesting() {
         synchronized(lock) {
             initialized = false

@@ -137,6 +137,7 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
         fun onRemoteStop() {}
         fun onTransientFocusPause(positionMs: Long) {}
         fun onTaskRemovedStop(positionMs: Long, wasPlaying: Boolean) {}
+        fun onTaskRemovedNetworkShutdown() {}
     }
 
     fun setPlaybackCallback(callback: ServicePlaybackCallback?) {
@@ -450,6 +451,14 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val wasPlaying = ::audioEngine.isInitialized && audioEngine.isPlaying
         val exactPos = if (::audioEngine.isInitialized) audioEngine.currentPosition else 0L
+
+        // Automatic Internet Activity Protection: stop MAYUR background network activity on explicit app closure.
+        // Never triggered by Home/minimize/screen lock. If playback is configured to keep running, preserve active streaming client.
+        data.network.InternetActivityProtectionController.onAppTaskRemoved(
+            context = applicationContext,
+            cancelPrimaryMediaClient = stopPlaybackOnTaskRemovedEnabled || !wasPlaying
+        )
+        playbackCallback?.onTaskRemovedNetworkShutdown()
 
         if (!stopPlaybackOnTaskRemovedEnabled) {
             // Persist current position safely while letting background music continue if configured off.

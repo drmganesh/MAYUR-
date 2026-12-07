@@ -3,7 +3,10 @@ package playback
 import com.example.audio.SonoraAudioEngine
 import com.example.model.OnlinePlaybackStage
 import com.example.model.Song
+import data.hq.HQAudioFallbackManager
+import data.hq.JioSaavnStreamResolver
 import data.online.OnlineMusicRepository
+import domain.hq.HqResolutionDecision
 import domain.online.AudioQualityPreference
 import domain.online.OnlineErrorKind
 import domain.online.OnlineResult
@@ -30,7 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class UnifiedPlaybackController(
     private val audioEngine: SonoraAudioEngine,
-    private val onlineRepository: OnlineMusicRepository
+    private val onlineRepository: OnlineMusicRepository,
+    private val hqFallbackManager: HQAudioFallbackManager? = null
 ) {
 
     data class PreloadedNextTrack(
@@ -134,10 +138,25 @@ class UnifiedPlaybackController(
 
         preloadJob = scope.launch {
             try {
-                val result = onlineRepository.preloadNextTrackStream(
-                    song = song,
-                    qualityPreference = qualityPreference
-                )
+                val hqResolved: ResolvedOnlineStreamResult? = if (hqFallbackManager?.isHqActiveForPlayback() == true) {
+                    when (val hqDecision = hqFallbackManager.resolveOptionalHqStream(
+                        song = song,
+                        qualityPreference = qualityPreference
+                    )) {
+                        is HqResolutionDecision.UseJioSaavnHq -> hqDecision.resolvedStream
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+                val result = if (hqResolved != null) {
+                    OnlineResult.Success(hqResolved)
+                } else {
+                    onlineRepository.preloadNextTrackStream(
+                        song = song,
+                        qualityPreference = qualityPreference
+                    )
+                }
                 if (myPreloadGen != preloadGeneration.get()) return@launch
                 if (targetContentUrl == activeTargetContentUrl) return@launch
 
@@ -172,6 +191,14 @@ class UnifiedPlaybackController(
         preloadedNextTrack = null
         stagedNextResolved = null
         audioEngine.clearStagedNextOnlineStream()
+    }
+
+    fun clearPreloadedHqTrackOnly() {
+        val nextIsHq = JioSaavnStreamResolver.isJioSaavnResolvedStream(preloadedNextTrack?.resolved) ||
+            JioSaavnStreamResolver.isJioSaavnResolvedStream(stagedNextResolved)
+        if (nextIsHq) {
+            clearPreloadedNextTrack()
+        }
     }
 
     fun playSong(
@@ -311,13 +338,54 @@ class UnifiedPlaybackController(
         onPrepared: (updatedSong: Song, resolved: ResolvedOnlineStreamResult?, durationMs: Long) -> Unit,
         onCompletion: () -> Unit,
         onError: (String, OnlineErrorKind?) -> Unit,
-        onAutoTransitionToNext: ((resolvedNext: ResolvedOnlineStreamResult) -> Unit)?
+        onAutoTransitionToNext: ((resolvedNext: ResolvedOnlineStreamResult) -> Unit)?,
+        bypassHqProvider: Boolean = false
     ) {
         val targetUrl = song.contentUrl.ifBlank { song.uri.toString() }
         resolvingContentUrl = targetUrl
         resolvingManualStreamId = manualStreamId
         resolveJob = scope.launch {
             try {
+                val hqResolved: ResolvedOnlineStreamResult? = if (
+                    !bypassHqProvider &&
+                    manualStreamId == null &&
+                    hqFallbackManager?.isHqActiveForPlayback() == true
+                ) {
+                    when (val decision = hqFallbackManager.resolveOptionalHqStream(
+                        song = song,
+                        qualityPreference = qualityPreference,
+                        excludedStreamIds = failedStreamIds,
+                        forceRefresh = forceRefresh
+                    )) {
+                        is HqResolutionDecision.UseJioSaavnHq -> decision.resolvedStream
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+
+                if (hqResolved != null) {
+                    if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != targetUrl) {
+                        return@launch
+                    }
+                    startResolvedOnlineStream(
+                        generation = generation,
+                        song = song,
+                        resolved = hqResolved,
+                        qualityPreference = qualityPreference,
+                        manualStreamId = manualStreamId,
+                        resumePositionMs = resumePositionMs,
+                        retriesRemaining = retriesRemaining,
+                        failedStreamIds = failedStreamIds,
+                        onStageChanged = onStageChanged,
+                        onPrepared = onPrepared,
+                        onCompletion = onCompletion,
+                        onError = onError,
+                        onAutoTransitionToNext = onAutoTransitionToNext
+                    )
+                    return@launch
+                }
+
                 when (
                     val result = onlineRepository.resolvePlayableStream(
                         song = song,
@@ -392,6 +460,11 @@ class UnifiedPlaybackController(
 
         _currentResolvedStream.value = resolved
         val extractedSampleRate = resolved.selectedStream.sampleRateHz.coerceAtLeast(0)
+        val truthfulQualityLabel = if (JioSaavnStreamResolver.isJioSaavnResolvedStream(resolved)) {
+            "${domain.hq.JioSaavnLegalNotice.PROVIDER_DISPLAY_NAME} • ${resolved.selectedStream.qualityLabel}"
+        } else {
+            resolved.selectedStream.qualityLabel
+        }
         val enrichedSong = song.copy(
             title = resolved.title.ifBlank { song.title },
             artist = resolved.artist.ifBlank { song.artist },
@@ -402,7 +475,7 @@ class UnifiedPlaybackController(
             bitrateKbps = resolved.selectedStream.averageBitrateKbps,
             sampleRateHz = extractedSampleRate,
             streamCodec = resolved.selectedStream.codec,
-            streamQualityLabel = resolved.selectedStream.qualityLabel,
+            streamQualityLabel = truthfulQualityLabel,
             isBitrateKnown = resolved.selectedStream.averageBitrateKbps > 0,
             isSampleRateKnown = extractedSampleRate > 0
         )
@@ -442,6 +515,84 @@ class UnifiedPlaybackController(
                 val isExpired = mayBeExpiredStream || errorKind == OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN
                 val isUnsupportedFormat = errorKind == OnlinePlaybackErrorKind.UNSUPPORTED_FORMAT
                 val lastPos = audioEngine.currentPosition.coerceAtLeast(resumePositionMs)
+
+                if (JioSaavnStreamResolver.isJioSaavnResolvedStream(resolved)) {
+                    failedStreamIds.add(resolved.selectedStream.id)
+                    if (isExpired && retriesRemaining > 0 && hqFallbackManager != null) {
+                        resolveJob = scope.launch {
+                            val refreshed = hqFallbackManager.refreshExpiredHqStream(
+                                song = enrichedSong,
+                                failedResolved = resolved,
+                                qualityPreference = qualityPreference,
+                                excludedStreamIds = failedStreamIds
+                            )
+                            if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) {
+                                return@launch
+                            }
+                            if (refreshed != null) {
+                                startResolvedOnlineStream(
+                                    generation = generation,
+                                    song = enrichedSong,
+                                    resolved = refreshed,
+                                    qualityPreference = qualityPreference,
+                                    manualStreamId = null,
+                                    resumePositionMs = lastPos,
+                                    retriesRemaining = retriesRemaining - 1,
+                                    failedStreamIds = failedStreamIds,
+                                    onStageChanged = onStageChanged,
+                                    onPrepared = onPrepared,
+                                    onCompletion = onCompletion,
+                                    onError = onError,
+                                    onAutoTransitionToNext = onAutoTransitionToNext
+                                )
+                            } else {
+                                onStageChanged(
+                                    OnlinePlaybackStage.RESOLVING_STREAM,
+                                    OnlinePlaybackStage.RESOLVING_STREAM.defaultMessage
+                                )
+                                resolveAndStartOnlineStream(
+                                    generation = generation,
+                                    song = enrichedSong,
+                                    qualityPreference = qualityPreference,
+                                    manualStreamId = null,
+                                    resumePositionMs = lastPos,
+                                    retriesRemaining = retriesRemaining.coerceAtLeast(1),
+                                    forceRefresh = false,
+                                    failedStreamIds = failedStreamIds,
+                                    onStageChanged = onStageChanged,
+                                    onPrepared = onPrepared,
+                                    onCompletion = onCompletion,
+                                    onError = onError,
+                                    onAutoTransitionToNext = onAutoTransitionToNext,
+                                    bypassHqProvider = true
+                                )
+                            }
+                        }
+                        return@prepareAndPlayOnlineStream
+                    }
+
+                    onStageChanged(
+                        OnlinePlaybackStage.RESOLVING_STREAM,
+                        OnlinePlaybackStage.RESOLVING_STREAM.defaultMessage
+                    )
+                    resolveAndStartOnlineStream(
+                        generation = generation,
+                        song = enrichedSong,
+                        qualityPreference = qualityPreference,
+                        manualStreamId = null,
+                        resumePositionMs = lastPos,
+                        retriesRemaining = retriesRemaining.coerceAtLeast(1),
+                        forceRefresh = false,
+                        failedStreamIds = failedStreamIds,
+                        onStageChanged = onStageChanged,
+                        onPrepared = onPrepared,
+                        onCompletion = onCompletion,
+                        onError = onError,
+                        onAutoTransitionToNext = onAutoTransitionToNext,
+                        bypassHqProvider = true
+                    )
+                    return@prepareAndPlayOnlineStream
+                }
 
                 if (isTransientNetworkError && !isExpired && retriesRemaining > 0) {
                     scheduleNetworkRecovery(

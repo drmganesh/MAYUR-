@@ -18,6 +18,9 @@ class FestivalCalendarRefreshWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
+            return Result.success()
+        }
         val db = SonoraDatabase.getDatabase(applicationContext)
         val repository = FestivalCalendarRepository(
             dao = db.festivalCalendarDao(),

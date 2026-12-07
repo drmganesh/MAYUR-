@@ -127,4 +127,25 @@
     <string name="playlist_import_supported_hint">Supports Spotify, YouTube Music, YouTube playlist links, share links, and exported CSV, JSON, or M3U files.</string>
     <string name="playlist_import_disconnect_spotify">Disconnect Spotify account</string>
     <string name="playlist_import_action_label">Import</string>
+    <string name="hq_audio_title">HQ Audio (JioSaavn)</string>
+    <string name="hq_audio_subtitle_optional">Optional secondary streaming provider</string>
+    <string name="hq_audio_description">Prefer high-quality audio streams when available. Automatically use your default music source when HQ audio is unavailable.</string>
+    <string name="hq_audio_back_desc">Back from HQ Audio settings</string>
+    <string name="hq_audio_locked_desc">Sign in required to unlock HQ Audio</string>
+    <string name="hq_audio_guest_locked_title">Sign in required</string>
+    <string name="hq_audio_guest_locked_body">Sign in to MAYUR to unlock optional HQ Audio (JioSaavn). Guest Mode continues to support unlimited playback through your default online music and video providers.</string>
+    <string name="hq_audio_locked_status_short">Locked • Sign in to enable</string>
+    <string name="hq_audio_enabled_status_short">Enabled • Prefers verified up to 320 kbps</string>
+    <string name="hq_audio_disabled_status_short">Off • Using default music source</string>
+    <string name="hq_audio_connection_status_header">Provider Status</string>
+    <string name="hq_audio_last_source_label">Last playback source</string>
+    <string name="hq_audio_test_connection_cta">Test provider connection</string>
+    <string name="hq_audio_testing_connection">Testing connection…</string>
+    <string name="hq_audio_quality_info_header">Audio Quality &amp; Fallback</string>
+    <string name="hq_audio_quality_bullet_verified">Displays 320 kbps only when confirmed by stream metadata (AAC/M4A). Audio is never upsampled or mislabeled as lossless or Hi-Res.</string>
+    <string name="hq_audio_quality_bullet_matching">Uses strict title, artist, duration, album, language, and version matching. Uncertain matches or outages silently fall back to your default provider without interrupting playback.</string>
+    <string name="hq_audio_license_header">Open-Source Attribution &amp; Legal Notice</string>
+    <string name="settings_stop_internet_when_closed_title">Stop Internet Activity When App Is Closed</string>
+    <string name="settings_stop_internet_when_closed_desc">Automatically stop MAYUR background network requests, periodic sync jobs, and pause active downloads when removed from Recent Apps. Minimizing the app keeps music playing normally.</string>
+    <string name="settings_stop_internet_when_closed_guest_desc">Enabled by default in Guest Mode. Stops MAYUR background network activity when removed from Recent Apps without interrupting music when minimized. Sign in to disable.</string>
 </resources>

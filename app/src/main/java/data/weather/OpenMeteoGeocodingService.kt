@@ -45,11 +45,20 @@ class OpenMeteoGeocodingService(
         private const val MAX_CACHE_ENTRIES = 48
 
         private val sharedHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
+            val builder = OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(15, TimeUnit.SECONDS)
-                .build()
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = builder,
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = setOf("geocoding-api.open-meteo.com")
+            )
+            builder.build().also {
+                data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
+            }
         }
 
         private fun defaultTransport(): WeatherHttpTransport {

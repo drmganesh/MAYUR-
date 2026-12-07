@@ -155,6 +155,9 @@ class ChannelUploadNotificationWorker(
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
+            return@withContext Result.success()
+        }
         try {
             val db = SonoraDatabase.getDatabase(applicationContext)
             val dao = db.dao()
@@ -445,6 +448,9 @@ object ChannelUploadNotificationScheduler {
     }
 
     fun schedulePeriodicChecks(context: Context) {
+        if (!data.network.InternetActivityProtectionController.canScheduleBackgroundNetworkWork(context)) {
+            return
+        }
         runCatching {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)

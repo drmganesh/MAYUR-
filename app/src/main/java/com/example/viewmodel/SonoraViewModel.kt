@@ -269,8 +269,39 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     )
     val authSessionState: StateFlow<domain.auth.AuthSessionState> = mayurAuthRepository.authState
     val featureAccessManager = domain.auth.FeatureAccessManager(authSessionState)
+    val hqAudioPreferences = data.preferences.HqAudioPreferences(application)
+    val jioSaavnHQProvider = data.hq.JioSaavnHQProvider(
+        isSignedInProvider = { authSessionState.value.isSignedIn },
+        isNetworkOnlineProvider = { connectivityMonitor.isCurrentlyOnline() }
+    )
+    val hqAudioSettings: StateFlow<domain.hq.HqAudioSettings> = combine(
+        hqAudioPreferences.settingsFlow,
+        authSessionState
+    ) { saved, auth ->
+        if (auth.isSignedIn) saved else domain.hq.HqAudioSettings.DEFAULT
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, domain.hq.HqAudioSettings.DEFAULT)
+    val hqProviderStatus: StateFlow<domain.hq.HqProviderStatusState> = jioSaavnHQProvider.statusState
+    private val _hqConnectionTestResult = MutableStateFlow<domain.hq.HqConnectionTestResult?>(null)
+    val hqConnectionTestResult: StateFlow<domain.hq.HqConnectionTestResult?> =
+        _hqConnectionTestResult.asStateFlow()
+    private val _pendingReturnToHqSettings = MutableStateFlow(false)
+    val pendingReturnToHqSettings: StateFlow<Boolean> = _pendingReturnToHqSettings.asStateFlow()
+
     val analyticsConsentState: StateFlow<data.preferences.AnalyticsConsentState> =
         mayurAnalyticsManager.consentState
+
+    val internetActivityProtectionPreferences =
+        data.preferences.InternetActivityProtectionPreferences(application)
+    val stopInternetWhenClosed: StateFlow<Boolean> = combine(
+        internetActivityProtectionPreferences.persistedStopInternetWhenClosedFlow,
+        authSessionState
+    ) { savedEnabled, auth ->
+        if (auth.isSignedIn) savedEnabled else true
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        data.preferences.InternetActivityProtectionPreferences.DEFAULT_STOP_INTERNET_WHEN_CLOSED
+    )
 
     private val _featureSignInPrompt = MutableStateFlow<domain.auth.FeatureSignInPromptState?>(null)
     val featureSignInPrompt: StateFlow<domain.auth.FeatureSignInPromptState?> =
@@ -2466,11 +2497,97 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         _featureSignInPrompt.value = null
         if (clearPendingReturn) {
             _pendingReturnFeature.value = null
+            _pendingReturnToHqSettings.value = false
         }
     }
 
     fun consumePendingReturnFeature() {
         _pendingReturnFeature.value = null
+    }
+
+    fun consumePendingReturnToHqSettings() {
+        _pendingReturnToHqSettings.value = false
+    }
+
+    fun requestHqAudioAccess(detailNote: String? = null): Boolean {
+        return when (val decision = featureAccessManager.evaluateHqAudio(detailNote)) {
+            domain.auth.FeatureAccessDecision.Allowed -> true
+            is domain.auth.FeatureAccessDecision.RequiresSignIn -> {
+                _pendingReturnToHqSettings.value = true
+                _featureSignInPrompt.value = decision.prompt
+                false
+            }
+        }
+    }
+
+    fun setHqAudioEnabled(enabled: Boolean) {
+        if (enabled && !requestHqAudioAccess("Sign in to enable optional HQ Audio (JioSaavn).")) {
+            return
+        }
+        val effectiveEnabled = enabled && authSessionState.value.isSignedIn
+        jioSaavnHQProvider.syncState(
+            persistedSettings = domain.hq.HqAudioSettings(enabled = effectiveEnabled),
+            isSignedIn = authSessionState.value.isSignedIn
+        )
+        if (!effectiveEnabled) {
+            unifiedPlaybackController?.clearPreloadedHqTrackOnly()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { hqAudioPreferences.setEnabled(effectiveEnabled) }
+        }
+    }
+
+    fun testHqProviderConnection() {
+        if (!requestHqAudioAccess("Sign in to test and use optional HQ Audio (JioSaavn).")) {
+            return
+        }
+        viewModelScope.launch {
+            val result = jioSaavnHQProvider.testProviderConnection()
+            _hqConnectionTestResult.value = result
+        }
+    }
+
+    /**
+     * Toggles Automatic Internet Activity Protection ("Stop Internet Activity When App Is Closed").
+     * - Default is ON (`true`) for all users.
+     * - Guest users cannot disable it; attempting to disable opens MAYUR's existing sign-in prompt.
+     * - Signed-in users can disable or re-enable it freely, and their saved preference is persisted locally.
+     */
+    fun setStopInternetWhenClosed(enabled: Boolean) {
+        if (!enabled) {
+            when (val decision = featureAccessManager.evaluateDisableInternetActivityProtection()) {
+                domain.auth.FeatureAccessDecision.Allowed -> Unit
+                is domain.auth.FeatureAccessDecision.RequiresSignIn -> {
+                    _featureSignInPrompt.value = decision.prompt
+                    return
+                }
+            }
+        }
+        val isSignedIn = authSessionState.value.isSignedIn
+        data.network.InternetActivityProtectionController.updateAuthAndPersistedPreference(
+            context = getApplication(),
+            persistedEnabled = enabled,
+            isSignedIn = isSignedIn
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                internetActivityProtectionPreferences.setPersistedStopInternetWhenClosed(
+                    enabled = enabled,
+                    isSignedIn = isSignedIn
+                )
+            }
+        }
+    }
+
+    fun onAppForegroundedResumeInternetProtection() {
+        val wasBlocked = data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(getApplication())
+        data.network.InternetActivityProtectionController.onAppForegrounded(getApplication())
+        if (wasBlocked) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { festivalRepository.schedulePeriodicRefresh(getApplication()) }
+                runCatching { data.movies.AmbientMoviesRepository.scheduleDailyBackgroundSync(getApplication()) }
+            }
+        }
     }
 
     fun clearAuthFeedback() {
@@ -2565,11 +2682,16 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun disableRestrictedFeaturesForGuest() {
         _pendingReturnFeature.value = null
+        _pendingReturnToHqSettings.value = false
+        _hqConnectionTestResult.value = null
+        jioSaavnHQProvider.disableForGuestSession()
+        unifiedPlaybackController?.clearPreloadedHqTrackOnly()
         val disabledPet = _virtualPetSettings.value.copy(enabled = false)
         _virtualPetSettings.value = disabledPet
         _seekbarStyle.value = SeekbarStyle.DEFAULT
         preferences.seekbarStyle = SeekbarStyle.DEFAULT
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { hqAudioPreferences.disableForGuest() }
             runCatching { virtualPetPrefs.saveSettings(disabledPet) }
             runCatching {
                 ambientEffectsPrefs.updateWeatherSettings { it.copy(mode = domain.weather.WeatherEffectMode.OFF) }
@@ -3105,6 +3227,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         override fun onRemoteStop() = handleRemoteStopFromService()
         override fun onTransientFocusPause(positionMs: Long) = handleTransientFocusPauseFromService(positionMs)
         override fun onTaskRemovedStop(positionMs: Long, wasPlaying: Boolean) = handleTaskRemovedFromService(positionMs, wasPlaying)
+        override fun onTaskRemovedNetworkShutdown() = handleTaskRemovedNetworkShutdownFromService()
     }
 
     private val serviceConnection = object : ServiceConnection {
@@ -3153,7 +3276,11 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             // Bind audio visualizer & bands flows from AudioEngine
             val engine = connectedService.audioEngine
             engine?.let { eng ->
-                unifiedPlaybackController = UnifiedPlaybackController(eng, onlineRepository)
+                unifiedPlaybackController = UnifiedPlaybackController(
+                    audioEngine = eng,
+                    onlineRepository = onlineRepository,
+                    hqFallbackManager = jioSaavnHQProvider.fallbackManager
+                )
 
                 // Apply restored settings to audio engine
                 eng.setBassBoost(_bassBoost.value)
@@ -3517,6 +3644,32 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     previouslySignedIn = signedIn
                 }
         }
+        viewModelScope.launch {
+            combine(hqAudioPreferences.settingsFlow, authSessionState) { saved, auth ->
+                saved to auth.isSignedIn
+            }.collect { (saved, signedIn) ->
+                jioSaavnHQProvider.syncState(saved, signedIn)
+            }
+        }
+        // Keep InternetActivityProtectionController synced with persisted preference + auth state without mutating saved preference
+        data.network.InternetActivityProtectionController.registerViewModelHooks(
+            onCancelBackgroundNetworkJobs = { handleTaskRemovedNetworkShutdownFromService() },
+            onPauseActiveDownloads = { downloadCoordinator.pauseAllActiveDownloadsForAppClose() }
+        )
+        viewModelScope.launch {
+            combine(
+                internetActivityProtectionPreferences.persistedStopInternetWhenClosedFlow,
+                authSessionState
+            ) { savedEnabled, auth ->
+                savedEnabled to auth.isSignedIn
+            }.collect { (savedEnabled, signedIn) ->
+                data.network.InternetActivityProtectionController.updateAuthAndPersistedPreference(
+                    context = getApplication(),
+                    persistedEnabled = savedEnabled,
+                    isSignedIn = signedIn
+                )
+            }
+        }
         // Deferred Achievements initialization & real history backfill (never blocks first frame)
         viewModelScope.launch(Dispatchers.IO) {
             startupDeferredWorkGate.await()
@@ -3667,14 +3820,22 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             }.getOrDefault(data.preferences.WeatherAmbientSettings.DEFAULT)
 
             weatherRepository.hydrateCacheFromDisk(initialSettings.selectedLocation)
-            if (initialSettings.mode == domain.weather.WeatherEffectMode.AUTOMATIC && isNetworkOnline.value) {
+            if (authSessionState.value.isSignedIn &&
+                initialSettings.mode == domain.weather.WeatherEffectMode.AUTOMATIC &&
+                isNetworkOnline.value &&
+                !data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(getApplication())
+            ) {
                 weatherRepository.refreshWeather(initialSettings.selectedLocation, force = false)
             }
 
             while (true) {
                 delay(data.weather.WeatherRepository.PERIODIC_REFRESH_INTERVAL_MS)
                 val currentSettings = weatherAmbientSettings.value
-                if (currentSettings.mode == domain.weather.WeatherEffectMode.AUTOMATIC && isNetworkOnline.value) {
+                if (authSessionState.value.isSignedIn &&
+                    currentSettings.mode == domain.weather.WeatherEffectMode.AUTOMATIC &&
+                    isNetworkOnline.value &&
+                    !data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(getApplication())
+                ) {
                     weatherRepository.refreshWeather(currentSettings.selectedLocation, force = true)
                 }
                 _festivalReferenceDate.value = java.time.LocalDate.now(domain.weather.SolarPositionCalculator.INDIA_ZONE)
@@ -4448,6 +4609,29 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             explicitlyStopped = false,
             overridePositionMs = positionMs
         )
+    }
+
+    private fun handleTaskRemovedNetworkShutdownFromService() {
+        if (!data.network.InternetActivityProtectionController.isProtectionEffectivelyEnabled(getApplication())) {
+            return
+        }
+        lyricsLoadJob?.cancel(); lyricsLoadJob = null
+        lyricsSearchJob?.cancel(); lyricsSearchJob = null
+        moodDiscoveryJob?.cancel(); moodDiscoveryJob = null
+        indiaDiscoveryJob?.cancel(); indiaDiscoveryJob = null
+        currentSongRecsJob?.cancel(); currentSongRecsJob = null
+        radioTopUpJob?.cancel(); radioTopUpJob = null
+        sonoraRecommendJob?.cancel(); sonoraRecommendJob = null
+        sonoraRecommendDebounceJob?.cancel(); sonoraRecommendDebounceJob = null
+        indiaLocationSearchJob?.cancel(); indiaLocationSearchJob = null
+        weatherLocationSwitchJob?.cancel(); weatherLocationSwitchJob = null
+        downloadFormatResolveJob?.cancel(); downloadFormatResolveJob = null
+        onlineSearchJob?.cancel(); onlineSearchJob = null
+        onlineSuggestionJob?.cancel(); onlineSuggestionJob = null
+        onlineCollectionJob?.cancel(); onlineCollectionJob = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { downloadCoordinator.pauseAllActiveDownloadsForAppClose() }
+        }
     }
 
     /**
