@@ -2,19 +2,21 @@ package com.example.ui.equalizer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,56 +34,69 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CustomEqPresetEntity
+import com.example.equalizer.AdaptiveEqualizerSettings
+import com.example.equalizer.EqFilterType
 import com.example.equalizer.EqualizerMode
 import com.example.equalizer.MacroProfile
+import com.example.equalizer.autoeq.AutoEqCatalog
+import com.example.equalizer.autoeq.AutoEqLegalNotice
+import com.example.equalizer.autoeq.AutoEqProfile
+import com.example.equalizer.autoeq.AutoEqState
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.SonoraViewModel
-import ui.motion.LocalEffectiveMotionState
-import ui.motion.rememberMotionAwareHaptic
-import ui.theme.LocalEditorialColors
-import ui.theme.LocalReduceAnimations
-import kotlin.math.roundToInt
+import domain.color.StudioDynamicColorPalette
+import ui.theme.LocalStudioDynamicColors
+import ui.theme.ProvideStudioDynamicColors
+import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Adaptive 15-Band Equalizer Screen — SONORA AESTHETIC UI.
- * Supports all 9 light/dark editorial themes, Room custom presets,
- * Studio Bass/Treble shelves, Channel Balance, Playback Tempo, and real hardware EQ DSP.
+ * MAYUR Redesigned AMOLED Studio Equalizer Screen.
+ * Three-tab floating console:
+ *  - EQ: 10-band ISO octave faders + Preamp, Dynamic|Manual toggle, Equ/Limit/Graph pills,
+ *        AutoEq Headphone Selector pill (bottom sheet over 8,850 profiles), Bass & Treble knobs.
+ *  - Effects: Stereo Compressor (6 knobs), Balance & EQ Output Volume Stage, Filter & Damping,
+ *        Reverb & Stereo Expansion, Effect Fade & Peak Limiter.
+ *  - Presets: Live Frequency Response Graph, 16 10-band presets, Room custom presets, Dynamic Pad,
+ *        Macro Q curve, Playback Tempo.
  */
 @Composable
 fun AdaptiveEqualizerScreen(
@@ -91,727 +106,1111 @@ fun AdaptiveEqualizerScreen(
 ) {
     BackHandler { onBack() }
 
-    val performHaptic = rememberMotionAwareHaptic()
-    val motionState = LocalEffectiveMotionState.current
-    val colors = LocalEditorialColors.current
-    val reduceAnimations = LocalReduceAnimations.current || !motionState.animationsEnabled
-    val scrollState = rememberScrollState()
-
     val settings by viewModel.equalizerSettings.collectAsState()
     val responseCurve by viewModel.equalizerResponseCurve.collectAsState()
+    val autoEqResponseCurve by viewModel.equalizerAutoEqResponseCurve.collectAsState()
+    val autoEqState by viewModel.autoEqState.collectAsState()
+    val autoEqCatalog = remember(viewModel) { viewModel.getAutoEqCatalog() }
     val autoHeadroomDb by viewModel.equalizerAutoHeadroomDb.collectAsState()
+    val dynamicOffsets by viewModel.equalizerDynamicOffsets.collectAsState()
+    val compressorGrDb by viewModel.equalizerCompressorGrDb.collectAsState()
+    val limiterGrDb by viewModel.equalizerLimiterGrDb.collectAsState()
     val customPresets by viewModel.customEqPresets.collectAsState()
-    val spatialConfig by viewModel.spatialConfig.collectAsState()
     val playbackSpeed by viewModel.playbackSpeed.collectAsState()
     val connectedDevice by viewModel.connectedAudioDeviceName.collectAsState()
-    val isHardwareSupported by viewModel.isHardwareEqSupported.collectAsState()
     val globalBypass by viewModel.globalEffectsBypass.collectAsState()
+    val studioColorState by viewModel.studioDynamicColorState.collectAsState()
 
-    val isEnabled = settings.isEnabled && !globalBypass
-    val currentMode = settings.mode
-    val accentColor = if (isEnabled) colors.accentStrong else colors.textMuted
+    ProvideStudioDynamicColors(palette = studioColorState.palette) {
+        EqualizerConsoleScaffold(
+            settings = settings,
+        responseCurve = responseCurve,
+        autoEqResponseCurve = autoEqResponseCurve,
+        autoEqState = autoEqState,
+        autoEqCatalog = autoEqCatalog,
+        autoHeadroomDb = autoHeadroomDb,
+        dynamicOffsets = dynamicOffsets,
+        compressorGrDb = compressorGrDb,
+        limiterGrDb = limiterGrDb,
+        customPresets = customPresets,
+        playbackSpeed = playbackSpeed,
+        connectedDevice = connectedDevice,
+        globalBypass = globalBypass,
+        onBack = onBack,
+        onMasterEnabledChange = { viewModel.setEqualizerMasterEnabled(it) },
+        onModeChange = { viewModel.setEqualizerMode(it) },
+        onBandChange = { idx, gain -> viewModel.setEqualizerBandGain(idx, gain) },
+        onPreampChange = { viewModel.setEqualizerPreampDb(it) },
+        onBassChange = { viewModel.setEqualizerBassDb(it) },
+        onTrebleChange = { viewModel.setEqualizerTrebleDb(it) },
+        onDynamicPadChange = { tilt, contour -> viewModel.setEqualizerDynamicPad(tilt, contour) },
+        onMacroProfileChange = { viewModel.setEqualizerMacroProfile(it) },
+        onSelectPreset = { viewModel.selectEqualizerSoundProfile(it) },
+        onSelectCustom = { viewModel.restoreCustomEqualizer() },
+        onSaveCustomPreset = { viewModel.saveCustomEqPreset(it) },
+        onApplyCustomPreset = { viewModel.applyCustomEqPreset(it) },
+        onDeleteCustomPreset = { viewModel.deleteCustomEqPreset(it) },
+        onResetFlat = { viewModel.resetEqualizerToFlat() },
+        onResetAllEffects = { viewModel.resetAllEqualizerEffects() },
+        onPlaybackSpeedChange = { viewModel.setPlaybackSpeed(it) },
+        onAutoEqEnabledChange = { viewModel.setAutoEqEnabled(it) },
+        onSelectAutoEqProfile = { viewModel.selectAutoEqProfile(it) },
+        onSelectAutoEqTarget = { viewModel.setAutoEqTargetCurve(it) },
+        onResetAutoEq = { viewModel.resetAutoEq() },
+        onSearchAutoEqProfiles = { q, m -> viewModel.searchAutoEqProfiles(q, m) },
+        onCompressorEnabledChange = { viewModel.setEqCompressorEnabled(it) },
+        onCompressorAttackChange = { viewModel.setEqCompressorAttackMs(it) },
+        onCompressorReleaseChange = { viewModel.setEqCompressorReleaseMs(it) },
+        onCompressorRatioChange = { viewModel.setEqCompressorRatio(it) },
+        onCompressorSidechainFreqChange = { viewModel.setEqCompressorSidechainFreqHz(it) },
+        onCompressorThresholdChange = { viewModel.setEqCompressorThresholdDb(it) },
+        onCompressorGainChange = { viewModel.setEqCompressorMakeupGainDb(it) },
+        onResetCompressor = { viewModel.resetEqCompressor() },
+        onBalanceChange = { viewModel.setEqBalance(it) },
+        onOutputVolumeChange = { viewModel.setEqOutputVolumePercent(it) },
+        onResetBalanceAndVolume = { viewModel.resetEqBalanceAndVolume() },
+        onFilterEnabledChange = { viewModel.setEqFilterEnabled(it) },
+        onFilterTypeChange = { viewModel.setEqFilterType(it) },
+        onFilterCutoffChange = { viewModel.setEqFilterCutoffHz(it) },
+        onFilterQChange = { viewModel.setEqFilterResonanceQ(it) },
+        onFilterDampingChange = { viewModel.setEqFilterDamping(it) },
+        onResetFilter = { viewModel.resetEqFilter() },
+        onReverbEnabledChange = { viewModel.setEqReverbEnabled(it) },
+        onReverbRoomSizeChange = { viewModel.setEqReverbRoomSize(it) },
+        onReverbPreDelayMsChange = { viewModel.setEqReverbPreDelayMs(it) },
+        onReverbPreDelayMixChange = { viewModel.setEqReverbPreDelayMix(it) },
+        onReverbMixChange = { viewModel.setEqReverbMix(it) },
+        onReverbDampingChange = { viewModel.setEqReverbDamping(it) },
+        onStereoExpansionChange = { viewModel.setEqStereoExpansionPercent(it) },
+        onResetReverbSpatial = { viewModel.resetEqReverbSpatial() },
+        onEffectFadeMsChange = { viewModel.setEqEffectFadeMs(it) },
+        onLimiterEnabledChange = { viewModel.setEqLimiterEnabled(it) },
+        onLimiterThresholdChange = { viewModel.setEqLimiterThresholdDb(it) },
+        onLimiterAttackChange = { viewModel.setEqLimiterAttackMs(it) },
+        onLimiterReleaseChange = { viewModel.setEqLimiterReleaseMs(it) },
+            onResetLimiter = { viewModel.resetEqLimiter() },
+            modifier = modifier
+        )
+    }
+}
 
+/**
+ * Stateless AMOLED Equalizer Console UI scaffold (directly testable in Robolectric Compose tests).
+ */
+@Composable
+fun EqualizerConsoleScaffold(
+    settings: AdaptiveEqualizerSettings,
+    responseCurve: FloatArray,
+    autoEqResponseCurve: FloatArray,
+    autoEqState: AutoEqState,
+    autoEqCatalog: AutoEqCatalog,
+    autoHeadroomDb: Float,
+    dynamicOffsets: FloatArray,
+    compressorGrDb: Float,
+    limiterGrDb: Float,
+    customPresets: List<CustomEqPresetEntity>,
+    playbackSpeed: Float,
+    connectedDevice: String,
+    globalBypass: Boolean,
+    onBack: () -> Unit,
+    onMasterEnabledChange: (Boolean) -> Unit,
+    onModeChange: (EqualizerMode) -> Unit,
+    onBandChange: (Int, Float) -> Unit,
+    onPreampChange: (Float) -> Unit,
+    onBassChange: (Float) -> Unit,
+    onTrebleChange: (Float) -> Unit,
+    onDynamicPadChange: (Float, Float) -> Unit,
+    onMacroProfileChange: (MacroProfile) -> Unit,
+    onSelectPreset: (String) -> Unit,
+    onSelectCustom: () -> Unit,
+    onSaveCustomPreset: (String) -> Unit,
+    onApplyCustomPreset: (CustomEqPresetEntity) -> Unit,
+    onDeleteCustomPreset: (String) -> Unit,
+    onResetFlat: () -> Unit,
+    onResetAllEffects: () -> Unit,
+    onPlaybackSpeedChange: (Float) -> Unit,
+    onAutoEqEnabledChange: (Boolean) -> Unit,
+    onSelectAutoEqProfile: (String) -> Unit,
+    onSelectAutoEqTarget: (String) -> Unit,
+    onResetAutoEq: () -> Unit,
+    onSearchAutoEqProfiles: (String, String?) -> List<AutoEqProfile>,
+    onCompressorEnabledChange: (Boolean) -> Unit,
+    onCompressorAttackChange: (Float) -> Unit,
+    onCompressorReleaseChange: (Float) -> Unit,
+    onCompressorRatioChange: (Float) -> Unit,
+    onCompressorSidechainFreqChange: (Float) -> Unit,
+    onCompressorThresholdChange: (Float) -> Unit,
+    onCompressorGainChange: (Float) -> Unit,
+    onResetCompressor: () -> Unit,
+    onBalanceChange: (Float) -> Unit,
+    onOutputVolumeChange: (Float) -> Unit,
+    onResetBalanceAndVolume: () -> Unit,
+    onFilterEnabledChange: (Boolean) -> Unit,
+    onFilterTypeChange: (EqFilterType) -> Unit,
+    onFilterCutoffChange: (Float) -> Unit,
+    onFilterQChange: (Float) -> Unit,
+    onFilterDampingChange: (Float) -> Unit,
+    onResetFilter: () -> Unit,
+    onReverbEnabledChange: (Boolean) -> Unit,
+    onReverbRoomSizeChange: (Float) -> Unit,
+    onReverbPreDelayMsChange: (Float) -> Unit,
+    onReverbPreDelayMixChange: (Float) -> Unit,
+    onReverbMixChange: (Float) -> Unit,
+    onReverbDampingChange: (Float) -> Unit,
+    onStereoExpansionChange: (Float) -> Unit,
+    onResetReverbSpatial: () -> Unit,
+    onEffectFadeMsChange: (Float) -> Unit,
+    onLimiterEnabledChange: (Boolean) -> Unit,
+    onLimiterThresholdChange: (Float) -> Unit,
+    onLimiterAttackChange: (Float) -> Unit,
+    onLimiterReleaseChange: (Float) -> Unit,
+    onResetLimiter: () -> Unit,
+    modifier: Modifier = Modifier,
+    dynamicColors: StudioDynamicColorPalette? = null
+) {
+    if (dynamicColors != null) {
+        ProvideStudioDynamicColors(palette = dynamicColors) {
+            EqualizerConsoleScaffoldContent(
+                settings = settings,
+                responseCurve = responseCurve,
+                autoEqResponseCurve = autoEqResponseCurve,
+                autoEqState = autoEqState,
+                autoEqCatalog = autoEqCatalog,
+                autoHeadroomDb = autoHeadroomDb,
+                dynamicOffsets = dynamicOffsets,
+                compressorGrDb = compressorGrDb,
+                limiterGrDb = limiterGrDb,
+                customPresets = customPresets,
+                playbackSpeed = playbackSpeed,
+                connectedDevice = connectedDevice,
+                globalBypass = globalBypass,
+                onBack = onBack,
+                onMasterEnabledChange = onMasterEnabledChange,
+                onModeChange = onModeChange,
+                onBandChange = onBandChange,
+                onPreampChange = onPreampChange,
+                onBassChange = onBassChange,
+                onTrebleChange = onTrebleChange,
+                onDynamicPadChange = onDynamicPadChange,
+                onMacroProfileChange = onMacroProfileChange,
+                onSelectPreset = onSelectPreset,
+                onSelectCustom = onSelectCustom,
+                onSaveCustomPreset = onSaveCustomPreset,
+                onApplyCustomPreset = onApplyCustomPreset,
+                onDeleteCustomPreset = onDeleteCustomPreset,
+                onResetFlat = onResetFlat,
+                onResetAllEffects = onResetAllEffects,
+                onPlaybackSpeedChange = onPlaybackSpeedChange,
+                onAutoEqEnabledChange = onAutoEqEnabledChange,
+                onSelectAutoEqProfile = onSelectAutoEqProfile,
+                onSelectAutoEqTarget = onSelectAutoEqTarget,
+                onResetAutoEq = onResetAutoEq,
+                onSearchAutoEqProfiles = onSearchAutoEqProfiles,
+                onCompressorEnabledChange = onCompressorEnabledChange,
+                onCompressorAttackChange = onCompressorAttackChange,
+                onCompressorReleaseChange = onCompressorReleaseChange,
+                onCompressorRatioChange = onCompressorRatioChange,
+                onCompressorSidechainFreqChange = onCompressorSidechainFreqChange,
+                onCompressorThresholdChange = onCompressorThresholdChange,
+                onCompressorGainChange = onCompressorGainChange,
+                onResetCompressor = onResetCompressor,
+                onBalanceChange = onBalanceChange,
+                onOutputVolumeChange = onOutputVolumeChange,
+                onResetBalanceAndVolume = onResetBalanceAndVolume,
+                onFilterEnabledChange = onFilterEnabledChange,
+                onFilterTypeChange = onFilterTypeChange,
+                onFilterCutoffChange = onFilterCutoffChange,
+                onFilterQChange = onFilterQChange,
+                onFilterDampingChange = onFilterDampingChange,
+                onResetFilter = onResetFilter,
+                onReverbEnabledChange = onReverbEnabledChange,
+                onReverbRoomSizeChange = onReverbRoomSizeChange,
+                onReverbPreDelayMsChange = onReverbPreDelayMsChange,
+                onReverbPreDelayMixChange = onReverbPreDelayMixChange,
+                onReverbMixChange = onReverbMixChange,
+                onReverbDampingChange = onReverbDampingChange,
+                onStereoExpansionChange = onStereoExpansionChange,
+                onResetReverbSpatial = onResetReverbSpatial,
+                onEffectFadeMsChange = onEffectFadeMsChange,
+                onLimiterEnabledChange = onLimiterEnabledChange,
+                onLimiterThresholdChange = onLimiterThresholdChange,
+                onLimiterAttackChange = onLimiterAttackChange,
+                onLimiterReleaseChange = onLimiterReleaseChange,
+                onResetLimiter = onResetLimiter,
+                modifier = modifier
+            )
+        }
+    } else {
+        EqualizerConsoleScaffoldContent(
+            settings = settings,
+            responseCurve = responseCurve,
+            autoEqResponseCurve = autoEqResponseCurve,
+            autoEqState = autoEqState,
+            autoEqCatalog = autoEqCatalog,
+            autoHeadroomDb = autoHeadroomDb,
+            dynamicOffsets = dynamicOffsets,
+            compressorGrDb = compressorGrDb,
+            limiterGrDb = limiterGrDb,
+            customPresets = customPresets,
+            playbackSpeed = playbackSpeed,
+            connectedDevice = connectedDevice,
+            globalBypass = globalBypass,
+            onBack = onBack,
+            onMasterEnabledChange = onMasterEnabledChange,
+            onModeChange = onModeChange,
+            onBandChange = onBandChange,
+            onPreampChange = onPreampChange,
+            onBassChange = onBassChange,
+            onTrebleChange = onTrebleChange,
+            onDynamicPadChange = onDynamicPadChange,
+            onMacroProfileChange = onMacroProfileChange,
+            onSelectPreset = onSelectPreset,
+            onSelectCustom = onSelectCustom,
+            onSaveCustomPreset = onSaveCustomPreset,
+            onApplyCustomPreset = onApplyCustomPreset,
+            onDeleteCustomPreset = onDeleteCustomPreset,
+            onResetFlat = onResetFlat,
+            onResetAllEffects = onResetAllEffects,
+            onPlaybackSpeedChange = onPlaybackSpeedChange,
+            onAutoEqEnabledChange = onAutoEqEnabledChange,
+            onSelectAutoEqProfile = onSelectAutoEqProfile,
+            onSelectAutoEqTarget = onSelectAutoEqTarget,
+            onResetAutoEq = onResetAutoEq,
+            onSearchAutoEqProfiles = onSearchAutoEqProfiles,
+            onCompressorEnabledChange = onCompressorEnabledChange,
+            onCompressorAttackChange = onCompressorAttackChange,
+            onCompressorReleaseChange = onCompressorReleaseChange,
+            onCompressorRatioChange = onCompressorRatioChange,
+            onCompressorSidechainFreqChange = onCompressorSidechainFreqChange,
+            onCompressorThresholdChange = onCompressorThresholdChange,
+            onCompressorGainChange = onCompressorGainChange,
+            onResetCompressor = onResetCompressor,
+            onBalanceChange = onBalanceChange,
+            onOutputVolumeChange = onOutputVolumeChange,
+            onResetBalanceAndVolume = onResetBalanceAndVolume,
+            onFilterEnabledChange = onFilterEnabledChange,
+            onFilterTypeChange = onFilterTypeChange,
+            onFilterCutoffChange = onFilterCutoffChange,
+            onFilterQChange = onFilterQChange,
+            onFilterDampingChange = onFilterDampingChange,
+            onResetFilter = onResetFilter,
+            onReverbEnabledChange = onReverbEnabledChange,
+            onReverbRoomSizeChange = onReverbRoomSizeChange,
+            onReverbPreDelayMsChange = onReverbPreDelayMsChange,
+            onReverbPreDelayMixChange = onReverbPreDelayMixChange,
+            onReverbMixChange = onReverbMixChange,
+            onReverbDampingChange = onReverbDampingChange,
+            onStereoExpansionChange = onStereoExpansionChange,
+            onResetReverbSpatial = onResetReverbSpatial,
+            onEffectFadeMsChange = onEffectFadeMsChange,
+            onLimiterEnabledChange = onLimiterEnabledChange,
+            onLimiterThresholdChange = onLimiterThresholdChange,
+            onLimiterAttackChange = onLimiterAttackChange,
+            onLimiterReleaseChange = onLimiterReleaseChange,
+            onResetLimiter = onResetLimiter,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun EqualizerConsoleScaffoldContent(
+    settings: AdaptiveEqualizerSettings,
+    responseCurve: FloatArray,
+    autoEqResponseCurve: FloatArray,
+    autoEqState: AutoEqState,
+    autoEqCatalog: AutoEqCatalog,
+    autoHeadroomDb: Float,
+    dynamicOffsets: FloatArray,
+    compressorGrDb: Float,
+    limiterGrDb: Float,
+    customPresets: List<CustomEqPresetEntity>,
+    playbackSpeed: Float,
+    connectedDevice: String,
+    globalBypass: Boolean,
+    onBack: () -> Unit,
+    onMasterEnabledChange: (Boolean) -> Unit,
+    onModeChange: (EqualizerMode) -> Unit,
+    onBandChange: (Int, Float) -> Unit,
+    onPreampChange: (Float) -> Unit,
+    onBassChange: (Float) -> Unit,
+    onTrebleChange: (Float) -> Unit,
+    onDynamicPadChange: (Float, Float) -> Unit,
+    onMacroProfileChange: (MacroProfile) -> Unit,
+    onSelectPreset: (String) -> Unit,
+    onSelectCustom: () -> Unit,
+    onSaveCustomPreset: (String) -> Unit,
+    onApplyCustomPreset: (CustomEqPresetEntity) -> Unit,
+    onDeleteCustomPreset: (String) -> Unit,
+    onResetFlat: () -> Unit,
+    onResetAllEffects: () -> Unit,
+    onPlaybackSpeedChange: (Float) -> Unit,
+    onAutoEqEnabledChange: (Boolean) -> Unit,
+    onSelectAutoEqProfile: (String) -> Unit,
+    onSelectAutoEqTarget: (String) -> Unit,
+    onResetAutoEq: () -> Unit,
+    onSearchAutoEqProfiles: (String, String?) -> List<AutoEqProfile>,
+    onCompressorEnabledChange: (Boolean) -> Unit,
+    onCompressorAttackChange: (Float) -> Unit,
+    onCompressorReleaseChange: (Float) -> Unit,
+    onCompressorRatioChange: (Float) -> Unit,
+    onCompressorSidechainFreqChange: (Float) -> Unit,
+    onCompressorThresholdChange: (Float) -> Unit,
+    onCompressorGainChange: (Float) -> Unit,
+    onResetCompressor: () -> Unit,
+    onBalanceChange: (Float) -> Unit,
+    onOutputVolumeChange: (Float) -> Unit,
+    onResetBalanceAndVolume: () -> Unit,
+    onFilterEnabledChange: (Boolean) -> Unit,
+    onFilterTypeChange: (EqFilterType) -> Unit,
+    onFilterCutoffChange: (Float) -> Unit,
+    onFilterQChange: (Float) -> Unit,
+    onFilterDampingChange: (Float) -> Unit,
+    onResetFilter: () -> Unit,
+    onReverbEnabledChange: (Boolean) -> Unit,
+    onReverbRoomSizeChange: (Float) -> Unit,
+    onReverbPreDelayMsChange: (Float) -> Unit,
+    onReverbPreDelayMixChange: (Float) -> Unit,
+    onReverbMixChange: (Float) -> Unit,
+    onReverbDampingChange: (Float) -> Unit,
+    onStereoExpansionChange: (Float) -> Unit,
+    onResetReverbSpatial: () -> Unit,
+    onEffectFadeMsChange: (Float) -> Unit,
+    onLimiterEnabledChange: (Boolean) -> Unit,
+    onLimiterThresholdChange: (Float) -> Unit,
+    onLimiterAttackChange: (Float) -> Unit,
+    onLimiterReleaseChange: (Float) -> Unit,
+    onResetLimiter: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dynColors = LocalStudioDynamicColors.current
+    var activeTab by rememberSaveable { mutableStateOf(EqualizerConsoleTab.EQUALIZER) }
+    var showGraphInEqTab by rememberSaveable { mutableStateOf(false) }
+    var showAutoEqSheet by rememberSaveable { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
+    var showLicenseDialog by remember { mutableStateOf(false) }
 
+    val masterActive = settings.isEnabled && !globalBypass
     val hasCustomCurve = remember(settings.customBands, settings.customPreampDb) {
-        settings.customBands.any { kotlin.math.abs(it) >= 0.05f } || kotlin.math.abs(settings.customPreampDb) >= 0.05f
+        settings.customBands.any { abs(it) > 0.05f } || abs(settings.customPreampDb) > 0.05f
     }
-
-    val bassAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour, settings.selectedProfileId) {
-        val eff = settings.getEffectiveGains()
-        ((eff[0] + eff[1]) / 2f).coerceIn(-15f, 15f)
-    }
-    val trebleAvg = remember(settings.manualBands, settings.mode, settings.tilt, settings.contour, settings.selectedProfileId) {
-        val eff = settings.getEffectiveGains()
-        ((eff[13] + eff[14]) / 2f).coerceIn(-15f, 15f)
-    }
-    var bassShelf by remember(bassAvg) { mutableFloatStateOf(bassAvg) }
-    var trebleShelf by remember(trebleAvg) { mutableFloatStateOf(trebleAvg) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.backgroundBrush)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(
+                        dynColors.darkSurfaceTint.copy(alpha = 0.65f),
+                        EqConsolePalette.Background,
+                        dynColors.primaryAccent.copy(alpha = 0.08f)
+                    )
+                )
+            )
+            .testTag("eq_console_root")
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .testTag("adaptive_equalizer_screen"),
-        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 640.dp)
+                .align(Alignment.TopCenter)
         ) {
-            // 1. Editorial Header
+            // Compact AMOLED Console Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.size(48.dp).testTag("eq_back_button")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("eq_back_button")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(colors.surface)
-                            .border(0.75.dp, colors.cardBorder, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = EqConsolePalette.TextPrimary
+                    )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Equalizer",
-                            fontFamily = OutfitFontFamily,
-                            color = colors.textPrimary,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        if (isEnabled) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .background(accentColor, CircleShape)
-                            )
-                        }
-                    }
                     Text(
-                        text = when {
-                            globalBypass -> "Bypassed via Global Studio Switch"
-                            isEnabled -> "15-Band Adaptive DSP • $connectedDevice"
-                            else -> "Bypassed • Clean Direct Output"
+                        text = "Equalizer",
+                        fontFamily = OutfitFontFamily,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EqConsolePalette.TextPrimary
+                    )
+                    Text(
+                        text = if (globalBypass) {
+                            "Global Audio Studio Bypass Active"
+                        } else {
+                            "$connectedDevice • 10-Band Studio DSP"
                         },
                         fontFamily = PlusJakartaFontFamily,
-                        color = if (isEnabled) colors.accentStrong else colors.textMuted,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
+                        color = if (globalBypass) dynColors.limiterAccent else EqConsolePalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 IconButton(
-                    onClick = {
-                        performHaptic(HapticFeedbackType.TextHandleMove)
-                        viewModel.resetEqualizerToFlat()
-                    },
-                    enabled = isEnabled,
-                    modifier = Modifier.size(48.dp).testTag("eq_reset_button")
+                    onClick = onResetFlat,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("eq_reset_flat_button")
                 ) {
                     Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "Reset to Flat",
-                        tint = if (isEnabled) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Reset EQ to Flat",
+                        tint = EqConsolePalette.TextSecondary
                     )
                 }
 
-                Switch(
-                    checked = settings.isEnabled,
-                    onCheckedChange = { checked ->
-                        performHaptic(HapticFeedbackType.TextHandleMove)
-                        viewModel.setEqualizerMasterEnabled(checked)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.onAccentStrong,
-                        checkedTrackColor = colors.accentStrong,
-                        uncheckedThumbColor = colors.textMuted,
-                        uncheckedTrackColor = colors.surfaceTinted
-                    ),
-                    modifier = Modifier.testTag("eq_master_switch")
-                )
-            }
-
-            if (!isHardwareSupported) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surfaceTinted,
-                    border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.accentStrong, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Start a track or connect audio output to attach the hardware EQ session.",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 11.sp,
-                            color = colors.textSecondary
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("eq_top_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More Equalizer Options",
+                            tint = EqConsolePalette.TextPrimary
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        modifier = Modifier.background(EqConsolePalette.SurfaceElevated)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Save Custom Preset", color = EqConsolePalette.TextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showSavePresetDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Reset 10-Band EQ Flat", color = EqConsolePalette.TextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onResetFlat()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Reset All Effects", color = EqConsolePalette.TextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onResetAllEffects()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("AutoEq MIT License & Sources", color = EqConsolePalette.TextSecondary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showLicenseDialog = true
+                            }
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 2. Large Rounded Segmented Control: DYNAMIC | MANUAL
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = colors.surfaceTinted,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .border(0.75.dp, colors.cardBorder, RoundedCornerShape(22.dp))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val isDynamic = currentMode == EqualizerMode.DYNAMIC
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (isDynamic) colors.accentPill else Color.Transparent)
-                            .clickable(enabled = isEnabled) {
-                                performHaptic(HapticFeedbackType.TextHandleMove)
-                                viewModel.setEqualizerMode(EqualizerMode.DYNAMIC)
-                            }
-                            .testTag("eq_mode_dynamic"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "DYNAMIC",
-                            fontFamily = OutfitFontFamily,
-                            color = if (isDynamic) colors.onAccentPill else colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = if (isDynamic) FontWeight.Bold else FontWeight.Medium,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-
-                    val isManual = currentMode == EqualizerMode.MANUAL
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (isManual) colors.accentPill else Color.Transparent)
-                            .clickable(enabled = isEnabled) {
-                                performHaptic(HapticFeedbackType.TextHandleMove)
-                                viewModel.setEqualizerMode(EqualizerMode.MANUAL)
-                            }
-                            .testTag("eq_mode_manual"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "MANUAL (15-BAND)",
-                            fontFamily = OutfitFontFamily,
-                            color = if (isManual) colors.onAccentPill else colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = if (isManual) FontWeight.Bold else FontWeight.Medium,
-                            letterSpacing = 0.6.sp
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 3. Live Frequency Response Graph
-            FrequencyResponseGraph(
-                responseDb = responseCurve,
-                isEnabled = isEnabled,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 3b. 16 Professional Audio Presets + Custom Recall
-            AudioPresetSelector(
-                selectedProfileId = settings.selectedProfileId,
-                isEnabled = isEnabled,
-                hasCustomCurve = hasCustomCurve,
-                onSelectPreset = { viewModel.selectEqualizerSoundProfile(it) },
-                onSelectCustom = { viewModel.restoreCustomEqualizer() },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 4. Mode-Dependent Controls
+            // Tabbed Console Body
             AnimatedContent(
-                targetState = currentMode,
-                transitionSpec = {
-                    val dur = if (reduceAnimations) 0 else 220
-                    fadeIn(animationSpec = tween(dur)) togetherWith fadeOut(animationSpec = tween(dur))
-                },
-                label = "eqModeTransition"
-            ) { targetMode ->
-                when (targetMode) {
-                    EqualizerMode.DYNAMIC -> {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            DynamicEqualizerPad(
-                                tilt = settings.tilt,
-                                contour = settings.contour,
-                                isEnabled = isEnabled,
-                                onPositionChanged = { newTilt, newContour ->
-                                    viewModel.setEqualizerDynamicPad(newTilt, newContour)
-                                },
-                                onReset = {
-                                    viewModel.setEqualizerDynamicPad(0f, 0f)
-                                },
+                targetState = activeTab,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                label = "eq_console_tab_content",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { tab ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 4.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (tab) {
+                        EqualizerConsoleTab.EQUALIZER -> {
+                            // Collapsible Frequency Response Graph
+                            AnimatedVisibility(visible = showGraphInEqTab) {
+                                FrequencyResponseGraph(
+                                    curveDb = responseCurve,
+                                    isEnabled = masterActive,
+                                    autoEqCurveDb = autoEqResponseCurve,
+                                    autoEqActive = masterActive && autoEqState.isActive
+                                )
+                            }
+
+                            // 10-Band Vertical Faders + Dedicated Left Preamp Fader
+                            ManualEqualizerPanel(
+                                bands = settings.getEffectiveGains(),
+                                preampDb = settings.preampDb,
+                                autoHeadroomDb = autoHeadroomDb,
+                                isEnabled = masterActive,
+                                dynamicModeActive = settings.mode == EqualizerMode.DYNAMIC,
+                                dynamicOffsets = dynamicOffsets,
+                                onBandChange = onBandChange,
+                                onPreampChange = onPreampChange
+                            )
+
+                            // Wide Dynamic | Manual Mode Segmented Bar
+                            DynamicManualModeBar(
+                                mode = settings.mode,
+                                isEnabled = masterActive,
+                                onModeChange = onModeChange
+                            )
+
+                            // Action Row: Equ, Limit, Graph, Center AutoEq Headphone Pill, More button
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ConsolePillButton(
+                                    text = "Equ",
+                                    active = settings.isEnabled,
+                                    activeColor = dynColors.primaryAccent,
+                                    onClick = { onMasterEnabledChange(!settings.isEnabled) },
+                                    testTagName = "eq_master_toggle"
+                                )
+
+                                ConsolePillButton(
+                                    text = "Limit",
+                                    active = settings.limiterEnabled,
+                                    activeColor = dynColors.limiterAccent,
+                                    onClick = { onLimiterEnabledChange(!settings.limiterEnabled) },
+                                    testTagName = "eq_limiter_pill"
+                                )
+
+                                ConsolePillButton(
+                                    text = "",
+                                    icon = Icons.AutoMirrored.Rounded.ShowChart,
+                                    active = showGraphInEqTab,
+                                    activeColor = dynColors.secondaryAccent,
+                                    onClick = { showGraphInEqTab = !showGraphInEqTab },
+                                    testTagName = "eq_graph_toggle"
+                                )
+
+                                AutoEqProfileSelectorPill(
+                                    autoEqState = autoEqState,
+                                    masterEqEnabled = masterActive,
+                                    onClick = { showAutoEqSheet = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            // Large Bass & Treble Glowing Rotary Knobs (matching reference Screen 1)
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = if (masterActive) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (masterActive) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+                                ),
                                 modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            MacroProfileControl(
-                                currentMacro = settings.macroProfile,
-                                isEnabled = isEnabled,
-                                onMacroSelected = { viewModel.setEqualizerMacroProfile(it) }
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            SoundProfileSelector(
-                                selectedProfileId = settings.selectedProfileId,
-                                isEnabled = isEnabled,
-                                onSelectProfile = { viewModel.selectEqualizerSoundProfile(it) }
-                            )
-                        }
-                    }
-
-                    EqualizerMode.MANUAL -> {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            ManualEqualizerScreen(
-                                bandGains = settings.manualBands,
-                                isEnabled = isEnabled,
-                                onGainChanged = { index, gainDb ->
-                                    viewModel.setEqualizerBandGain(index, gainDb)
-                                },
-                                onResetAllBands = {
-                                    viewModel.resetEqualizerToFlat()
-                                }
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            MacroProfileControl(
-                                currentMacro = settings.macroProfile,
-                                isEnabled = isEnabled,
-                                onMacroSelected = { viewModel.setEqualizerMacroProfile(it) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 5. Custom Presets Manager (Room Persisted)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = colors.surface,
-                border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "CUSTOM PRESETS",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                color = colors.textMuted
-                            )
-                            Text(
-                                text = "Save & recall your tuned 15-band curves",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Button(
-                            onClick = { showSavePresetDialog = true },
-                            enabled = isEnabled,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentPill,
-                                contentColor = colors.onAccentPill
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(40.dp).testTag("eq_save_custom_preset_button")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Save", fontFamily = PlusJakartaFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-
-                    if (customPresets.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(customPresets, key = { it.name }) { preset ->
-                                val selected = settings.selectedProfileId == "user_${preset.name}"
-                                Surface(
-                                    onClick = { viewModel.applyCustomEqPreset(preset) },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (selected) colors.accentPill else colors.surfaceTinted,
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (selected) colors.accentStrong else colors.cardBorder
-                                    ),
-                                    modifier = Modifier.height(40.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 14.dp, horizontal = 12.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = preset.name,
-                                            fontFamily = PlusJakartaFontFamily,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 12.sp,
-                                            color = if (selected) colors.onAccentPill else colors.textPrimary
+                                        ProRotaryKnob(
+                                            label = "Bass",
+                                            value = settings.bassDb,
+                                            minValue = -12f,
+                                            maxValue = 12f,
+                                            defaultValue = 0f,
+                                            valueText = "${formatSignedDb(settings.bassDb)} dB",
+                                            unitSubtitle = "105 Hz Shelf",
+                                            bipolar = true,
+                                            isEnabled = masterActive,
+                                            knobSize = 114.dp,
+                                            accentColor = dynColors.primaryAccent,
+                                            onValueChange = onBassChange,
+                                            testTagName = "eq_bass_knob"
                                         )
-                                        IconButton(
-                                            onClick = { viewModel.deleteCustomEqPreset(preset.name) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = "Delete preset ${preset.name}",
-                                                tint = colors.textMuted,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+
+                                        ProRotaryKnob(
+                                            label = "Treble",
+                                            value = settings.trebleDb,
+                                            minValue = -12f,
+                                            maxValue = 12f,
+                                            defaultValue = 0f,
+                                            valueText = "${formatSignedDb(settings.trebleDb)} dB",
+                                            unitSubtitle = "8 kHz Shelf",
+                                            bipolar = true,
+                                            isEnabled = masterActive,
+                                            knobSize = 114.dp,
+                                            accentColor = dynColors.secondaryAccent,
+                                            onValueChange = onTrebleChange,
+                                            testTagName = "eq_treble_knob"
+                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 6. Studio Tone Shaping: Bass Shelf, Treble Shelf, Balance & Tempo
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = colors.surface,
-                border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "TONE & PLAYBACK SHAPING",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                            color = colors.textMuted
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.BluetoothAudio, contentDescription = null, tint = colors.accentStrong, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = connectedDevice,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 11.sp,
-                                color = colors.textSecondary
+                        EqualizerConsoleTab.EFFECTS -> {
+                            AudioEffectsConsolePanel(
+                                settings = settings,
+                                masterEnabled = masterActive,
+                                compressorGrDb = compressorGrDb,
+                                limiterGrDb = limiterGrDb,
+                                onCompressorEnabledChange = onCompressorEnabledChange,
+                                onCompressorAttackChange = onCompressorAttackChange,
+                                onCompressorReleaseChange = onCompressorReleaseChange,
+                                onCompressorRatioChange = onCompressorRatioChange,
+                                onCompressorSidechainFreqChange = onCompressorSidechainFreqChange,
+                                onCompressorThresholdChange = onCompressorThresholdChange,
+                                onCompressorGainChange = onCompressorGainChange,
+                                onResetCompressor = onResetCompressor,
+                                onBalanceChange = onBalanceChange,
+                                onOutputVolumeChange = onOutputVolumeChange,
+                                onResetBalanceAndVolume = onResetBalanceAndVolume,
+                                onFilterEnabledChange = onFilterEnabledChange,
+                                onFilterTypeChange = onFilterTypeChange,
+                                onFilterCutoffChange = onFilterCutoffChange,
+                                onFilterQChange = onFilterQChange,
+                                onFilterDampingChange = onFilterDampingChange,
+                                onResetFilter = onResetFilter,
+                                onReverbEnabledChange = onReverbEnabledChange,
+                                onReverbRoomSizeChange = onReverbRoomSizeChange,
+                                onReverbPreDelayMsChange = onReverbPreDelayMsChange,
+                                onReverbPreDelayMixChange = onReverbPreDelayMixChange,
+                                onReverbMixChange = onReverbMixChange,
+                                onReverbDampingChange = onReverbDampingChange,
+                                onStereoExpansionChange = onStereoExpansionChange,
+                                onResetReverbSpatial = onResetReverbSpatial,
+                                onEffectFadeMsChange = onEffectFadeMsChange,
+                                onLimiterEnabledChange = onLimiterEnabledChange,
+                                onLimiterThresholdChange = onLimiterThresholdChange,
+                                onLimiterAttackChange = onLimiterAttackChange,
+                                onLimiterReleaseChange = onLimiterReleaseChange,
+                                onResetLimiter = onResetLimiter
                             )
                         }
+
+                        EqualizerConsoleTab.PRESETS -> {
+                            // Live Frequency Response Graph
+                            FrequencyResponseGraph(
+                                curveDb = responseCurve,
+                                isEnabled = masterActive,
+                                autoEqCurveDb = autoEqResponseCurve,
+                                autoEqActive = masterActive && autoEqState.isActive
+                            )
+
+                            // 16 Built-in 10-Band Audio Presets
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (masterActive) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (masterActive) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AudioPresetSelector(
+                                    selectedProfileId = settings.selectedProfileId,
+                                    isEnabled = masterActive,
+                                    hasCustomCurve = hasCustomCurve,
+                                    onSelectPreset = onSelectPreset,
+                                    onSelectCustom = onSelectCustom,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+
+                            // Saved Room Custom Presets
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (masterActive) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (masterActive) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "CUSTOM SAVED PRESETS",
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.9.sp,
+                                            color = EqConsolePalette.TextMuted
+                                        )
+                                        ConsolePillButton(
+                                            text = "Save",
+                                            icon = Icons.Rounded.Add,
+                                            active = true,
+                                            enabled = masterActive,
+                                            activeColor = dynColors.primaryAccent,
+                                            onClick = { showSavePresetDialog = true },
+                                            testTagName = "eq_save_custom_preset_button"
+                                        )
+                                    }
+
+                                    if (customPresets.isEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Save your favorite 10-band curves for instant recall.",
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontSize = 11.sp,
+                                            color = EqConsolePalette.TextSecondary
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(customPresets, key = { it.name }) { preset ->
+                                                val selected = settings.selectedProfileId == "user_${preset.name}"
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = if (selected) dynColors.primaryAccent.copy(alpha = 0.16f) else EqConsolePalette.SurfaceElevated,
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (selected) dynColors.primaryAccent else EqConsolePalette.BorderSubtle
+                                                    ),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 42.dp)
+                                                        .clickable(enabled = masterActive) { onApplyCustomPreset(preset) }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = preset.name,
+                                                            fontFamily = PlusJakartaFontFamily,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (selected) dynColors.primaryAccent else EqConsolePalette.TextPrimary
+                                                        )
+                                                        IconButton(
+                                                            onClick = { onDeleteCustomPreset(preset.name) },
+                                                            modifier = Modifier.size(34.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Close,
+                                                                contentDescription = "Delete ${preset.name}",
+                                                                tint = EqConsolePalette.TextMuted,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Macro Q Shape + Playback Speed
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (masterActive) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (masterActive) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = "FILTER Q PROFILE & TEMPO",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.9.sp,
+                                        color = EqConsolePalette.TextMuted
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        MacroProfile.entries.forEach { mp ->
+                                            ConsolePillButton(
+                                                text = "${mp.label} (Q ${String.format(Locale.US, "%.2f", mp.qFactor)})",
+                                                active = settings.macroProfile == mp,
+                                                enabled = masterActive,
+                                                activeColor = dynColors.primaryAccent,
+                                                onClick = { onMacroProfileChange(mp) },
+                                                modifier = Modifier.weight(1f),
+                                                testTagName = "eq_macro_q_${mp.name.lowercase(Locale.ROOT)}"
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Playback Speed",
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontSize = 12.sp,
+                                            color = EqConsolePalette.TextSecondary
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.2fx", playbackSpeed),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = dynColors.primaryAccent
+                                        )
+                                    }
+                                    Slider(
+                                        value = playbackSpeed.coerceIn(0.5f, 2.0f),
+                                        onValueChange = onPlaybackSpeedChange,
+                                        valueRange = 0.5f..2.0f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = dynColors.primaryAccent,
+                                            activeTrackColor = dynColors.primaryAccent,
+                                            inactiveTrackColor = EqConsolePalette.GrooveTrack
+                                        ),
+                                        modifier = Modifier.testTag("eq_playback_speed_slider")
+                                    )
+                                }
+                            }
+
+                            // Interactive Dynamic Tonal Pad
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (masterActive) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (masterActive) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = "TONAL CONTOUR PAD",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.9.sp,
+                                        color = EqConsolePalette.TextMuted
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    DynamicEqualizerPad(
+                                        tilt = settings.tilt,
+                                        contour = settings.contour,
+                                        isEnabled = masterActive,
+                                        onPositionChanged = onDynamicPadChange,
+                                        onReset = { onDynamicPadChange(0f, 0f) }
+                                    )
+                                }
+                            }
+                        }
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Bass Shelf
-                    EqStudioSlider(
-                        label = "Bass Shelf (25–100 Hz)",
-                        valueText = "${if (bassShelf > 0) "+" else ""}${String.format("%.1f", bassShelf)} dB",
-                        value = bassShelf,
-                        valueRange = -15f..15f,
-                        enabled = isEnabled,
-                        colors = colors,
-                        onValueChange = {
-                            bassShelf = it
-                            viewModel.applyStudioEqShelf(isBass = true, levelDb = it)
-                        }
-                    )
-
-                    // Treble Shelf
-                    EqStudioSlider(
-                        label = "Treble Shelf (6.3–16 kHz)",
-                        valueText = "${if (trebleShelf > 0) "+" else ""}${String.format("%.1f", trebleShelf)} dB",
-                        value = trebleShelf,
-                        valueRange = -15f..15f,
-                        enabled = isEnabled,
-                        colors = colors,
-                        onValueChange = {
-                            trebleShelf = it
-                            viewModel.applyStudioEqShelf(isBass = false, levelDb = it)
-                        }
-                    )
-
-                    // Channel Balance L/R
-                    val balPct = (spatialConfig.channelBalance * 100f).roundToInt()
-                    val balLabel = when {
-                        balPct < -4 -> "L ${-balPct}%"
-                        balPct > 4 -> "R $balPct%"
-                        else -> "Center"
-                    }
-                    EqStudioSlider(
-                        label = "Channel Balance (L / R)",
-                        valueText = balLabel,
-                        value = spatialConfig.channelBalance,
-                        valueRange = -1f..1f,
-                        enabled = !globalBypass,
-                        colors = colors,
-                        onValueChange = {
-                            val snapped = if (kotlin.math.abs(it) < 0.06f) 0f else it
-                            viewModel.updateSpatialConfig(spatialConfig.copy(channelBalance = snapped))
-                        }
-                    )
-
-                    // Playback Tempo / Speed
-                    EqStudioSlider(
-                        label = "Playback Speed",
-                        valueText = "${String.format(java.util.Locale.US, "%.2f", playbackSpeed)}x",
-                        value = playbackSpeed,
-                        valueRange = 0.5f..2.0f,
-                        enabled = true,
-                        colors = colors,
-                        onValueChange = { viewModel.setPlaybackSpeed(it) }
-                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 7. Bipolar Preamp & Automatic Anti-Clipping Headroom
-            PreampControlCard(
-                preampDb = settings.preampDb,
-                autoHeadroomDb = autoHeadroomDb,
-                isEnabled = isEnabled,
-                onPreampChanged = { viewModel.setEqualizerPreampDb(it) }
+            // Rounded AMOLED Bottom Console Navigation Bar (docked below scroll viewport so nothing is obstructed)
+            ConsoleBottomNavBar(
+                selectedTab = activeTab,
+                onSelectTab = { activeTab = it },
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 560.dp)
+                    .padding(top = 6.dp, bottom = 10.dp)
             )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 8. Volume Boost Output Makeup Slider
-            VolumeBoostSlider(
-                boostDb = settings.volumeBoostDb,
-                isEnabled = isEnabled,
-                onBoostChanged = { viewModel.setEqualizerVolumeBoost(it) }
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
+    // Searchable 8,850-Profile AutoEq Bottom Sheet
+    if (showAutoEqSheet) {
+        AutoEqProfilePickerBottomSheet(
+            autoEqState = autoEqState,
+            catalog = autoEqCatalog,
+            onToggleEnabled = onAutoEqEnabledChange,
+            onSelectProfile = onSelectAutoEqProfile,
+            onSelectTargetCurve = onSelectAutoEqTarget,
+            onResetAutoEq = onResetAutoEq,
+            onSearchProfiles = onSearchAutoEqProfiles,
+            onDismiss = { showAutoEqSheet = false }
+        )
+    }
+
+    // Save Custom Preset Dialog
     if (showSavePresetDialog) {
         AlertDialog(
             onDismissRequest = { showSavePresetDialog = false },
-            containerColor = colors.surface,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textSecondary,
-            title = {
-                Text(
-                    text = "Save Custom EQ Preset",
-                    fontFamily = OutfitFontFamily,
-                    fontWeight = FontWeight.Bold
-                )
-            },
+            containerColor = EqConsolePalette.SurfaceElevated,
+            titleContentColor = EqConsolePalette.TextPrimary,
+            textContentColor = EqConsolePalette.TextSecondary,
+            title = { Text("Save 10-Band Preset", fontFamily = OutfitFontFamily, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = presetNameInput,
                     onValueChange = { presetNameInput = it },
-                    placeholder = { Text("e.g., Warm IEM Studio") },
+                    placeholder = { Text("Preset name (e.g. Late Night)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = dynColors.primaryAccent,
+                        unfocusedBorderColor = EqConsolePalette.BorderSubtle,
+                        focusedTextColor = EqConsolePalette.TextPrimary,
+                        unfocusedTextColor = EqConsolePalette.TextPrimary
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val name = presetNameInput.trim().ifBlank { "Custom ${customPresets.size + 1}" }
-                        viewModel.saveCustomEqPreset(name)
-                        presetNameInput = ""
-                        showSavePresetDialog = false
+                        if (presetNameInput.isNotBlank()) {
+                            onSaveCustomPreset(presetNameInput.trim())
+                            presetNameInput = ""
+                            showSavePresetDialog = false
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentStrong,
-                        contentColor = colors.onAccentStrong
+                        containerColor = dynColors.primaryAccent,
+                        contentColor = dynColors.onPrimaryAccent
                     )
                 ) {
-                    Text("Save Preset")
+                    Text("Save", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSavePresetDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                    Text("Cancel", color = EqConsolePalette.TextSecondary)
                 }
             }
         )
     }
-}
 
-@Composable
-private fun EqStudioSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    enabled: Boolean,
-    colors: ui.theme.EditorialColors,
-    onValueChange: (Float) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                fontFamily = PlusJakartaFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                color = if (enabled) colors.textPrimary else colors.textMuted
-            )
-            Text(
-                text = valueText,
-                fontFamily = OutfitFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = if (enabled) colors.accentStrong else colors.textMuted
-            )
-        }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accentStrong,
-                activeTrackColor = colors.accentStrong,
-                inactiveTrackColor = colors.cardBorder
-            )
+    // AutoEq MIT License Attribution Dialog
+    if (showLicenseDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicenseDialog = false },
+            containerColor = EqConsolePalette.SurfaceElevated,
+            titleContentColor = EqConsolePalette.TextPrimary,
+            textContentColor = EqConsolePalette.TextSecondary,
+            title = { Text("AutoEq Attribution & License", fontFamily = OutfitFontFamily, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = AutoEqLegalNotice.ATTRIBUTION_SUMMARY,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Dataset: ${autoEqCatalog.profiles.size} verified profiles • ${autoEqCatalog.manufacturers.size} brands • Commit ${autoEqCatalog.commitSha.take(8)} (${autoEqCatalog.commitDate})",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = dynColors.supportingAccent
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenseDialog = false }) {
+                    Text("Close", color = dynColors.primaryAccent)
+                }
+            }
         )
+    }
     }
 }
 
 @Composable
-private fun MacroProfileControl(
-    currentMacro: MacroProfile,
+private fun DynamicManualModeBar(
+    mode: EqualizerMode,
     isEnabled: Boolean,
-    onMacroSelected: (MacroProfile) -> Unit
+    onModeChange: (EqualizerMode) -> Unit
 ) {
-    val performHaptic = rememberMotionAwareHaptic()
-    val colors = LocalEditorialColors.current
-
-    Column(
+    val dynColors = LocalStudioDynamicColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (isEnabled) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+        border = BorderStroke(
+            1.dp,
+            if (isEnabled) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(colors.surface)
-            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .testTag("eq_mode_bar")
     ) {
-        Text(
-            text = "TONAL MACRO PROFILE",
-            fontFamily = PlusJakartaFontFamily,
-            color = colors.textMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp
-        )
-        Text(
-            text = if (currentMacro == MacroProfile.BROAD) "Broader Q • Smooth natural instrumental staging"
-            else "Focused Q • Enhanced midrange clarity & definition",
-            fontFamily = PlusJakartaFontFamily,
-            color = colors.textSecondary,
-            fontSize = 12.sp
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = colors.surfaceTinted,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .border(0.75.dp, colors.cardBorder, RoundedCornerShape(16.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val isBroad = currentMacro == MacroProfile.BROAD
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(if (isBroad && isEnabled) colors.accentPill else Color.Transparent)
-                        .clickable(enabled = isEnabled) {
-                            performHaptic(HapticFeedbackType.TextHandleMove)
-                            onMacroSelected(MacroProfile.BROAD)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "BROAD",
-                        fontFamily = OutfitFontFamily,
-                        color = if (isBroad && isEnabled) colors.onAccentPill else colors.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = if (isBroad) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.8.sp
-                    )
+            listOf(
+                EqualizerMode.DYNAMIC to "Dynamic",
+                EqualizerMode.MANUAL to "Manual"
+            ).forEach { (itemMode, label) ->
+                val selected = mode == itemMode
+                val activeTint = if (itemMode == EqualizerMode.DYNAMIC) {
+                    dynColors.secondaryAccent
+                } else {
+                    dynColors.primaryAccent
                 }
-
-                val isFocused = currentMacro == MacroProfile.FOCUSED
+                val tabShape = RoundedCornerShape(14.dp)
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(if (isFocused && isEnabled) colors.accentPill else Color.Transparent)
-                        .clickable(enabled = isEnabled) {
-                            performHaptic(HapticFeedbackType.TextHandleMove)
-                            onMacroSelected(MacroProfile.FOCUSED)
-                        },
+                        .defaultMinSize(minHeight = 44.dp)
+                        .clip(tabShape)
+                        .background(
+                            if (selected && isEnabled) activeTint.copy(alpha = 0.16f) else Color.Transparent,
+                            tabShape
+                        )
+                        .then(
+                            if (selected && isEnabled) {
+                                Modifier.border(BorderStroke(1.dp, activeTint.copy(alpha = 0.75f)), tabShape)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable(
+                            enabled = isEnabled,
+                            role = androidx.compose.ui.semantics.Role.Tab
+                        ) {
+                            onModeChange(itemMode)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag(if (itemMode == EqualizerMode.DYNAMIC) "eq_mode_dynamic" else "eq_mode_manual"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "FOCUSED",
+                        text = label,
                         fontFamily = OutfitFontFamily,
-                        color = if (isFocused && isEnabled) colors.onAccentPill else colors.textSecondary,
                         fontSize = 12.sp,
-                        fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.8.sp
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            !isEnabled -> EqConsolePalette.TextMuted
+                            selected -> activeTint
+                            else -> EqConsolePalette.TextSecondary
+                        }
                     )
                 }
             }

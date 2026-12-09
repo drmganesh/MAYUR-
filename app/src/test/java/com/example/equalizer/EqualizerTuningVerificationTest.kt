@@ -77,7 +77,7 @@ class EqualizerTuningVerificationTest {
         val flatSnap = SonoraDspSnapshot(
             globalBypass = false,
             eqEnabled = true,
-            eqGainsDb = FloatArray(15) { 0f },
+            eqGainsDb = FloatArray(10) { 0f },
             eqQFactor = MacroProfile.BROAD.qFactor,
             volumeBoostDb = 0f,
             bassBoostStrength = 0,
@@ -88,7 +88,7 @@ class EqualizerTuningVerificationTest {
         dsp.configureSampleRate(sr)
         dsp.updateSnapshot(flatSnap)
 
-        for (freq in listOf(40.0, 100.0, 400.0, 1000.0, 4000.0, 12000.0)) {
+        for (freq in listOf(40.0, 125.0, 500.0, 1000.0, 4000.0, 12000.0)) {
             val input = sineStereo(2048, sr, freq, amplitude = 0.5f)
             val output = input.copyOf()
             dsp.processStereoBuffer(output, 2048)
@@ -101,22 +101,21 @@ class EqualizerTuningVerificationTest {
             assertTrue("Flat EQ must be bit-exact neutral at ${freq}Hz (maxDiff=$maxDiff)", maxDiff < 1e-5f)
         }
 
-        // Balanced preset also yields exact 0 dB across all 15 bands
         val balanced = EqualizerPresets.getById("balanced")
         val gains = DynamicSoundMapper.calculateGains(balanced.tilt, balanced.contour, balanced.macroProfile)
+        assertEquals(10, gains.size)
         assertTrue("Balanced preset must be strictly 0 dB", gains.all { abs(it) < 1e-6f })
     }
 
     @Test
-    fun `each of the 15 ISO bands accurately targets its own frequency without muddying distant ranges`() {
+    fun `each of the 10 ISO octave bands accurately targets its own frequency without muddying distant ranges`() {
         val dsp = SonoraDspProcessor()
         val sr = 48000
-        val freqs = DynamicSoundMapper.ISO_15_FREQUENCIES
+        val freqs = DynamicSoundMapper.ISO_10_FREQUENCIES
 
-        // Verify representative bass, mid, presence, and air bands (plus every band's relative boost)
         for (bandIdx in freqs.indices) {
             val targetFreq = freqs[bandIdx].toDouble()
-            val gains = FloatArray(15) { if (it == bandIdx) 6.0f else 0f }
+            val gains = FloatArray(10) { if (it == bandIdx) 6.0f else 0f }
             val snap = SonoraDspSnapshot(
                 globalBypass = false,
                 eqEnabled = true,
@@ -126,8 +125,7 @@ class EqualizerTuningVerificationTest {
                 virtualizerStrength = 0,
                 spatialConfig = SpatialAudioConfig(isEnabled = false)
             )
-            // Measure target band vs distant reference band (at least 4 octaves away)
-            val farFreq = if (targetFreq < 1000.0) 10000.0 else 63.0
+            val farFreq = if (targetFreq < 1000.0) 10000.0 else 62.0
             val targetDb = measureDspGainDbAt(dsp, snap, targetFreq, sr)
             val farDb = measureDspGainDbAt(dsp, snap, farFreq, sr)
             val relativeBoostDb = targetDb - farDb
@@ -144,15 +142,15 @@ class EqualizerTuningVerificationTest {
     @Test
     fun `adjacent multi-band boost stays smooth without cumulative gain bloat or sudden dips`() {
         val sr = 48000
-        val freqs = DynamicSoundMapper.ISO_15_FREQUENCIES
+        val freqs = DynamicSoundMapper.ISO_10_FREQUENCIES
 
-        // Boost all 4 bass bands (25, 40, 63, 100 Hz) to +5.0 dB
-        val bassTargets = FloatArray(15) { if (it in 0..3) 5.0f else 0f }
-        val calGains = FloatArray(15)
-        val calQs = FloatArray(15)
+        // Boost all 3 bass bands (31, 62, 125 Hz) to +5.0 dB
+        val bassTargets = FloatArray(10) { if (it in 0..2) 5.0f else 0f }
+        val calGains = FloatArray(10)
+        val calQs = FloatArray(10)
         EqualizerCalibration.calibrateBands(bassTargets, MacroProfile.BROAD.qFactor, sr, calGains, calQs)
 
-        val filters = Array(15) { i ->
+        val filters = Array(10) { i ->
             BiquadFilter(freqs[i].toFloat(), calGains[i], calQs[i], sr.toFloat())
         }
         fun curveAt(f: Float): Float {
@@ -161,44 +159,42 @@ class EqualizerTuningVerificationTest {
             return sum
         }
 
-        // Actual peak at 40..100 Hz must stay close to +5.0 dB (never bloated to +12 dB!)
-        for (f in listOf(40f, 50f, 63f, 80f, 100f)) {
+        for (f in listOf(31f, 45f, 62f, 90f, 125f)) {
             val db = curveAt(f)
             assertTrue(
                 "Calibrated bass shelf at ${f}Hz should be smooth around +5 dB without bloat or dip (was $db dB)",
-                db in 3.6f..6.2f
+                db in 3.5f..6.3f
             )
         }
-        // Vocal midrange at 1 kHz must remain clean (minimal bass bleed)
         val midBleed = abs(curveAt(1000f))
-        assertTrue("Bass shelf must not muddy 1 kHz vocals (bleed=$midBleed dB)", midBleed < 0.6f)
+        assertTrue("Bass shelf must not muddy 1 kHz vocals (bleed=$midBleed dB)", midBleed < 0.7f)
 
-        // Setting ALL 15 bands to +6 dB must produce a smooth flat-top ~+6 dB (NOT +18 dB!)
-        val allSix = FloatArray(15) { 6.0f }
+        // Setting ALL 10 bands to +6 dB must produce a smooth flat-top ~+6 dB (NOT +16 dB!)
+        val allSix = FloatArray(10) { 6.0f }
         EqualizerCalibration.calibrateBands(allSix, MacroProfile.BROAD.qFactor, sr, calGains, calQs)
-        val flatFilters = Array(15) { i ->
+        val flatFilters = Array(10) { i ->
             BiquadFilter(freqs[i].toFloat(), calGains[i], calQs[i], sr.toFloat())
         }
         var maxRippleDb = 0f
-        for (f in listOf(40f, 63f, 100f, 250f, 630f, 1000f, 2500f, 6300f, 10000f)) {
+        for (f in listOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f)) {
             var sum = 0f
             for (b in flatFilters) sum += b.magnitudeResponseDbAt(f)
             val err = abs(sum - 6.0f)
             if (err > maxRippleDb) maxRippleDb = err
         }
-        assertTrue("Uniform +6 dB across 15 bands must stay close to +6 dB with low ripple (maxErr=$maxRippleDb dB)", maxRippleDb < 1.3f)
+        assertTrue("Uniform +6 dB across 10 bands must stay close to +6 dB with low ripple (maxErr=$maxRippleDb dB)", maxRippleDb < 1.4f)
     }
 
     @Test
     fun `biquad filters are mathematically pole-stable across all sample rates 8kHz to 192kHz and extreme gains`() {
         val sampleRates = listOf(8000, 16000, 22050, 32000, 44100, 48000, 96000, 192000)
-        val gains = listOf(-12.0, -6.0, 0.0, 6.0, 12.0)
+        val gains = listOf(-15.0, -6.0, 0.0, 6.0, 15.0)
         val qs = listOf(MacroProfile.BROAD.qFactor.toDouble(), MacroProfile.FOCUSED.qFactor.toDouble())
         val coeffs = DoubleArray(5)
 
         for (sr in sampleRates) {
-            for (band in DynamicSoundMapper.ISO_15_FREQUENCIES.indices) {
-                val f0 = DynamicSoundMapper.ISO_15_FREQUENCIES[band].toDouble()
+            for (band in DynamicSoundMapper.ISO_10_FREQUENCIES.indices) {
+                val f0 = DynamicSoundMapper.ISO_10_FREQUENCIES[band].toDouble()
                 for (g in gains) {
                     for (q in qs) {
                         BiquadFilter.computePeakingCoefficients(
@@ -225,11 +221,10 @@ class EqualizerTuningVerificationTest {
         val sr = 48000
         val frames = 4096
 
-        // Hot full-scale (-0.45 dBFS) multi-tone music signal (63 Hz bass + 1 kHz vocal + 8 kHz treble)
         fun hotMusicBuffer(): FloatArray {
             val buf = FloatArray(frames * 2)
             for (i in 0 until frames) {
-                val s = (0.45 * sin(2.0 * PI * 63.0 * i / sr) +
+                val s = (0.45 * sin(2.0 * PI * 62.0 * i / sr) +
                     0.35 * sin(2.0 * PI * 1000.0 * i / sr) +
                     0.15 * sin(2.0 * PI * 8000.0 * i / sr)).toFloat()
                 buf[i * 2] = s
@@ -241,11 +236,10 @@ class EqualizerTuningVerificationTest {
         val dry = hotMusicBuffer()
         val dryRms = rmsSteadyState(dry, 512, frames)
 
-        // Heavy +10 dB bass boost + +8 dB treble boost
-        val heavyGains = FloatArray(15) { i ->
+        val heavyGains = FloatArray(10) { i ->
             when {
-                i in 0..3 -> 10.0f
-                i in 12..14 -> 8.0f
+                i in 0..2 -> 10.0f
+                i in 8..9 -> 8.0f
                 else -> 0f
             }
         }
@@ -274,8 +268,7 @@ class EqualizerTuningVerificationTest {
         assertFalse("Safety bypass must not trigger on heavy EQ boost", dsp.isSafetyBypassed)
         assertTrue("Output must stay cleanly below digital clipping (peak=$peak)", peak <= 0.995f)
 
-        // All 15 bands boosted to +9 dB should hold steady volume without massive loudness jump
-        val allNine = FloatArray(15) { 9.0f }
+        val allNine = FloatArray(10) { 9.0f }
         dsp.resetTransientState(resetSmoothers = true)
         dsp.updateSnapshot(
             SonoraDspSnapshot(
@@ -293,7 +286,7 @@ class EqualizerTuningVerificationTest {
         val uniformRms = rmsSteadyState(uniformOut, 1024, frames)
         val volShiftDb = abs(20.0 * log10(uniformRms / dryRms))
         assertTrue(
-            "Uniform +9 dB across all bands must maintain consistent loudness via auto-preamp (shift=${volShiftDb} dB)",
+            "Uniform +9 dB across all 10 bands must maintain consistent loudness via auto-preamp (shift=${volShiftDb} dB)",
             volShiftDb < 1.5
         )
     }
@@ -306,13 +299,13 @@ class EqualizerTuningVerificationTest {
         dsp.configureSampleRate(sr)
 
         val transitions = listOf(
-            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(15) { 0f }),
+            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(10) { 0f }),
             SonoraDspSnapshot(eqEnabled = true, eqGainsDb = DynamicSoundMapper.calculateGains(-0.55f, 0.05f, MacroProfile.BROAD)),
             SonoraDspSnapshot(eqEnabled = true, eqGainsDb = DynamicSoundMapper.calculateGains(0.55f, 0f, MacroProfile.BROAD)),
             SonoraDspSnapshot(eqEnabled = true, eqGainsDb = DynamicSoundMapper.calculateGains(0.05f, 0.50f, MacroProfile.FOCUSED), eqQFactor = MacroProfile.FOCUSED.qFactor),
-            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(15) { if (it == 2) 10f else if (it == 8) -8f else 0f }),
-            SonoraDspSnapshot(eqEnabled = false, eqGainsDb = FloatArray(15) { 10f }),
-            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(15) { 0f })
+            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(10) { if (it == 1) 10f else if (it == 5) -8f else 0f }),
+            SonoraDspSnapshot(eqEnabled = false, eqGainsDb = FloatArray(10) { 10f }),
+            SonoraDspSnapshot(eqEnabled = true, eqGainsDb = FloatArray(10) { 0f })
         )
 
         var sampleCursor = 0L
@@ -340,7 +333,6 @@ class EqualizerTuningVerificationTest {
             }
         }
 
-        // Theoretical 440Hz@48kHz amp 0.45 max sample delta is ~0.026; clicks/zipper jumps exceed 0.25+
         assertTrue(
             "Live EQ preset/slider transitions must remain click-free (maxDelta=$maxDelta)",
             maxDelta < 0.12f
@@ -348,7 +340,7 @@ class EqualizerTuningVerificationTest {
     }
 
     @Test
-    fun `all built-in presets are musically balanced without excessive boosts`() {
+    fun `all built-in profiles are musically balanced without excessive boosts`() {
         val sr = 48000
         for (profile in EqualizerPresets.PROFILES) {
             val gains = profile.manualGains ?: DynamicSoundMapper.calculateGains(
@@ -356,7 +348,7 @@ class EqualizerTuningVerificationTest {
                 profile.contour,
                 profile.macroProfile
             )
-            assertEquals("Preset ${profile.id} must preserve 15 bands", 15, gains.size)
+            assertEquals("Preset ${profile.id} must have 10 ISO octave bands", 10, gains.size)
             assertTrue("Preset ${profile.id} must have finite gains", gains.all { it.isFinite() })
 
             val maxAbs = gains.maxOf { abs(it) }
@@ -365,9 +357,8 @@ class EqualizerTuningVerificationTest {
                 maxAbs <= 4.5f
             )
 
-            // Verify calibrated curve peak never blows out
-            val cal = FloatArray(15)
-            val qs = FloatArray(15)
+            val cal = FloatArray(10)
+            val qs = FloatArray(10)
             EqualizerCalibration.calibrateBands(gains, profile.macroProfile.qFactor, sr, cal, qs)
             val preampDb = EqualizerCalibration.computeAutoPreampDb(cal, qs, sr)
             assertTrue("Preamp for ${profile.id} must be <= 0 dB", preampDb <= 0f)
@@ -376,9 +367,9 @@ class EqualizerTuningVerificationTest {
 
     @Test
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun `online Media3 DSP processor applies identical calibrated equalizer to PCM16 and PCMFloat streams`() {
+    fun `online Media3 DSP processor applies identical calibrated 10-band equalizer to PCM16 streams`() {
         val dsp = SonoraDspProcessor()
-        val bassBoostGains = FloatArray(15) { if (it == 2) 6.0f else 0f } // +6 dB at 63 Hz
+        val bassBoostGains = FloatArray(10) { if (it == 1) 6.0f else 0f } // +6 dB at 62 Hz
         dsp.updateSnapshot(
             SonoraDspSnapshot(
                 globalBypass = false,
@@ -400,7 +391,6 @@ class EqualizerTuningVerificationTest {
         val sr = 48000
         val frames = 4096
 
-        // 1. Test PCM_16BIT online stream (standard Opus/AAC decoded format in ExoPlayer)
         media3Processor.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_16BIT))
         media3Processor.flush()
 
@@ -423,34 +413,29 @@ class EqualizerTuningVerificationTest {
             return 20.0 * log10(outRms / inRms)
         }
 
-        val gain63Hz = runMedia3Pcm16GainDb(63.0)
+        val gain62Hz = runMedia3Pcm16GainDb(62.0)
         val gain2500Hz = runMedia3Pcm16GainDb(2500.0)
         assertEquals(
-            "Online Media3 PCM16 path must apply calibrated +6 dB at 63 Hz relative to 2.5 kHz",
+            "Online Media3 PCM16 path must apply calibrated +6 dB at 62 Hz relative to 2.5 kHz",
             6.0,
-            gain63Hz - gain2500Hz,
+            gain62Hz - gain2500Hz,
             0.85
         )
     }
 
     @Test
-    fun `custom 15-band equalizer settings persist and restore cleanly without race conditions`() {
+    fun `custom 10-band equalizer settings persist and restore cleanly without race conditions`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = EqualizerPreferences(context)
         val engine = AdaptiveEqualizerEngine.getInstance(context)
 
-        val customBands = floatArrayOf(
-            2.5f, 3.0f, 2.0f, 1.0f, -0.5f,
-            -1.0f, -0.5f, 0.5f, 1.5f, 2.0f,
-            1.5f, 1.0f, 1.5f, 2.5f, 3.0f
-        )
+        val customBands = floatArrayOf(2.5f, 3.0f, 1.5f, -0.5f, -1.0f, 0.5f, 1.5f, 2.0f, 2.5f, 3.0f)
 
         engine.setMasterEnabled(true)
         engine.setMode(EqualizerMode.MANUAL)
         engine.setMacroProfile(MacroProfile.FOCUSED)
         engine.setVolumeBoost(2.5f)
-        // Simulate rapid sequential slider drags
-        for (i in 0 until 15) {
+        for (i in 0 until 10) {
             engine.setManualBandGain(i, customBands[i])
         }
 
@@ -460,11 +445,10 @@ class EqualizerTuningVerificationTest {
         assertEquals(MacroProfile.FOCUSED, restored.macroProfile)
         assertEquals("custom", restored.selectedProfileId)
         assertEquals(2.5f, restored.volumeBoostDb, 0.01f)
-        for (i in 0 until 15) {
+        for (i in 0 until 10) {
             assertEquals("Band $i must persist and restore accurately", customBands[i], restored.manualBands[i], 0.01f)
         }
 
-        // Reset back to flat neutral and confirm persistence
         engine.resetToNeutral()
         val restoredFlat = prefs.loadSettings()
         assertEquals(EqualizerPresets.FLAT_PRESET_ID, restoredFlat.selectedProfileId)

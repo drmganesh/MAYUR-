@@ -158,6 +158,356 @@ class BiquadFilter(
         }
 
         /**
+         * Exact Audio EQ Cookbook peaking biquad matching AutoEq (`autoeq/peq.py::Peaking`).
+         * Uses exact Q without graphic-EQ Nyquist broadening so AutoEq parametric profiles
+         * match their measured frequency-response correction accurately across sample rates.
+         */
+        fun computeAutoEqPeakingCoefficients(
+            centerFrequencyHz: Double,
+            gainDb: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!centerFrequencyHz.isFinite() ||
+                !gainDb.isFinite() ||
+                !qFactor.isFinite() ||
+                !sampleRateHz.isFinite() ||
+                sampleRateHz < 8000.0 ||
+                centerFrequencyHz <= 1.0 ||
+                centerFrequencyHz >= sampleRateHz * 0.485 ||
+                abs(gainDb) < GAIN_EPSILON_DB
+            ) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val clampedGain = gainDb.coerceIn(-24.0, 24.0)
+            val clampedQ = qFactor.coerceIn(0.1, 20.0)
+            val a = 10.0.pow(clampedGain / 40.0)
+            val w0 = 2.0 * PI * (centerFrequencyHz / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * clampedQ)
+
+            val unnormA0 = 1.0 + alpha / a
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val nb0 = (1.0 + alpha * a) / unnormA0
+            val nb1 = (-2.0 * cosW0) / unnormA0
+            val nb2 = (1.0 - alpha * a) / unnormA0
+            val na1 = (-2.0 * cosW0) / unnormA0
+            val na2 = (1.0 - alpha / a) / unnormA0
+
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
+         * Audio EQ Cookbook Q-parameterized Low-Shelf biquad matching `autoeq/peq.py::LowShelf` (`LSC`).
+         */
+        fun computeLowShelfCoefficients(
+            centerFrequencyHz: Double,
+            gainDb: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!centerFrequencyHz.isFinite() ||
+                !gainDb.isFinite() ||
+                !qFactor.isFinite() ||
+                !sampleRateHz.isFinite() ||
+                sampleRateHz < 8000.0 ||
+                centerFrequencyHz <= 1.0 ||
+                centerFrequencyHz >= sampleRateHz * 0.485 ||
+                abs(gainDb) < GAIN_EPSILON_DB
+            ) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val clampedGain = gainDb.coerceIn(-24.0, 24.0)
+            val clampedQ = qFactor.coerceIn(0.1, 20.0)
+            val a = 10.0.pow(clampedGain / 40.0)
+            val sqrtA = sqrt(a)
+            val w0 = 2.0 * PI * (centerFrequencyHz / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * clampedQ)
+
+            val twoSqrtAAlpha = 2.0 * sqrtA * alpha
+            val aPlus1 = a + 1.0
+            val aMinus1 = a - 1.0
+
+            val unnormA0 = aPlus1 + aMinus1 * cosW0 + twoSqrtAAlpha
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val nb0 = (a * (aPlus1 - aMinus1 * cosW0 + twoSqrtAAlpha)) / unnormA0
+            val nb1 = (2.0 * a * (aMinus1 - aPlus1 * cosW0)) / unnormA0
+            val nb2 = (a * (aPlus1 - aMinus1 * cosW0 - twoSqrtAAlpha)) / unnormA0
+            val na1 = (-2.0 * (aMinus1 + aPlus1 * cosW0)) / unnormA0
+            val na2 = (aPlus1 + aMinus1 * cosW0 - twoSqrtAAlpha) / unnormA0
+
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
+         * Audio EQ Cookbook Q-parameterized High-Shelf biquad matching `autoeq/peq.py::HighShelf` (`HSC`).
+         */
+        fun computeHighShelfCoefficients(
+            centerFrequencyHz: Double,
+            gainDb: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!centerFrequencyHz.isFinite() ||
+                !gainDb.isFinite() ||
+                !qFactor.isFinite() ||
+                !sampleRateHz.isFinite() ||
+                sampleRateHz < 8000.0 ||
+                centerFrequencyHz <= 1.0 ||
+                centerFrequencyHz >= sampleRateHz * 0.485 ||
+                abs(gainDb) < GAIN_EPSILON_DB
+            ) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val clampedGain = gainDb.coerceIn(-24.0, 24.0)
+            val clampedQ = qFactor.coerceIn(0.1, 20.0)
+            val a = 10.0.pow(clampedGain / 40.0)
+            val sqrtA = sqrt(a)
+            val w0 = 2.0 * PI * (centerFrequencyHz / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * clampedQ)
+
+            val twoSqrtAAlpha = 2.0 * sqrtA * alpha
+            val aPlus1 = a + 1.0
+            val aMinus1 = a - 1.0
+
+            val unnormA0 = aPlus1 - aMinus1 * cosW0 + twoSqrtAAlpha
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            val nb0 = (a * (aPlus1 + aMinus1 * cosW0 + twoSqrtAAlpha)) / unnormA0
+            val nb1 = (-2.0 * a * (aMinus1 + aPlus1 * cosW0)) / unnormA0
+            val nb2 = (a * (aPlus1 + aMinus1 * cosW0 - twoSqrtAAlpha)) / unnormA0
+            val na1 = (2.0 * (aMinus1 - aPlus1 * cosW0)) / unnormA0
+            val na2 = (aPlus1 - aMinus1 * cosW0 - twoSqrtAAlpha) / unnormA0
+
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
+         * Unified allocation-free dispatcher for AutoEq parametric filters (`PK`, `LSC`, `HSC`).
+         */
+        fun computeAutoEqFilterCoefficients(
+            filter: com.example.equalizer.autoeq.AutoEqFilter,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!filter.enabled || !filter.isValid()) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            return when (filter.type) {
+                com.example.equalizer.autoeq.AutoEqFilterType.PEAKING -> computeAutoEqPeakingCoefficients(
+                    centerFrequencyHz = filter.fcHz.toDouble(),
+                    gainDb = filter.gainDb.toDouble(),
+                    qFactor = filter.qFactor.toDouble(),
+                    sampleRateHz = sampleRateHz,
+                    outCoeffs = outCoeffs,
+                    offset = offset
+                )
+                com.example.equalizer.autoeq.AutoEqFilterType.LOW_SHELF -> computeLowShelfCoefficients(
+                    centerFrequencyHz = filter.fcHz.toDouble(),
+                    gainDb = filter.gainDb.toDouble(),
+                    qFactor = filter.qFactor.toDouble(),
+                    sampleRateHz = sampleRateHz,
+                    outCoeffs = outCoeffs,
+                    offset = offset
+                )
+                com.example.equalizer.autoeq.AutoEqFilterType.HIGH_SHELF -> computeHighShelfCoefficients(
+                    centerFrequencyHz = filter.fcHz.toDouble(),
+                    gainDb = filter.gainDb.toDouble(),
+                    qFactor = filter.qFactor.toDouble(),
+                    sampleRateHz = sampleRateHz,
+                    outCoeffs = outCoeffs,
+                    offset = offset
+                )
+            }
+        }
+
+        /**
+         * Audio EQ Cookbook 2nd-order Low-Pass Filter (LPF) with Jury pole-stability validation.
+         */
+        fun computeLowPassCoefficients(
+            cutoffFrequencyHz: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!cutoffFrequencyHz.isFinite() || !qFactor.isFinite() || !sampleRateHz.isFinite() || sampleRateHz < 8000.0) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val fc = cutoffFrequencyHz.coerceIn(20.0, sampleRateHz * 0.46)
+            val q = qFactor.coerceIn(0.35, 10.0)
+            val w0 = 2.0 * PI * (fc / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * q)
+            val unnormA0 = 1.0 + alpha
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val nb0 = ((1.0 - cosW0) * 0.5) / unnormA0
+            val nb1 = (1.0 - cosW0) / unnormA0
+            val nb2 = ((1.0 - cosW0) * 0.5) / unnormA0
+            val na1 = (-2.0 * cosW0) / unnormA0
+            val na2 = (1.0 - alpha) / unnormA0
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
+         * Audio EQ Cookbook 2nd-order High-Pass Filter (HPF) with Jury pole-stability validation.
+         */
+        fun computeHighPassCoefficients(
+            cutoffFrequencyHz: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!cutoffFrequencyHz.isFinite() || !qFactor.isFinite() || !sampleRateHz.isFinite() || sampleRateHz < 8000.0) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val fc = cutoffFrequencyHz.coerceIn(15.0, sampleRateHz * 0.46)
+            val q = qFactor.coerceIn(0.35, 10.0)
+            val w0 = 2.0 * PI * (fc / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * q)
+            val unnormA0 = 1.0 + alpha
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val nb0 = ((1.0 + cosW0) * 0.5) / unnormA0
+            val nb1 = (-(1.0 + cosW0)) / unnormA0
+            val nb2 = ((1.0 + cosW0) * 0.5) / unnormA0
+            val na1 = (-2.0 * cosW0) / unnormA0
+            val na2 = (1.0 - alpha) / unnormA0
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
+         * Audio EQ Cookbook constant-0-dB-peak Band-Pass Filter (BPF) with Jury pole-stability validation.
+         */
+        fun computeBandPassCoefficients(
+            centerFrequencyHz: Double,
+            qFactor: Double,
+            sampleRateHz: Double,
+            outCoeffs: DoubleArray,
+            offset: Int = 0
+        ): Boolean {
+            if (!centerFrequencyHz.isFinite() || !qFactor.isFinite() || !sampleRateHz.isFinite() || sampleRateHz < 8000.0) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val fc = centerFrequencyHz.coerceIn(20.0, sampleRateHz * 0.46)
+            val q = qFactor.coerceIn(0.35, 10.0)
+            val w0 = 2.0 * PI * (fc / sampleRateHz)
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val alpha = sinW0 / (2.0 * q)
+            val unnormA0 = 1.0 + alpha
+            if (!unnormA0.isFinite() || abs(unnormA0) < 1e-9) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            val nb0 = alpha / unnormA0
+            val nb1 = 0.0
+            val nb2 = -alpha / unnormA0
+            val na1 = (-2.0 * cosW0) / unnormA0
+            val na2 = (1.0 - alpha) / unnormA0
+            if (!isPoleStable(nb0, nb1, nb2, na1, na2)) {
+                writeUnity(outCoeffs, offset)
+                return false
+            }
+            outCoeffs[offset] = nb0
+            outCoeffs[offset + 1] = nb1
+            outCoeffs[offset + 2] = nb2
+            outCoeffs[offset + 3] = na1
+            outCoeffs[offset + 4] = na2
+            return true
+        }
+
+        /**
          * Jury stability criterion for normalized second-order IIR denominator `1 + a1*z^-1 + a2*z^-2`:
          * all poles lie strictly inside the unit circle iff `|a2| < 1` and `|a1| < 1 + a2`.
          */
@@ -195,7 +545,7 @@ class BiquadFilter(
             if (denMagSq <= 1e-12 || numMagSq <= 1e-18) return 0f
             val magLinear = sqrt(numMagSq / denMagSq)
             val magDb = (20.0 * log10(magLinear)).toFloat()
-            return if (magDb.isFinite()) magDb.coerceIn(-24f, 24f) else 0f
+            return if (magDb.isFinite()) magDb.coerceIn(-36f, 36f) else 0f
         }
 
         private fun writeUnity(outCoeffs: DoubleArray, offset: Int) {

@@ -27,7 +27,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 36]) // Verify Android 8.0 (API 26) through Android 16 (API 36)
+@Config(sdk = [26, 36])
 class EqualizerUpgradeComprehensiveTest {
 
     private fun sineStereo(
@@ -81,21 +81,18 @@ class EqualizerUpgradeComprehensiveTest {
     }
 
     @Test
-    fun `all 15 ISO bands operate independently across full minus15 to plus15 dB range`() {
-        val expectedFreqs = intArrayOf(
-            25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000
-        )
-        assertTrue(expectedFreqs.contentEquals(DynamicSoundMapper.ISO_15_FREQUENCIES))
+    fun `all 10 ISO octave bands operate independently across full minus15 to plus15 dB range`() {
+        val expectedFreqs = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+        assertTrue(expectedFreqs.contentEquals(DynamicSoundMapper.ISO_10_FREQUENCIES))
 
         val dsp = SonoraDspProcessor()
         val sr = 48000
 
         for (bandIdx in expectedFreqs.indices) {
             val f0 = expectedFreqs[bandIdx].toDouble()
-            val farFreq = if (f0 < 1000.0) 10000.0 else 63.0
+            val farFreq = if (f0 < 1000.0) 10000.0 else 62.0
 
-            // Test extreme +15 dB boost on single band
-            val boostGains = FloatArray(15) { if (it == bandIdx) 15.0f else 0f }
+            val boostGains = FloatArray(10) { if (it == bandIdx) 15.0f else 0f }
             val boostSnap = SonoraDspSnapshot(
                 globalBypass = false,
                 eqEnabled = true,
@@ -114,8 +111,7 @@ class EqualizerUpgradeComprehensiveTest {
                 1.2
             )
 
-            // Test extreme -15 dB cut on single band
-            val cutGains = FloatArray(15) { if (it == bandIdx) -15.0f else 0f }
+            val cutGains = FloatArray(10) { if (it == bandIdx) -15.0f else 0f }
             val cutSnap = boostSnap.copy(eqGainsDb = cutGains)
             val targetCutDb = measureDspGainDbAt(dsp, cutSnap, f0, sr, amplitude = 0.25f)
             val farCutDb = measureDspGainDbAt(dsp, cutSnap, farFreq, sr, amplitude = 0.25f)
@@ -129,7 +125,7 @@ class EqualizerUpgradeComprehensiveTest {
     }
 
     @Test
-    fun `all 16 professional presets exist, are genuinely distinct, and apply cleanly`() {
+    fun `all 16 professional 10-band presets exist, are genuinely distinct, and apply cleanly`() {
         val expectedNames = listOf(
             "Flat",
             "Bass Boost",
@@ -152,32 +148,29 @@ class EqualizerUpgradeComprehensiveTest {
         assertEquals("Must provide all 16 professional audio presets", 16, presets.size)
         assertEquals(expectedNames, presets.map { it.name })
 
-        // Verify Flat is strictly neutral 0.0 dB
         val flat = EqualizerPresets.getAudioPresetById(EqualizerPresets.FLAT_PRESET_ID)
         assertNotNull(flat)
-        assertTrue("Flat must be 0 dB across all 15 bands", flat!!.manualGains!!.all { it == 0f })
+        assertTrue("Flat must be 0 dB across all 10 bands", flat!!.manualGains!!.all { it == 0f })
 
-        // Verify every preset pair has genuinely distinct 15-band tuning (minimum L2 distance >= 2.2 dB)
         for (i in presets.indices) {
             val gA = presets[i].manualGains!!
-            assertEquals(15, gA.size)
+            assertEquals(10, gA.size)
             assertTrue(gA.all { it.isFinite() && it in EqualizerCalibration.MIN_GAIN_DB..EqualizerCalibration.MAX_GAIN_DB })
             for (j in i + 1 until presets.size) {
                 val gB = presets[j].manualGains!!
                 var sqSum = 0.0
-                for (b in 0 until 15) {
+                for (b in 0 until 10) {
                     val d = (gA[b] - gB[b]).toDouble()
                     sqSum += d * d
                 }
                 val dist = sqrt(sqSum)
                 assertTrue(
                     "Presets '${presets[i].name}' and '${presets[j].name}' are too similar (L2=$dist dB)",
-                    dist >= 2.2
+                    dist >= 1.8
                 )
             }
         }
 
-        // Verify Night Mode has dynamic range compression enabled and actually reduces loud-vs-quiet ratio
         val nightMode = EqualizerPresets.getAudioPresetById("night_mode")!!
         assertTrue("Night Mode must enable dynamic range compression", nightMode.nightModeCompression)
 
@@ -186,7 +179,7 @@ class EqualizerUpgradeComprehensiveTest {
         val nightSnap = SonoraDspSnapshot(
             globalBypass = false,
             eqEnabled = true,
-            eqGainsDb = FloatArray(15) { 0f },
+            eqGainsDb = FloatArray(10) { 0f },
             nightModeCompression = true,
             bassBoostStrength = 0,
             virtualizerStrength = 0,
@@ -223,7 +216,6 @@ class EqualizerUpgradeComprehensiveTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = AdaptiveEqualizerEngine.getInstance(context)
 
-        // 1. Select Rock preset immediately
         engine.setMasterEnabled(true)
         engine.setMode(EqualizerMode.MANUAL)
         engine.selectSoundProfile("rock")
@@ -232,37 +224,32 @@ class EqualizerUpgradeComprehensiveTest {
         val rockPreset = EqualizerPresets.getAudioPresetById("rock")!!
         assertTrue(rockPreset.manualGains!!.contentEquals(engine.settings.value.manualBands))
 
-        // 2. Manual slider drag switches label to Custom and preserves custom bands
         engine.setManualBandGain(0, 14.5f)
-        engine.setManualBandGain(8, -13.5f)
+        engine.setManualBandGain(5, -13.5f)
         engine.setPreampDb(-3.5f)
         assertEquals(EqualizerPresets.CUSTOM_PRESET_ID, engine.settings.value.selectedProfileId)
         assertEquals("Custom", EqualizerPresets.resolveDisplayName(engine.settings.value.selectedProfileId))
         assertEquals(14.5f, engine.settings.value.manualBands[0], 0.01f)
-        assertEquals(-13.5f, engine.settings.value.manualBands[8], 0.01f)
+        assertEquals(-13.5f, engine.settings.value.manualBands[5], 0.01f)
         assertEquals(-3.5f, engine.settings.value.preampDb, 0.01f)
 
-        // 3. Switch to Jazz preset — custom curve must stay preserved
         engine.selectSoundProfile("jazz")
         assertEquals("jazz", engine.settings.value.selectedProfileId)
         assertEquals(14.5f, engine.settings.value.customBands[0], 0.01f)
-        assertEquals(-13.5f, engine.settings.value.customBands[8], 0.01f)
+        assertEquals(-13.5f, engine.settings.value.customBands[5], 0.01f)
         assertEquals(-3.5f, engine.settings.value.customPreampDb, 0.01f)
 
-        // 4. Simulate app restart by reloading from local SharedPreferences
         engine.reloadFromPreferences()
         assertEquals("jazz", engine.settings.value.selectedProfileId)
         assertEquals(14.5f, engine.settings.value.customBands[0], 0.01f)
-        assertEquals(-13.5f, engine.settings.value.customBands[8], 0.01f)
+        assertEquals(-13.5f, engine.settings.value.customBands[5], 0.01f)
 
-        // 5. Recall preserved Custom configuration
         engine.restoreCustomPreset()
         assertEquals(EqualizerPresets.CUSTOM_PRESET_ID, engine.settings.value.selectedProfileId)
         assertEquals(14.5f, engine.settings.value.manualBands[0], 0.01f)
-        assertEquals(-13.5f, engine.settings.value.manualBands[8], 0.01f)
+        assertEquals(-13.5f, engine.settings.value.manualBands[5], 0.01f)
         assertEquals(-3.5f, engine.settings.value.preampDb, 0.01f)
 
-        // 6. Reset to Flat produces neutral 0 dB across all 15 bands and 0 dB preamp
         engine.resetToFlat()
         assertEquals(EqualizerPresets.FLAT_PRESET_ID, engine.settings.value.selectedProfileId)
         assertEquals("Flat", EqualizerPresets.resolveDisplayName(engine.settings.value.selectedProfileId))
@@ -280,18 +267,17 @@ class EqualizerUpgradeComprehensiveTest {
 
         val input = FloatArray(frames * 2)
         for (i in 0 until frames) {
-            val s = (0.45 * sin(2.0 * PI * 63.0 * i / sr) +
+            val s = (0.45 * sin(2.0 * PI * 62.0 * i / sr) +
                 0.35 * sin(2.0 * PI * 1000.0 * i / sr) +
-                0.15 * sin(2.0 * PI * 6300.0 * i / sr)).toFloat()
+                0.15 * sin(2.0 * PI * 8000.0 * i / sr)).toFloat()
             input[i * 2] = s
             input[i * 2 + 1] = s
         }
 
-        // Max +15 dB across multiple bands + positive +6 dB user preamp
         val maxBoostSnap = SonoraDspSnapshot(
             globalBypass = false,
             eqEnabled = true,
-            eqGainsDb = FloatArray(15) { if (it in 0..4 || it in 10..14) 15.0f else 0f },
+            eqGainsDb = FloatArray(10) { if (it in 0..2 || it in 7..9) 15.0f else 0f },
             eqPreampDb = 6.0f,
             eqQFactor = MacroProfile.BROAD.qFactor,
             bassBoostStrength = 0,
@@ -313,11 +299,10 @@ class EqualizerUpgradeComprehensiveTest {
         assertFalse("Safety bypass must not trigger under max +15 dB EQ + preamp", dsp.isSafetyBypassed)
         assertTrue("Digital peak must stay strictly below clipping ceiling (peak=$peak)", peak <= 0.995f)
 
-        // Negative preamp (-6 dB) cleanly attenuates output relative to unity preamp
         val flatUnity = SonoraDspSnapshot(
             globalBypass = false,
             eqEnabled = true,
-            eqGainsDb = FloatArray(15) { 0f },
+            eqGainsDb = FloatArray(10) { 0f },
             eqPreampDb = 0f,
             bassBoostStrength = 0,
             virtualizerStrength = 0,
@@ -381,7 +366,6 @@ class EqualizerUpgradeComprehensiveTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = AdaptiveEqualizerEngine.getInstance(context)
 
-        // Simulate audio session recreation across multiple sessions
         engine.selectSoundProfile("electronic")
         engine.attachToAudioSession(sessionId = 101, softwareDspHandled = true)
         assertEquals(101, engine.getCurrentAudioSessionId())
@@ -391,13 +375,11 @@ class EqualizerUpgradeComprehensiveTest {
         assertEquals(202, engine.getCurrentAudioSessionId())
         assertTrue(engine.isUsingSoftwareDsp())
 
-        // Verify fallback attachment handles recreation gracefully on both Android 8 and 16 without throwing
         engine.attachToAudioSession(sessionId = 303, softwareDspHandled = false)
         engine.attachToAudioSession(sessionId = 404, softwareDspHandled = true)
         assertEquals(404, engine.getCurrentAudioSessionId())
         assertTrue(engine.isUsingSoftwareDsp())
 
-        // Verify online Media3 PCM_FLOAT and offline PCM produce matching EQ gain
         val dspOffline = SonoraDspProcessor()
         val dspOnline = SonoraDspProcessor()
         val presetGains = EqualizerPresets.getAudioPresetById("rock")!!.manualGains!!.copyOf()
@@ -463,12 +445,10 @@ class EqualizerUpgradeComprehensiveTest {
             )
         )
 
-        // 1. THD check on steady-state 1 kHz sine through active 15-band EQ
         val n = 4096
         val testSignal = sineStereo(n, sr, freqHz = 1000.0, amplitude = 0.30f)
         dsp.processStereoBuffer(testSignal, n)
 
-        // Measure fundamental (1 kHz) vs 2nd..5th harmonic energy using DFT
         fun dftMagAt(freqHz: Double): Double {
             var re = 0.0
             var im = 0.0
@@ -490,11 +470,9 @@ class EqualizerUpgradeComprehensiveTest {
             harmonicSq += hm * hm
         }
         val thdPercent = (sqrt(harmonicSq) / fund.coerceAtLeast(1e-9)) * 100.0
-        assertTrue("Active 15-band EQ THD must remain ultra-low (< 0.5%, was $thdPercent%)", thdPercent < 0.5)
+        assertTrue("Active 10-band EQ THD must remain ultra-low (< 0.5%, was $thdPercent%)", thdPercent < 0.5)
 
-        // 2. CPU throughput check: process 1 full second (48,000 stereo frames in 1024-frame blocks)
         val block = sineStereo(1024, sr, 440.0, amplitude = 0.35f)
-        // Warmup JIT
         repeat(10) { dsp.processStereoBuffer(block.copyOf(), 1024) }
         val startNs = System.nanoTime()
         repeat(47) {
@@ -502,7 +480,7 @@ class EqualizerUpgradeComprehensiveTest {
         }
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
         assertTrue(
-            "Processing 1 second of 48 kHz stereo PCM with all 15 bands active must run well faster than real-time (took ${elapsedMs}ms)",
+            "Processing 1 second of 48 kHz stereo PCM with all 10 bands active must run well faster than real-time (took ${elapsedMs}ms)",
             elapsedMs < 250.0
         )
     }

@@ -174,15 +174,8 @@ fun HomeModeSwitcherSheet(
                             HomeMusicMode.ONLINE_VIDEO -> "Video"
                         }
 
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSelectMode(mode)
-                                onDismiss()
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            color = segmentColor,
-                            shadowElevation = if (selected) 4.dp else 0.dp,
+                        val tabShape = RoundedCornerShape(18.dp)
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -190,12 +183,20 @@ fun HomeModeSwitcherSheet(
                                     scaleX = segmentScale
                                     scaleY = segmentScale
                                 }
-                                .testTag("home_mode_segment_${mode.id}")
+                                .clip(tabShape)
+                                .background(segmentColor, tabShape)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Tab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSelectMode(mode)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 8.dp)
+                                .testTag("home_mode_segment_${mode.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = modeIcon,

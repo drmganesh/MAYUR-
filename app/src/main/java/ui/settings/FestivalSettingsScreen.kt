@@ -278,8 +278,9 @@ fun FestivalSettingsContent(
                                             tint = colors.onAccentPill,
                                             modifier = Modifier.size(13.dp)
                                         )
+                                        val activePreviewId = previewEffectId
                                         val badgeLabel = when {
-                                            previewEffectId != null -> "Preview Only • ${FestivalEffectRegistry.get(previewEffectId!!).displayName}"
+                                            activePreviewId != null -> "Preview Only • ${FestivalEffectRegistry.get(activePreviewId).displayName}"
                                             !settings.enabled -> "Festival Atmosphere Off"
                                             resolution.primary != null -> "Active Today • ${resolution.primary.displayNameForRegion}"
                                             else -> "Automatic • Ready for Next Festival"
@@ -296,9 +297,10 @@ fun FestivalSettingsContent(
                                     }
                                 }
 
+                                val currentPreviewId = previewEffectId
                                 Text(
                                     text = when {
-                                        previewEffectId != null -> FestivalEffectRegistry.get(previewEffectId!!).displayName
+                                        currentPreviewId != null -> FestivalEffectRegistry.get(currentPreviewId).displayName
                                         resolution.primary != null -> "${resolution.primary.record.iconGlyph} ${resolution.primary.displayNameForRegion}"
                                         else -> "No Festival Today (${settings.regionMode.label})"
                                     },

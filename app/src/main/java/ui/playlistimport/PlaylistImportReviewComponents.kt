@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -731,7 +732,7 @@ fun TrackMatchReviewSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)
             ) {
-                items(combinedCandidates, key = { it.contentUrl }) { cand ->
+                itemsIndexed(combinedCandidates, key = { idx, cand -> "${cand.contentUrl}_$idx" }) { _, cand ->
                     val isCurrentMatch = item.matchedCandidate?.contentUrl == cand.contentUrl
                     Surface(
                         onClick = {

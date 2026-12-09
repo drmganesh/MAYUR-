@@ -1,195 +1,221 @@
 package com.example.ui.equalizer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.PlusJakartaFontFamily
-import ui.theme.LocalEditorialColors
+import ui.theme.LocalStudioDynamicColors
+import kotlin.math.abs
 
 /**
- * Frequency Response Graph — SONORA AESTHETIC UI.
- * Renders the combined live 15-band biquad filter magnitude response from 20 Hz to 20 kHz.
+ * Real-Time Combined Frequency Response Graph (20 Hz – 20 kHz, ±15 dB) in AMOLED studio console style.
+ * Displays the combined 10-band EQ + Bass/Treble shelves + Master Filter + AutoEq curve in glowing
+ * neon green, plus an optional dashed AutoEq reference overlay.
  */
 @Composable
 fun FrequencyResponseGraph(
-    responseDb: FloatArray,
+    curveDb: FloatArray,
     isEnabled: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    autoEqCurveDb: FloatArray? = null,
+    autoEqActive: Boolean = false
 ) {
-    val colors = LocalEditorialColors.current
-    val strokeColor = if (isEnabled) colors.accentStrong else colors.textMuted.copy(alpha = 0.5f)
-    val glowColor = if (isEnabled) colors.accentStrong else colors.textMuted
-    val gridColor = colors.textMuted
-    val curvePath = remember { Path() }
-    val fillPath = remember { Path() }
-    val dashedEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+    val dynColors = LocalStudioDynamicColors.current
+    val activeColor = if (isEnabled) dynColors.primaryAccent else EqConsolePalette.TextMuted
+    val autoEqColor = dynColors.supportingAccent
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (isEnabled) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceCard,
+        border = BorderStroke(
+            1.dp,
+            if (isEnabled) dynColors.cardHighlightBorder else EqConsolePalette.BorderSubtle
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(colors.surface)
-            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(22.dp))
-            .padding(14.dp)
+            .testTag("eq_frequency_response_graph")
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "FREQUENCY RESPONSE",
-                fontFamily = PlusJakartaFontFamily,
-                color = colors.textMuted,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "20 Hz – 20 kHz • ±15 dB",
-                color = colors.textSecondary,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "FREQUENCY RESPONSE (20 Hz – 20 kHz)",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = EqConsolePalette.TextMuted
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (autoEqActive) {
+                        Text(
+                            text = "— AutoEq",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = autoEqColor
+                        )
+                    }
+                    Text(
+                        text = if (isEnabled) "LIVE" else "BYPASS",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = activeColor
+                    )
+                }
+            }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(98.dp)
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val widthPx = size.width
-                val heightPx = size.height
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                val midY = h / 2f
+                val maxDb = 16.5f
 
-                val minDb = -15f
-                val maxDb = 15f
-                val dbSpan = maxDb - minDb
-
-                fun dbToY(db: Float): Float {
-                    val clamped = db.coerceIn(minDb, maxDb)
-                    val normalized = (maxDb - clamped) / dbSpan
-                    return normalized * heightPx
+                // Horizontal dB reference lines (+12, +6, 0, -6, -12 dB)
+                val gridLevels = floatArrayOf(12f, 6f, 0f, -6f, -12f)
+                gridLevels.forEach { db ->
+                    val y = midY - (db / maxDb) * (h * 0.46f)
+                    val isZero = abs(db) < 0.1f
+                    drawLine(
+                        color = if (isZero) EqConsolePalette.BorderActive else EqConsolePalette.BorderSubtle.copy(alpha = 0.55f),
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = if (isZero) 1.2.dp.toPx() else 0.7.dp.toPx()
+                    )
                 }
 
-                val yTop = dbToY(15f)
-                val y0 = dbToY(0f)
-                val yBottom = dbToY(-15f)
-
-                drawLine(
-                    color = gridColor.copy(alpha = 0.35f),
-                    start = Offset(0f, y0),
-                    end = Offset(widthPx, y0),
-                    strokeWidth = 1.dp.toPx()
-                )
-                drawLine(
-                    color = gridColor.copy(alpha = 0.16f),
-                    start = Offset(0f, yTop),
-                    end = Offset(widthPx, yTop),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashedEffect
-                )
-                drawLine(
-                    color = gridColor.copy(alpha = 0.16f),
-                    start = Offset(0f, yBottom),
-                    end = Offset(widthPx, yBottom),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = dashedEffect
-                )
-
-                if (responseDb.isEmpty()) return@Canvas
-
-                curvePath.reset()
-                fillPath.reset()
-
-                val numPoints = responseDb.size
-                val stepX = widthPx / (numPoints - 1).coerceAtLeast(1)
-
-                var prevX = 0f
-                var prevY = dbToY(if (isEnabled) responseDb[0] else 0f)
-
-                curvePath.moveTo(prevX, prevY)
-                fillPath.moveTo(prevX, y0)
-                fillPath.lineTo(prevX, prevY)
-
-                for (i in 1 until numPoints) {
-                    val currentX = i * stepX
-                    val currentY = dbToY(if (isEnabled) responseDb[i] else 0f)
-                    val midX = (prevX + currentX) / 2f
-                    curvePath.cubicTo(midX, prevY, midX, currentY, currentX, currentY)
-                    fillPath.cubicTo(midX, prevY, midX, currentY, currentX, currentY)
-                    prevX = currentX
-                    prevY = currentY
+                // Vertical decade markers (~100 Hz, 1 kHz, 10 kHz)
+                val decadeFracs = floatArrayOf(0.233f, 0.566f, 0.90f)
+                decadeFracs.forEach { frac ->
+                    val x = w * frac
+                    drawLine(
+                        color = EqConsolePalette.BorderSubtle.copy(alpha = 0.45f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 0.7.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f))
+                    )
                 }
 
-                fillPath.lineTo(prevX, y0)
-                fillPath.close()
-
-                if (isEnabled) {
+                // Optional AutoEq-only dashed curve overlay
+                if (autoEqActive && autoEqCurveDb != null && autoEqCurveDb.size >= 2) {
+                    val aePath = Path()
+                    val count = autoEqCurveDb.size
+                    for (i in 0 until count) {
+                        val x = (i.toFloat() / (count - 1)) * w
+                        val db = autoEqCurveDb[i].coerceIn(-maxDb, maxDb)
+                        val y = midY - (db / maxDb) * (h * 0.46f)
+                        if (i == 0) aePath.moveTo(x, y) else aePath.lineTo(x, y)
+                    }
                     drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                glowColor.copy(alpha = 0.25f),
-                                strokeColor.copy(alpha = 0.10f),
-                                Color.Transparent
-                            ),
-                            startY = yTop,
-                            endY = yBottom
+                        path = aePath,
+                        color = autoEqColor.copy(alpha = 0.85f),
+                        style = Stroke(
+                            width = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
                         )
                     )
                 }
 
-                drawPath(
-                    path = curvePath,
-                    color = strokeColor,
-                    style = Stroke(width = 2.6.dp.toPx())
-                )
-            }
-        }
+                // Main combined response curve + soft neon fill
+                if (curveDb.size >= 2) {
+                    val linePath = Path()
+                    val fillPath = Path()
+                    val count = curveDb.size
+                    for (i in 0 until count) {
+                        val x = (i.toFloat() / (count - 1)) * w
+                        val db = if (isEnabled) curveDb[i].coerceIn(-maxDb, maxDb) else 0f
+                        val y = midY - (db / maxDb) * (h * 0.46f)
+                        if (i == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, midY)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            linePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, midY)
+                    fillPath.close()
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val freqLabels = listOf("32 Hz", "125 Hz", "500 Hz", "2 kHz", "8 kHz", "16 kHz")
-            freqLabels.forEachIndexed { index, label ->
-                if (index > 0) Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = label,
-                    color = colors.textMuted,
-                    fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                activeColor.copy(alpha = 0.24f),
+                                activeColor.copy(alpha = 0.02f),
+                                activeColor.copy(alpha = 0.22f)
+                            )
+                        )
+                    )
+                    if (isEnabled) {
+                        drawPath(
+                            path = linePath,
+                            color = dynColors.highlightColor.copy(alpha = 0.34f),
+                            style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                    drawPath(
+                        path = linePath,
+                        color = activeColor,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                listOf("31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K").forEach { label ->
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = EqConsolePalette.TextMuted
+                    )
+                }
             }
         }
     }

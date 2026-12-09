@@ -1,16 +1,24 @@
 package ui.audiostudio
 
 import android.media.audiofx.PresetReverb
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,26 +29,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.SurroundSound
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -48,31 +51,41 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.SpatialIntensity
-import com.example.model.SpatialMode
-import com.example.model.SpatialProfile
+import com.example.model.AroundSpatialConfig
+import com.example.model.Cinematic8DConfig
+import com.example.model.HallSpatialConfig
+import com.example.model.HeadphoneSpatialStudioConfig
+import com.example.model.OrbitSpatialConfig
+import com.example.model.Spatial360Config
+import com.example.model.SpatialAudioConfig
+import com.example.model.SpatialEngineMode
+import com.example.model.SpatialTelemetry
+import com.example.model.WideSpatialConfig
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.SonoraViewModel
+import domain.color.StudioDynamicColorPalette
 import ui.motion.rememberMotionAwareHaptic
-import ui.theme.LocalEditorialColors
-import kotlin.math.cos
-import kotlin.math.sin
+import ui.theme.LocalStudioDynamicColors
+import ui.theme.ProvideStudioDynamicColors
+import kotlin.math.roundToInt
 
 private data class ReverbPresetItem(
     val preset: Short,
@@ -90,10 +103,10 @@ private val ReverbPresets = listOf(
 )
 
 /**
- * SONORA Audio Effects Studio:
- * Dedicated DSP soundstage console backed directly by SonoraAudioEngine (single playback instance).
- * Includes Global Bypass, Cinematic 8D Slow-Orbit spatial panning, 360° Dynamic soundstage,
- * Bass Boost, Binaural TWS Virtualizer, Preset Reverb, and honest device capability status.
+ * MAYUR Audio Studio:
+ * Pure AMOLED headphone-first spatial console hosting four distinct binaural listening modes
+ * (Orbit, Around, Wide, Hall) wired directly into the single Media3 + SonoraDspProcessor pipeline,
+ * styled dynamically with album-art accent colors via [ProvideStudioDynamicColors].
  */
 @Composable
 fun AudioEffectsStudioScreen(
@@ -102,706 +115,927 @@ fun AudioEffectsStudioScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalEditorialColors.current
     val performHaptic = rememberMotionAwareHaptic()
     val globalBypass by viewModel.globalEffectsBypass.collectAsState()
-    val orbitEnabled by viewModel.orbit8dEnabled.collectAsState()
-    val orbitSpeed by viewModel.orbit8dSpeed.collectAsState()
-    val orbitDepth by viewModel.orbit8dDepth.collectAsState()
-    val orbitAzimuth by viewModel.orbitAzimuthRad.collectAsState()
+    val headphoneSpatialConfig by viewModel.headphoneSpatialConfig.collectAsState()
+    val isHeadphoneConnected by viewModel.isHeadphoneConnected.collectAsState()
+    val spatialTelemetry by viewModel.spatialTelemetry.collectAsState()
     val spatialConfig by viewModel.spatialConfig.collectAsState()
     val bassBoost by viewModel.bassBoost.collectAsState()
-    val virtualizer by viewModel.virtualizer.collectAsState()
     val reverbPreset by viewModel.reverbPreset.collectAsState()
     val connectedDevice by viewModel.connectedAudioDeviceName.collectAsState()
     val isTws by viewModel.isTwsConnected.collectAsState()
-
-    val isBassSupported by viewModel.isBassBoostSupported.collectAsState()
-    val isVirtSupported by viewModel.isVirtualizerSupported.collectAsState()
-    val isReverbSupported by viewModel.isReverbSupported.collectAsState()
     val dspDiagnostic by viewModel.dspDiagnosticMessage.collectAsState()
+    val studioColorState by viewModel.studioDynamicColorState.collectAsState()
 
-    val activeEngineCount = listOf(
-        !globalBypass && orbitEnabled,
-        !globalBypass && spatialConfig.isEnabled,
-        !globalBypass && bassBoost > 0,
-        !globalBypass && virtualizer > 0,
-        !globalBypass && reverbPreset != PresetReverb.PRESET_NONE
-    ).count { it }
+    ProvideStudioDynamicColors(palette = studioColorState.palette) {
+        HeadphoneSpatialStudioScaffold(
+            globalBypass = globalBypass,
+            studioConfig = headphoneSpatialConfig,
+            spatialTelemetry = spatialTelemetry,
+            legacySpatialConfig = spatialConfig,
+            bassBoost = bassBoost,
+            reverbPreset = reverbPreset,
+            connectedDevice = connectedDevice,
+            isHeadphoneConnected = isHeadphoneConnected,
+            isTws = isTws,
+            dspDiagnostic = dspDiagnostic,
+            onToggleGlobalBypass = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.setGlobalEffectsBypass(it)
+            },
+            onSetModeEnabled = { mode, enabled ->
+                performHaptic(HapticFeedbackType.TextHandleMove)
+                viewModel.setSpatialModeEnabled(mode, enabled)
+            },
+            onUpdateOrbit = { viewModel.updateOrbitConfig(it) },
+            onToggleOrbitPause = {
+                performHaptic(HapticFeedbackType.TextHandleMove)
+                viewModel.toggleOrbitPause()
+            },
+            onResetOrbit = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.resetOrbitConfig()
+            },
+            onUpdateAround = { viewModel.updateAroundConfig(it) },
+            onResetAround = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.resetAroundConfig()
+            },
+            onUpdateWide = { viewModel.updateWideConfig(it) },
+            onResetWide = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.resetWideConfig()
+            },
+            onUpdateHall = { viewModel.updateHallConfig(it) },
+            onResetHall = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.resetHallConfig()
+            },
+            onSetAllowSpeakerPreview = {
+                performHaptic(HapticFeedbackType.TextHandleMove)
+                viewModel.setAllowSpeakerSpatialPreview(it)
+            },
+            onUpdateLegacyBalance = { viewModel.updateSpatialConfig(it) },
+            onResetDualEarbudBalance = {
+                performHaptic(HapticFeedbackType.LongPress)
+                viewModel.forceBalanceDualEarbuds()
+            },
+            onSetBassBoost = { viewModel.setBassBoost(it) },
+            onSetReverbPreset = {
+                performHaptic(HapticFeedbackType.TextHandleMove)
+                viewModel.setReverb(it)
+            },
+            onOpenEqualizer = onOpenEqualizer,
+            onBack = onBack,
+            modifier = modifier
+        )
+    }
+}
 
-    Box(
+/**
+ * Primary stateless 4-Mode Headphone Spatial Studio Scaffold (directly testable in Robolectric UI tests).
+ */
+@Composable
+fun HeadphoneSpatialStudioScaffold(
+    globalBypass: Boolean,
+    studioConfig: HeadphoneSpatialStudioConfig,
+    spatialTelemetry: SpatialTelemetry,
+    legacySpatialConfig: SpatialAudioConfig,
+    bassBoost: Int,
+    reverbPreset: Short,
+    connectedDevice: String,
+    isHeadphoneConnected: Boolean,
+    isTws: Boolean,
+    dspDiagnostic: String?,
+    onToggleGlobalBypass: (Boolean) -> Unit,
+    onSetModeEnabled: (SpatialEngineMode, Boolean) -> Unit,
+    onUpdateOrbit: (OrbitSpatialConfig) -> Unit,
+    onToggleOrbitPause: () -> Unit,
+    onResetOrbit: () -> Unit,
+    onUpdateAround: (AroundSpatialConfig) -> Unit,
+    onResetAround: () -> Unit,
+    onUpdateWide: (WideSpatialConfig) -> Unit,
+    onResetWide: () -> Unit,
+    onUpdateHall: (HallSpatialConfig) -> Unit,
+    onResetHall: () -> Unit,
+    onSetAllowSpeakerPreview: (Boolean) -> Unit,
+    onUpdateLegacyBalance: (SpatialAudioConfig) -> Unit,
+    onResetDualEarbudBalance: () -> Unit,
+    onSetBassBoost: (Int) -> Unit,
+    onSetReverbPreset: (Short) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    dynamicColors: StudioDynamicColorPalette? = null
+) {
+    val content: @Composable () -> Unit = {
+        HeadphoneSpatialStudioContent(
+            globalBypass = globalBypass,
+            studioConfig = studioConfig,
+            spatialTelemetry = spatialTelemetry,
+            legacySpatialConfig = legacySpatialConfig,
+            bassBoost = bassBoost,
+            reverbPreset = reverbPreset,
+            connectedDevice = connectedDevice,
+            isHeadphoneConnected = isHeadphoneConnected,
+            isTws = isTws,
+            dspDiagnostic = dspDiagnostic,
+            onToggleGlobalBypass = onToggleGlobalBypass,
+            onSetModeEnabled = onSetModeEnabled,
+            onUpdateOrbit = onUpdateOrbit,
+            onToggleOrbitPause = onToggleOrbitPause,
+            onResetOrbit = onResetOrbit,
+            onUpdateAround = onUpdateAround,
+            onResetAround = onResetAround,
+            onUpdateWide = onUpdateWide,
+            onResetWide = onResetWide,
+            onUpdateHall = onUpdateHall,
+            onResetHall = onResetHall,
+            onSetAllowSpeakerPreview = onSetAllowSpeakerPreview,
+            onUpdateLegacyBalance = onUpdateLegacyBalance,
+            onResetDualEarbudBalance = onResetDualEarbudBalance,
+            onSetBassBoost = onSetBassBoost,
+            onSetReverbPreset = onSetReverbPreset,
+            onOpenEqualizer = onOpenEqualizer,
+            onBack = onBack,
+            modifier = modifier
+        )
+    }
+
+    if (dynamicColors != null) {
+        ProvideStudioDynamicColors(palette = dynamicColors, content = content)
+    } else {
+        content()
+    }
+}
+
+/**
+ * Backward-compatible wrapper preserving the prior 2-mode scaffold signature used by
+ * existing dynamic-color UI tests (`StudioDynamicColorSystemTest`).
+ */
+@Composable
+fun SpatialAudioConsoleScaffold(
+    globalBypass: Boolean,
+    cinematic8dConfig: Cinematic8DConfig,
+    spatial360Config: Spatial360Config,
+    spatialTelemetry: SpatialTelemetry,
+    legacySpatialConfig: SpatialAudioConfig,
+    bassBoost: Int,
+    reverbPreset: Short,
+    connectedDevice: String,
+    isTws: Boolean,
+    dspDiagnostic: String?,
+    onToggleGlobalBypass: (Boolean) -> Unit,
+    onUpdateCinematic8d: (Cinematic8DConfig) -> Unit,
+    onToggleCinematic8dPause: () -> Unit,
+    onResetCinematic8d: () -> Unit,
+    onUpdateSpatial360: (Spatial360Config) -> Unit,
+    onResetSpatial360: () -> Unit,
+    onUpdateLegacyBalance: (SpatialAudioConfig) -> Unit,
+    onResetDualEarbudBalance: () -> Unit,
+    onSetBassBoost: (Int) -> Unit,
+    onSetReverbPreset: (Short) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    dynamicColors: StudioDynamicColorPalette? = null
+) {
+    val activeMode = when {
+        cinematic8dConfig.enabled -> SpatialEngineMode.ORBIT
+        spatial360Config.enabled -> SpatialEngineMode.AROUND
+        else -> SpatialEngineMode.OFF
+    }
+    val mappedConfig = HeadphoneSpatialStudioConfig(
+        activeMode = activeMode,
+        orbit = cinematic8dConfig.toOrbitConfig(),
+        around = spatial360Config.toAroundConfig(),
+        allowSpeakerPreview = true
+    )
+
+    HeadphoneSpatialStudioScaffold(
+        globalBypass = globalBypass,
+        studioConfig = mappedConfig,
+        spatialTelemetry = spatialTelemetry,
+        legacySpatialConfig = legacySpatialConfig,
+        bassBoost = bassBoost,
+        reverbPreset = reverbPreset,
+        connectedDevice = connectedDevice,
+        isHeadphoneConnected = isTws || connectedDevice.contains("Headphone", ignoreCase = true),
+        isTws = isTws,
+        dspDiagnostic = dspDiagnostic,
+        onToggleGlobalBypass = onToggleGlobalBypass,
+        onSetModeEnabled = { mode, enabled ->
+            when (mode) {
+                SpatialEngineMode.ORBIT -> onUpdateCinematic8d(cinematic8dConfig.copy(enabled = enabled))
+                SpatialEngineMode.AROUND -> onUpdateSpatial360(spatial360Config.copy(enabled = enabled))
+                else -> {}
+            }
+        },
+        onUpdateOrbit = { orb -> onUpdateCinematic8d(Cinematic8DConfig.fromOrbit(activeMode == SpatialEngineMode.ORBIT, orb)) },
+        onToggleOrbitPause = onToggleCinematic8dPause,
+        onResetOrbit = onResetCinematic8d,
+        onUpdateAround = { ar -> onUpdateSpatial360(Spatial360Config.fromAround(activeMode == SpatialEngineMode.AROUND, ar)) },
+        onResetAround = onResetSpatial360,
+        onUpdateWide = {},
+        onResetWide = {},
+        onUpdateHall = {},
+        onResetHall = {},
+        onSetAllowSpeakerPreview = {},
+        onUpdateLegacyBalance = onUpdateLegacyBalance,
+        onResetDualEarbudBalance = onResetDualEarbudBalance,
+        onSetBassBoost = onSetBassBoost,
+        onSetReverbPreset = onSetReverbPreset,
+        onOpenEqualizer = onOpenEqualizer,
+        onBack = onBack,
+        modifier = modifier,
+        dynamicColors = dynamicColors
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeadphoneSpatialStudioContent(
+    globalBypass: Boolean,
+    studioConfig: HeadphoneSpatialStudioConfig,
+    spatialTelemetry: SpatialTelemetry,
+    legacySpatialConfig: SpatialAudioConfig,
+    bassBoost: Int,
+    reverbPreset: Short,
+    connectedDevice: String,
+    isHeadphoneConnected: Boolean,
+    isTws: Boolean,
+    dspDiagnostic: String?,
+    onToggleGlobalBypass: (Boolean) -> Unit,
+    onSetModeEnabled: (SpatialEngineMode, Boolean) -> Unit,
+    onUpdateOrbit: (OrbitSpatialConfig) -> Unit,
+    onToggleOrbitPause: () -> Unit,
+    onResetOrbit: () -> Unit,
+    onUpdateAround: (AroundSpatialConfig) -> Unit,
+    onResetAround: () -> Unit,
+    onUpdateWide: (WideSpatialConfig) -> Unit,
+    onResetWide: () -> Unit,
+    onUpdateHall: (HallSpatialConfig) -> Unit,
+    onResetHall: () -> Unit,
+    onSetAllowSpeakerPreview: (Boolean) -> Unit,
+    onUpdateLegacyBalance: (SpatialAudioConfig) -> Unit,
+    onResetDualEarbudBalance: () -> Unit,
+    onSetBassBoost: (Int) -> Unit,
+    onSetReverbPreset: (Short) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dynColors = LocalStudioDynamicColors.current
+    var selectedTab by rememberSaveable {
+        mutableStateOf(SpatialConsoleTab.fromEngineMode(studioConfig.activeMode))
+    }
+
+    // Keep selected tab synchronized if an external caller activates a mode
+    LaunchedEffect(studioConfig.activeMode) {
+        if (studioConfig.activeMode != SpatialEngineMode.OFF) {
+            selectedTab = SpatialConsoleTab.fromEngineMode(studioConfig.activeMode)
+        }
+    }
+
+    val activeAccent = when (studioConfig.activeMode) {
+        SpatialEngineMode.ORBIT -> dynColors.primaryAccent
+        SpatialEngineMode.AROUND -> dynColors.secondaryAccent
+        SpatialEngineMode.WIDE -> dynColors.highlightColor
+        SpatialEngineMode.HALL -> dynColors.supportingAccent
+        SpatialEngineMode.OFF -> selectedTab.accentColor(dynColors)
+    }
+
+    val statusText = when {
+        globalBypass -> "Master DSP Bypassed"
+        studioConfig.activeMode == SpatialEngineMode.OFF -> "Direct Stereo • Select a Spatial Mode"
+        !isHeadphoneConnected && !studioConfig.allowSpeakerPreview ->
+            "${studioConfig.activeMode.displayName} Standby (Connect Headphones)"
+        else -> "${studioConfig.activeMode.displayName} Active"
+    }
+
+    val hallOwnsReverb = !globalBypass &&
+        studioConfig.activeMode == SpatialEngineMode.HALL &&
+        (isHeadphoneConnected || studioConfig.allowSpeakerPreview)
+
+    Scaffold(
         modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .testTag("audio_effects_studio_screen"),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxSize()
-        ) {
-            // Editorial Top Header
-            Row(
+            .fillMaxSize(),
+        containerColor = SpatialConsolePalette.Background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                dynColors.darkSurfaceTint.copy(alpha = 0.72f),
+                                SpatialConsolePalette.Background
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("audio_studio_back_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Box(
+                        IconButton(
+                            onClick = onBack,
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(colors.surface)
-                                .border(0.75.dp, colors.cardBorder, CircleShape),
-                            contentAlignment = Alignment.Center
+                                .size(48.dp)
+                                .testTag("audio_studio_back_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
+                                tint = SpatialConsolePalette.TextPrimary
                             )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Column {
+                            Text(
+                                text = "Audio Studio",
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = SpatialConsolePalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                globalBypass -> SpatialConsolePalette.TextMuted
+                                                studioConfig.activeMode != SpatialEngineMode.OFF &&
+                                                    (isHeadphoneConnected || studioConfig.allowSpeakerPreview) -> activeAccent
+                                                else -> SpatialConsolePalette.TextSecondary
+                                            }
+                                        )
+                                )
+                                Text(
+                                    text = statusText,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 11.sp,
+                                    color = SpatialConsolePalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    // Device pill + Equalizer shortcut
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SpatialConsolePalette.SurfacePill,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isHeadphoneConnected) dynColors.primaryAccent.copy(alpha = 0.45f)
+                                else SpatialConsolePalette.BorderSubtle
+                            ),
+                            modifier = Modifier.testTag("studio_device_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isTws -> Icons.Rounded.BluetoothAudio
+                                        isHeadphoneConnected -> Icons.Rounded.Headphones
+                                        else -> Icons.Rounded.Speaker
+                                    },
+                                    contentDescription = connectedDevice,
+                                    tint = if (isHeadphoneConnected) dynColors.primaryAccent else SpatialConsolePalette.TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = connectedDevice,
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    color = SpatialConsolePalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 100.dp)
+                                )
+                            }
+                        }
 
-                    Column {
-                        Text(
-                            text = "Audio Studio",
-                            fontFamily = OutfitFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 26.sp,
-                            letterSpacing = (-0.5).sp,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "$connectedDevice • $activeEngineCount effects active",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            onClick = onOpenEqualizer,
+                            shape = CircleShape,
+                            color = SpatialConsolePalette.SurfacePill,
+                            contentColor = dynColors.primaryAccent,
+                            border = BorderStroke(1.dp, SpatialConsolePalette.BorderSubtle),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("studio_open_equalizer_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Equalizer,
+                                    contentDescription = "Open Equalizer",
+                                    tint = dynColors.primaryAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Quick Equalizer button
+                // Pinned 4-Mode Selector Bar: Orbit | Around | Wide | Hall
                 Surface(
-                    onClick = onOpenEqualizer,
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.accentPill,
-                    modifier = Modifier
-                        .height(40.dp)
-                        .testTag("studio_to_eq_button")
+                    shape = RoundedCornerShape(18.dp),
+                    color = SpatialConsolePalette.SurfaceCard,
+                    border = BorderStroke(1.dp, SpatialConsolePalette.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Equalizer,
-                            contentDescription = "Open 15-Band Equalizer",
-                            tint = colors.onAccentPill,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "15-Band EQ",
-                            fontFamily = PlusJakartaFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = colors.onAccentPill
-                        )
+                        SpatialConsoleTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
+                            val isRunning = !globalBypass && studioConfig.activeMode == tab.engineMode
+                            val tabAccent = tab.accentColor(dynColors)
+
+                            Surface(
+                                onClick = { selectedTab = tab },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) tabAccent.copy(alpha = 0.16f) else Color.Transparent,
+                                border = if (isSelected) BorderStroke(1.dp, tabAccent.copy(alpha = 0.65f)) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag(tab.testTag)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = tab.icon(),
+                                                contentDescription = tab.label,
+                                                tint = if (isSelected || isRunning) tabAccent else SpatialConsolePalette.TextSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            if (isRunning) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(tabAccent)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = tab.label,
+                                            fontFamily = OutfitFontFamily,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp,
+                                            color = if (isSelected) SpatialConsolePalette.TextPrimary else SpatialConsolePalette.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
+                    .testTag("audio_studio_scroll_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 1. Global Audio Effects Bypass Card
-                item(key = "global_bypass") {
+                // 1. Master DSP Bypass Bar
+                item(key = "master_bypass") {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = if (globalBypass) colors.surfaceTinted else colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SpatialConsolePalette.SurfaceCard,
+                        border = BorderStroke(
                             1.dp,
-                            if (globalBypass) colors.cardBorder else colors.accentStrong.copy(alpha = 0.4f)
+                            if (globalBypass) dynColors.supportingAccent.copy(alpha = 0.45f)
+                            else SpatialConsolePalette.BorderSubtle
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(if (globalBypass) colors.surfaceElevated else colors.accentPill),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PowerSettingsNew,
-                                        contentDescription = null,
-                                        tint = if (globalBypass) colors.textMuted else colors.onAccentPill
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PowerSettingsNew,
+                                    contentDescription = "Master DSP Bypass",
+                                    tint = if (globalBypass) dynColors.supportingAccent else dynColors.primaryAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Column {
                                     Text(
-                                        text = "All Effects Bypassed",
+                                        text = if (globalBypass) "All Audio Effects Bypassed" else "Spatial & EQ Engine Active",
                                         fontFamily = OutfitFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = colors.textPrimary
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = SpatialConsolePalette.TextPrimary
                                     )
                                     Text(
-                                        text = if (globalBypass) "ON: Clean original audio plays (DSP bypassed)"
-                                        else "OFF: Individually enabled DSP effects applied",
+                                        text = "Compare dry stereo vs active headphone spatial processing",
                                         fontFamily = PlusJakartaFontFamily,
-                                        fontSize = 12.sp,
-                                        color = colors.textSecondary
+                                        fontSize = 11.sp,
+                                        color = SpatialConsolePalette.TextSecondary
                                     )
                                 }
                             }
                             Switch(
-                                checked = globalBypass,
-                                onCheckedChange = { bypass ->
-                                    performHaptic(HapticFeedbackType.TextHandleMove)
-                                    viewModel.setGlobalEffectsBypass(bypass)
-                                },
+                                checked = !globalBypass,
+                                onCheckedChange = { onToggleGlobalBypass(!it) },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = colors.onAccentStrong,
-                                    checkedTrackColor = colors.accentStrong
+                                    checkedThumbColor = dynColors.onPrimaryAccent,
+                                    checkedTrackColor = dynColors.primaryAccent
                                 ),
-                                modifier = Modifier.testTag("studio_global_master_switch")
+                                modifier = Modifier.testTag("studio_master_bypass_switch")
                             )
                         }
                     }
                 }
 
-                // 2. Cinematic Audio (8D) & Dynamic 360 Slow-Orbit Visualizer Card
-                item(key = "orbit_8d_card") {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
+                // 2. Non-blocking Headphone Routing & Speaker-Safe Advisory Banner
+                if (!isHeadphoneConnected) {
+                    item(key = "headphone_advisory") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SpatialConsolePalette.SurfaceElevated,
+                            border = BorderStroke(1.dp, dynColors.highlightColor.copy(alpha = 0.40f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("studio_speaker_advisory_banner")
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Cinematic 8D & Dynamic 360°",
-                                        fontFamily = OutfitFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 18.sp,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = "${spatialConfig.spatialProfile.displayName} • ${spatialConfig.spatialIntensity.displayName} spatial field",
-                                        fontFamily = PlusJakartaFontFamily,
-                                        fontSize = 12.sp,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                                Switch(
-                                    checked = orbitEnabled && !globalBypass,
-                                    enabled = !globalBypass,
-                                    onCheckedChange = {
-                                        performHaptic(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setOrbit8dConfig(it)
-                                    },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = colors.onAccentStrong,
-                                        checkedTrackColor = colors.accentStrong
-                                    ),
-                                    modifier = Modifier.testTag("studio_8d_orbit_switch")
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            // Three Spatial Profiles: Orbit / Dynamic 360° / Cinematic
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                SpatialProfile.entries.forEach { profile ->
-                                    val selected = spatialConfig.spatialProfile == profile
-                                    Surface(
-                                        onClick = {
-                                            performHaptic(HapticFeedbackType.TextHandleMove)
-                                            viewModel.setSpatialProfile(profile)
-                                        },
-                                        enabled = !globalBypass,
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (selected) colors.accentPill else colors.surfaceTinted,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (selected) colors.accentStrong else colors.cardBorder
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(54.dp)
-                                            .testTag("spatial_profile_${profile.id}")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 6.dp),
-                                            verticalArrangement = Arrangement.Center,
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(
-                                                text = profile.displayName,
-                                                fontFamily = OutfitFontFamily,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                                fontSize = 12.sp,
-                                                color = if (selected) colors.onAccentPill else colors.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = when (profile) {
-                                                    SpatialProfile.ORBIT -> "Gentle orbit"
-                                                    SpatialProfile.DYNAMIC_360 -> "Full 360° arc"
-                                                    SpatialProfile.CINEMATIC -> "Wide stage"
-                                                },
-                                                fontFamily = PlusJakartaFontFamily,
-                                                fontSize = 10.sp,
-                                                color = if (selected) colors.onAccentPill.copy(alpha = 0.8f) else colors.textMuted,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            // Real-time Orbital Soundstage Radar Canvas driven by actual DSP azimuth & intensity
-                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(156.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(colors.surfaceTinted),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val accentColor = colors.accentStrong
-                                val trackRingColor = colors.cardBorder
-                                val listenerBg = colors.accentPill
-                                val effectiveDepth = (orbitDepth * spatialConfig.spatialIntensity.multiplier).coerceIn(0.1f, 1.0f)
-                                val profileSpread = if (spatialConfig.spatialProfile == SpatialProfile.CINEMATIC) 0.55f else 1.0f
-                                Canvas(modifier = Modifier.size(136.dp)) {
-                                    val center = Offset(size.width / 2f, size.height / 2f)
-                                    val outerR = size.minDimension * 0.44f
-                                    val innerR = outerR * (0.45f + 0.25f * spatialConfig.stereoWidening)
-
-                                    drawCircle(
-                                        color = trackRingColor,
-                                        radius = outerR,
-                                        center = center,
-                                        style = Stroke(width = 2.dp.toPx())
-                                    )
-                                    drawCircle(
-                                        color = trackRingColor.copy(alpha = 0.6f),
-                                        radius = innerR,
-                                        center = center,
-                                        style = Stroke(width = 1.5.dp.toPx())
-                                    )
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(listenerBg, listenerBg.copy(alpha = 0.25f)),
-                                            center = center,
-                                            radius = 24.dp.toPx()
-                                        ),
-                                        radius = 20.dp.toPx(),
-                                        center = center
-                                    )
-
-                                    val activeRadius = outerR * (0.42f + 0.58f * effectiveDepth)
-                                    val orbX = center.x + sin(orbitAzimuth.toDouble()).toFloat() * activeRadius * profileSpread
-                                    val orbY = center.y - cos(orbitAzimuth.toDouble()).toFloat() * activeRadius
-
-                                    if (orbitEnabled && !globalBypass) {
-                                        drawLine(
-                                            color = accentColor.copy(alpha = 0.5f),
-                                            start = center,
-                                            end = Offset(orbX, orbY),
-                                            strokeWidth = 2.5.dp.toPx(),
-                                            cap = StrokeCap.Round
-                                        )
-                                        drawCircle(
-                                            color = accentColor.copy(alpha = 0.22f),
-                                            radius = 16.dp.toPx(),
-                                            center = Offset(orbX, orbY)
-                                        )
-                                        drawCircle(
-                                            color = accentColor,
-                                            radius = 8.dp.toPx(),
-                                            center = Offset(orbX, orbY)
-                                        )
-                                    }
-                                }
-
-                                Icon(
-                                    imageVector = Icons.Rounded.Headphones,
-                                    contentDescription = "Listener center",
-                                    tint = colors.onAccentPill,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Spatial Intensity Chips: Subtle / Balanced / Immersive
-                            Text(
-                                text = "Spatial Intensity",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                SpatialIntensity.entries.forEach { level ->
-                                    val selected = spatialConfig.spatialIntensity == level
-                                    Surface(
-                                        onClick = {
-                                            performHaptic(HapticFeedbackType.TextHandleMove)
-                                            viewModel.setSpatialIntensity(level)
-                                        },
-                                        enabled = !globalBypass,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) colors.accentStrong else colors.surfaceTinted,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            0.75.dp,
-                                            if (selected) colors.accentStrong else colors.cardBorder
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                            .testTag("spatial_intensity_${level.id}")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = level.displayName,
-                                                fontFamily = PlusJakartaFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = if (selected) colors.onAccentStrong else colors.textPrimary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(visible = orbitEnabled && !globalBypass) {
-                                Column {
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    StudioSliderRow(
-                                        label = "Rotation Speed",
-                                        valueLabel = "${String.format(java.util.Locale.US, "%.2f", orbitSpeed)}x",
-                                        value = orbitSpeed,
-                                        valueRange = 0.1f..2.0f,
-                                        colors = colors,
-                                        onValueChange = { viewModel.setOrbit8dConfig(true, speed = it, depth = orbitDepth) }
-                                    )
-                                    StudioSliderRow(
-                                        label = "Spatial Depth",
-                                        valueLabel = "${(orbitDepth * 100).toInt()}%",
-                                        value = orbitDepth,
-                                        valueRange = 0.1f..1.0f,
-                                        colors = colors,
-                                        onValueChange = { viewModel.setOrbit8dConfig(true, speed = orbitSpeed, depth = it) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Spatial Routing & TWS Wide Stereo Card
-                item(key = "spatial_routing_card") {
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     Icon(
-                                        imageVector = if (isTws) Icons.Rounded.BluetoothAudio else Icons.Rounded.SpatialAudio,
-                                        contentDescription = null,
-                                        tint = colors.accentStrong
+                                        imageVector = Icons.Rounded.Headphones,
+                                        contentDescription = "Headphones Recommended",
+                                        tint = dynColors.highlightColor,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "360° Soundstage Mode",
-                                        fontFamily = OutfitFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        color = colors.textPrimary
-                                    )
+                                    Column {
+                                        Text(
+                                            text = "Designed for Headphones",
+                                            fontFamily = OutfitFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = SpatialConsolePalette.TextPrimary
+                                        )
+                                        Text(
+                                            text = if (studioConfig.allowSpeakerPreview) {
+                                                "Speaker preview enabled—plug in headphones for accurate binaural cues."
+                                            } else {
+                                                "Spatial DSP pauses safely on phone speakers. Toggle to preview on speaker."
+                                            },
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = SpatialConsolePalette.TextSecondary
+                                        )
+                                    }
                                 }
                                 Switch(
-                                    checked = spatialConfig.isEnabled && !globalBypass,
-                                    enabled = !globalBypass,
-                                    onCheckedChange = {
-                                        viewModel.updateSpatialConfig(spatialConfig.copy(isEnabled = it))
-                                    },
+                                    checked = studioConfig.allowSpeakerPreview,
+                                    onCheckedChange = onSetAllowSpeakerPreview,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = colors.onAccentStrong,
-                                        checkedTrackColor = colors.accentStrong
-                                    )
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                val modes = listOf(
-                                    Triple(SpatialMode.HEADPHONES, "Binaural", Icons.Rounded.Headphones),
-                                    Triple(SpatialMode.CINEMA_360, "Dynamic", Icons.Rounded.SurroundSound),
-                                    Triple(SpatialMode.SPEAKERS, "Speakers", Icons.Rounded.Speaker)
-                                )
-                                modes.forEach { (mode, title, icon) ->
-                                    val selected = spatialConfig.mode == mode
-                                    Surface(
-                                        onClick = { viewModel.updateSpatialConfig(spatialConfig.copy(mode = mode, isEnabled = true)) },
-                                        enabled = !globalBypass,
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (selected) colors.accentPill else colors.surfaceTinted,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (selected) colors.accentStrong else colors.cardBorder
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = if (selected) colors.onAccentPill else colors.textSecondary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = title,
-                                                fontFamily = PlusJakartaFontFamily,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 11.sp,
-                                                color = if (selected) colors.onAccentPill else colors.textSecondary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            StudioSliderRow(
-                                label = "Soundstage Width",
-                                valueLabel = "${(spatialConfig.soundstageWidth * 100).toInt()}%",
-                                value = spatialConfig.soundstageWidth,
-                                valueRange = 0f..1f,
-                                enabled = !globalBypass && spatialConfig.isEnabled,
-                                colors = colors,
-                                onValueChange = { viewModel.updateSpatialConfig(spatialConfig.copy(soundstageWidth = it)) }
-                            )
-
-                            StudioSliderRow(
-                                label = "Stereo Widening",
-                                valueLabel = "${(spatialConfig.stereoWidening * 100).toInt()}%",
-                                value = spatialConfig.stereoWidening,
-                                valueRange = 0f..1f,
-                                enabled = !globalBypass && spatialConfig.isEnabled,
-                                colors = colors,
-                                onValueChange = { viewModel.updateSpatialConfig(spatialConfig.copy(stereoWidening = it)) }
-                            )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "TWS Dual-Earbud Protection",
-                                        fontFamily = PlusJakartaFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = "Forces binaural mode so wireless earbuds keep equal L/R signal",
-                                        fontFamily = PlusJakartaFontFamily,
-                                        fontSize = 11.sp,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                                Button(
-                                    onClick = { viewModel.forceBalanceDualEarbuds() },
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.accentPill,
-                                        contentColor = colors.onAccentPill
+                                        checkedThumbColor = dynColors.onPrimaryAccent,
+                                        checkedTrackColor = dynColors.highlightColor
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(40.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Balance", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Hardware DSP Dynamics: Bass Boost & Virtualizer
-                item(key = "hw_dynamics_card") {
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colors.accentStrong)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Bass & Virtualizer DSP",
-                                    fontFamily = OutfitFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                    color = colors.textPrimary
+                                    modifier = Modifier.testTag("studio_speaker_preview_switch")
                                 )
                             }
+                        }
+                    }
+                }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                // 3. Diagnostic banner if spatial fail-safe was ever tripped
+                if (!dspDiagnostic.isNullOrBlank() || spatialTelemetry.spatialSafetyBypassed) {
+                    item(key = "dsp_diagnostic") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF2B1B1B),
+                            border = BorderStroke(1.dp, Color(0xFFFF8A65).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = "DSP Diagnostic",
+                                    tint = Color(0xFFFF8A65),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = dspDiagnostic ?: spatialTelemetry.diagnosticMessage ?: "DSP safety recovery active",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 12.sp,
+                                    color = SpatialConsolePalette.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
 
-                            StudioSliderRow(
-                                label = if (isBassSupported) "Bass Boost" else "Bass Boost (Unsupported on device)",
-                                valueLabel = "${bassBoost / 10}%",
-                                value = bassBoost.toFloat(),
-                                valueRange = 0f..1000f,
-                                enabled = !globalBypass && isBassSupported,
-                                colors = colors,
-                                onValueChange = { viewModel.setBassBoost(it.toInt()) }
+                // 4. Mode-Specific Real-Time Acoustic Visualizer
+                item(key = "spatial_visualizer") {
+                    SpatialModeVisualizerCard(
+                        selectedTab = selectedTab,
+                        config = studioConfig,
+                        telemetry = spatialTelemetry,
+                        globalBypass = globalBypass
+                    )
+                }
+
+                // 5. Dedicated Control Console for the Selected Mode (Orbit | Around | Wide | Hall)
+                item(key = "mode_controls") {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "spatial_mode_panel"
+                    ) { tab ->
+                        when (tab) {
+                            SpatialConsoleTab.ORBIT -> OrbitControlsPanel(
+                                isModeActive = studioConfig.activeMode == SpatialEngineMode.ORBIT,
+                                config = studioConfig.orbit,
+                                globalBypass = globalBypass,
+                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.ORBIT, it) },
+                                onUpdate = onUpdateOrbit,
+                                onTogglePause = onToggleOrbitPause,
+                                onReset = onResetOrbit
                             )
-
-                            StudioSliderRow(
-                                label = if (isVirtSupported) "Surround Virtualizer" else "Virtualizer (Unsupported on device)",
-                                valueLabel = "${virtualizer / 10}%",
-                                value = virtualizer.toFloat(),
-                                valueRange = 0f..1000f,
-                                enabled = !globalBypass && isVirtSupported,
-                                colors = colors,
-                                onValueChange = { viewModel.setVirtualizer(it.toInt()) }
+                            SpatialConsoleTab.AROUND -> AroundControlsPanel(
+                                isModeActive = studioConfig.activeMode == SpatialEngineMode.AROUND,
+                                config = studioConfig.around,
+                                globalBypass = globalBypass,
+                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.AROUND, it) },
+                                onUpdate = onUpdateAround,
+                                onReset = onResetAround
+                            )
+                            SpatialConsoleTab.WIDE -> WideControlsPanel(
+                                isModeActive = studioConfig.activeMode == SpatialEngineMode.WIDE,
+                                config = studioConfig.wide,
+                                telemetry = spatialTelemetry,
+                                globalBypass = globalBypass,
+                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.WIDE, it) },
+                                onUpdate = onUpdateWide,
+                                onReset = onResetWide
+                            )
+                            SpatialConsoleTab.HALL -> HallControlsPanel(
+                                isModeActive = studioConfig.activeMode == SpatialEngineMode.HALL,
+                                config = studioConfig.hall,
+                                hallOwnsReverb = spatialTelemetry.hallOwnsReverb || hallOwnsReverb,
+                                globalBypass = globalBypass,
+                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.HALL, it) },
+                                onUpdate = onUpdateHall,
+                                onReset = onResetHall
                             )
                         }
                     }
                 }
 
-                // 5. Acoustic Reverb Presets
-                item(key = "reverb_card") {
+                // 6. Supporting Acoustics & Output Utilities (Channel Balance, Bass Boost, Room Presets)
+                item(key = "supporting_acoustics") {
                     Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
+                        shape = RoundedCornerShape(22.dp),
+                        color = SpatialConsolePalette.SurfaceCard,
+                        border = BorderStroke(1.dp, SpatialConsolePalette.BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                             Text(
-                                text = "Acoustic Room Reverb",
+                                text = "OUTPUT BALANCE & ROOM PRESETS",
                                 fontFamily = OutfitFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = if (isReverbSupported) "Simulate architectural reflections cleanly"
-                                else "PresetReverb unavailable in current AudioFlinger session",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
+                                fontSize = 11.sp,
+                                letterSpacing = 0.9.sp,
+                                color = SpatialConsolePalette.TextSecondary
                             )
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(ReverbPresets, key = { it.preset }) { item ->
-                                    val selected = reverbPreset == item.preset
-                                    Surface(
-                                        onClick = { viewModel.setReverb(item.preset) },
+                            // Channel Balance (Dual-Earbud Symmetry)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Left / Right Balance",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = SpatialConsolePalette.TextPrimary
+                                    )
+                                    val balPct = (legacySpatialConfig.channelBalance * 100f).roundToInt()
+                                    Text(
+                                        text = when {
+                                            balPct < 0 -> "L ${-balPct}%"
+                                            balPct > 0 -> "R $balPct%"
+                                            else -> "Centered"
+                                        },
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = dynColors.primaryAccent
+                                    )
+                                }
+                                Slider(
+                                    value = legacySpatialConfig.channelBalance,
+                                    onValueChange = { onUpdateLegacyBalance(legacySpatialConfig.copy(channelBalance = it)) },
+                                    valueRange = -1f..1f,
+                                    enabled = !globalBypass,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = dynColors.primaryAccent,
+                                        activeTrackColor = dynColors.primaryAccent,
+                                        inactiveTrackColor = SpatialConsolePalette.BorderSubtle
+                                    )
+                                )
+                                if (kotlin.math.abs(legacySpatialConfig.channelBalance) > 0.02f) {
+                                    SpatialActionPill(
+                                        icon = Icons.Rounded.Refresh,
+                                        label = "Center Dual Earbuds",
+                                        accent = dynColors.primaryAccent,
                                         enabled = !globalBypass,
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = if (selected) colors.accentPill else colors.surfaceTinted,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (selected) colors.accentStrong else colors.cardBorder
-                                        ),
-                                        modifier = Modifier.height(42.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                            contentAlignment = Alignment.Center
+                                        active = false,
+                                        onClick = onResetDualEarbudBalance
+                                    )
+                                }
+                            }
+
+                            // Bass Boost (preserved supporting studio slider)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Sub-Bass Weight",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = SpatialConsolePalette.TextPrimary
+                                    )
+                                    Text(
+                                        text = "${(bassBoost / 10f).roundToInt()}%",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = dynColors.secondaryAccent
+                                    )
+                                }
+                                Slider(
+                                    value = bassBoost.toFloat(),
+                                    onValueChange = { onSetBassBoost(it.roundToInt()) },
+                                    valueRange = 0f..1000f,
+                                    enabled = !globalBypass,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = dynColors.secondaryAccent,
+                                        activeTrackColor = dynColors.secondaryAccent,
+                                        inactiveTrackColor = SpatialConsolePalette.BorderSubtle
+                                    )
+                                )
+                            }
+
+                            // Classic Acoustic Room Presets (automatically deferred when Hall owns reverb)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Room Reverb Presets",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = SpatialConsolePalette.TextPrimary
+                                    )
+                                    if (hallOwnsReverb) {
+                                        Text(
+                                            text = "Deferred to Hall",
+                                            fontFamily = OutfitFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
+                                            color = dynColors.supportingAccent,
+                                            modifier = Modifier.testTag("studio_room_reverb_deferred_label")
+                                        )
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ReverbPresets.forEach { item ->
+                                        val selected = reverbPreset == item.preset
+                                        val enabled = !globalBypass && !hallOwnsReverb
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected && enabled) dynColors.supportingAccent.copy(alpha = 0.18f)
+                                            else SpatialConsolePalette.SurfaceElevated,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected && enabled) dynColors.supportingAccent
+                                                else SpatialConsolePalette.BorderSubtle
+                                            ),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable(enabled = enabled) { onSetReverbPreset(item.preset) }
                                         ) {
-                                            Text(
-                                                text = item.label,
-                                                fontFamily = PlusJakartaFontFamily,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 12.sp,
-                                                color = if (selected) colors.onAccentPill else colors.textPrimary
-                                            )
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = item.label,
+                                                    fontFamily = OutfitFontFamily,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 12.sp,
+                                                    color = when {
+                                                        !enabled -> SpatialConsolePalette.TextMuted
+                                                        selected -> dynColors.supportingAccent
+                                                        else -> SpatialConsolePalette.TextSecondary
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -810,84 +1044,38 @@ fun AudioEffectsStudioScreen(
                     }
                 }
 
-                // 6. Real-Time Engine & Safety Fallback Status
-                item(key = "capability_note") {
+                // 7. Honest Acoustic Engineering Disclosure Footer
+                item(key = "acoustic_disclosure") {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = colors.surfaceTinted,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
+                        shape = RoundedCornerShape(16.dp),
+                        color = SpatialConsolePalette.SurfaceCard,
+                        border = BorderStroke(1.dp, SpatialConsolePalette.BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
                                 contentDescription = null,
-                                tint = colors.accentStrong,
-                                modifier = Modifier.size(18.dp)
+                                tint = SpatialConsolePalette.TextMuted,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = dspDiagnostic ?: "Real-time stereo floating-point PCM DSP active on ${domain.branding.AppBranding.APP_NAME}'s single audio pipeline with automatic phase-cancellation protection and seamless bypass.",
+                                text = "Binaural spatial modes use an analytical spherical-head HRTF approximation (Woodworth ITD + Brown-Duda head-shadow filtering + pinna cues) over standard stereo audio, not personalized measured HRIRs. Perception varies by headphone model and ear acoustics.",
                                 fontFamily = PlusJakartaFontFamily,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = SpatialConsolePalette.TextMuted
                             )
                         }
                     }
                 }
-
-                item { Spacer(modifier = Modifier.height(24.dp)) }
             }
         }
-    }
-}
-
-@Composable
-private fun StudioSliderRow(
-    label: String,
-    valueLabel: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    colors: ui.theme.EditorialColors,
-    enabled: Boolean = true,
-    onValueChange: (Float) -> Unit
-) {
-    val performHaptic = rememberMotionAwareHaptic()
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                fontFamily = PlusJakartaFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = if (enabled) colors.textPrimary else colors.textMuted
-            )
-            Text(
-                text = valueLabel,
-                fontFamily = OutfitFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = if (enabled) colors.accentStrong else colors.textMuted
-            )
-        }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = { performHaptic(HapticFeedbackType.TextHandleMove) },
-            valueRange = valueRange,
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accentStrong,
-                activeTrackColor = colors.accentStrong,
-                inactiveTrackColor = colors.cardBorder
-            )
-        )
     }
 }

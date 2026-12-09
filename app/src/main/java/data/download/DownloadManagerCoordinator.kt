@@ -455,11 +455,13 @@ class DownloadManagerCoordinator(
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
             .addTag(WORK_TAG_DOWNLOAD)
             .build()
-        workManagerProvider().enqueueUniqueWork(
-            uniqueWorkName(taskId),
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
+        runCatching {
+            workManagerProvider().enqueueUniqueWork(
+                uniqueWorkName(taskId),
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
     }
 
     private fun uniqueWorkName(taskId: String): String = "sonora_download_$taskId"

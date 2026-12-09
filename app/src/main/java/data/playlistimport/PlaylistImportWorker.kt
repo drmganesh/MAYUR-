@@ -70,17 +70,21 @@ class PlaylistImportWorker(
                 .addTag(uniqueWorkName(jobId))
                 .build()
 
-            WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(
-                    uniqueWorkName(jobId),
-                    ExistingWorkPolicy.REPLACE,
-                    request
-                )
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .enqueueUniqueWork(
+                        uniqueWorkName(jobId),
+                        ExistingWorkPolicy.REPLACE,
+                        request
+                    )
+            }
         }
 
         fun cancel(context: Context, jobId: String) {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelUniqueWork(uniqueWorkName(jobId))
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(uniqueWorkName(jobId))
+            }
         }
     }
 
@@ -157,6 +161,8 @@ class PlaylistImportWorker(
             } else {
                 Result.failure(workDataOf(OUTPUT_ERROR to (t.message ?: "Import failed.")))
             }
+        } finally {
+            connectivityMonitor.unregister()
         }
     }
 }

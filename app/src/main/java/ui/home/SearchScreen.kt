@@ -327,20 +327,14 @@ fun SearchScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable { onOpenSettings() },
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        onClick = onOpenSettings,
+                        shape = CircleShape,
+                        color = colors.accentPill,
+                        contentColor = colors.onAccentPill,
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(colors.accentPill),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "Settings",

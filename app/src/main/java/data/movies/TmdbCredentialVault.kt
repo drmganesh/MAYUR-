@@ -219,8 +219,19 @@ class TmdbCredentialVault(context: Context) {
         try {
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER)
             keyStore.load(null)
-            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return@synchronized existing
+            val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }
+                .onFailure {
+                    runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+                }
+                .getOrNull()
+            if (existing != null) {
+                val usable = runCatching {
+                    Cipher.getInstance(CIPHER_TRANSFORMATION).init(Cipher.ENCRYPT_MODE, existing)
+                    true
+                }.getOrDefault(false)
+                if (usable) return@synchronized existing
+                runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            }
 
             val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
             val spec = KeyGenParameterSpec.Builder(

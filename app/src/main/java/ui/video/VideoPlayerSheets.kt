@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -554,7 +555,7 @@ fun VideoQueueSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(queue, key = { "vq_${it.videoId}" }) { item ->
+                itemsIndexed(queue, key = { idx, item -> "vq_${item.videoId}_$idx" }) { _, item ->
                     val isCurrent = item.videoId == activeVideoId
                     CompactVideoRowCard(
                         video = item,
@@ -1218,7 +1219,7 @@ fun VideoChannelSheet(
                         }
                     }
 
-                    items(channel.videos, key = { "ch_vid_${it.videoId}" }) { video ->
+                    itemsIndexed(channel.videos, key = { idx, video -> "ch_vid_${video.videoId}_$idx" }) { _, video ->
                         CompactVideoRowCard(
                             video = video,
                             colors = colors,

@@ -3,16 +3,23 @@ package data.preferences
 import android.content.Context
 import android.net.Uri
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import domain.download.DownloadQualityOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.downloadDataStore: DataStore<Preferences> by preferencesDataStore(name = "sonora_download_prefs")
+private val Context.downloadDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sonora_download_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 data class DownloadLocationConfig(
     val treeUri: String = "",
@@ -34,18 +41,22 @@ class DownloadPreferences(private val context: Context) {
     }
 
     val locationConfigFlow: Flow<DownloadLocationConfig> =
-        context.downloadDataStore.data.map { prefs ->
-            DownloadLocationConfig(
-                treeUri = prefs[KEY_TREE_URI].orEmpty(),
-                folderLabel = prefs[KEY_FOLDER_LABEL].orEmpty()
-            )
-        }
+        context.downloadDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .map { prefs ->
+                DownloadLocationConfig(
+                    treeUri = prefs[KEY_TREE_URI].orEmpty(),
+                    folderLabel = prefs[KEY_FOLDER_LABEL].orEmpty()
+                )
+            }
 
     val defaultQualityFlow: Flow<DownloadQualityOption> =
-        context.downloadDataStore.data.map { prefs ->
-            val raw = prefs[KEY_DEFAULT_QUALITY].orEmpty()
-            runCatching { DownloadQualityOption.valueOf(raw) }.getOrDefault(DownloadQualityOption.AUTO)
-        }
+        context.downloadDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .map { prefs ->
+                val raw = prefs[KEY_DEFAULT_QUALITY].orEmpty()
+                runCatching { DownloadQualityOption.valueOf(raw) }.getOrDefault(DownloadQualityOption.AUTO)
+            }
 
     suspend fun getLocationConfig(): DownloadLocationConfig {
         return locationConfigFlow.first()

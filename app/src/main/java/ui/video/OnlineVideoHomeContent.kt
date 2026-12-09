@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -325,7 +326,7 @@ fun OnlineVideoHomeContent(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(shelf.items, key = { "${shelf.id}_${it.videoId}" }) { video ->
+                            itemsIndexed(shelf.items, key = { idx, v -> "${shelf.id}_${idx}_${v.videoId}" }) { _, video ->
                                 HorizontalVideoCarouselCard(
                                     video = video,
                                     colors = colors,
@@ -377,7 +378,7 @@ fun OnlineVideoHomeContent(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.testTag("video_section_${section.id}")
                         ) {
-                            items(recentlyWatched.take(15), key = { "rw_${it.videoId}" }) { video ->
+                            itemsIndexed(recentlyWatched.take(15), key = { idx, v -> "rw_${idx}_${v.videoId}" }) { _, video ->
                                 HorizontalVideoCarouselCard(
                                     video = video,
                                     colors = colors,
@@ -482,7 +483,7 @@ fun OnlineVideoHomeContent(
                                         contentPadding = PaddingValues(horizontal = 20.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(state.items, key = { "${section.id}_${it.videoId}" }) { video ->
+                                        itemsIndexed(state.items, key = { idx, v -> "${section.id}_${idx}_${v.videoId}" }) { _, video ->
                                             HorizontalVideoCarouselCard(
                                                 video = video,
                                                 colors = colors,

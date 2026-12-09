@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1555,7 +1556,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-                    items(moreFromChannel, key = { "mfc_${it.videoId}" }) { rel ->
+                    itemsIndexed(moreFromChannel, key = { idx, rel -> "mfc_${rel.videoId}_$idx" }) { _, rel ->
                         CompactVideoRowCard(
                             video = rel,
                             colors = colors,
@@ -1585,7 +1586,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-                    items(relatedVideos, key = { "rel_${it.videoId}" }) { rel ->
+                    itemsIndexed(relatedVideos, key = { idx, rel -> "rel_${rel.videoId}_$idx" }) { _, rel ->
                         CompactVideoRowCard(
                             video = rel,
                             colors = colors,

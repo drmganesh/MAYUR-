@@ -176,9 +176,9 @@ fun UserProfileSheet(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surface,
+                border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.75.dp, colors.cardBorder, RoundedCornerShape(20.dp))
                     .testTag("profile_account_status_card")
             ) {
                 Column(

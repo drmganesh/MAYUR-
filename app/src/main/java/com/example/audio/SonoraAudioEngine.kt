@@ -14,8 +14,13 @@ import android.os.Looper
 import android.util.Log
 import com.example.equalizer.AdaptiveEqualizerEngine
 import com.example.equalizer.AdaptiveEqualizerSettings
+import com.example.model.Cinematic8DConfig
+import com.example.model.HeadphoneSpatialStudioConfig
 import com.example.model.OnlinePlaybackStage
+import com.example.model.Spatial360Config
 import com.example.model.SpatialAudioConfig
+import com.example.model.SpatialEngineMode
+import com.example.model.SpatialTelemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,10 +53,13 @@ class SonoraAudioEngine(private val context: Context) {
             _visualizerFrequencies.value = fft
             _waveformSamples.value = wave
             lastRealTelemetryMs = System.currentTimeMillis()
+            publishLiveEqTelemetry()
         },
         onAzimuthChanged = { azimuth ->
             _orbitAzimuthRad.value = azimuth
-            _dspDiagnosticMessage.value = dspProcessor.lastDspError
+            val telemetry = dspProcessor.getSpatialTelemetry()
+            _spatialTelemetry.value = telemetry
+            _dspDiagnosticMessage.value = dspProcessor.lastDspError ?: telemetry.diagnosticMessage
         },
         onAudioSessionChanged = { newSessionId ->
             if (!usingFallbackPlayer && newSessionId != 0) {
@@ -68,10 +76,13 @@ class SonoraAudioEngine(private val context: Context) {
             _visualizerFrequencies.value = fft
             _waveformSamples.value = wave
             lastRealTelemetryMs = System.currentTimeMillis()
+            publishLiveEqTelemetry()
         },
         onAzimuthChanged = { azimuth ->
             _orbitAzimuthRad.value = azimuth
-            _dspDiagnosticMessage.value = dspProcessor.lastDspError
+            val telemetry = dspProcessor.getSpatialTelemetry()
+            _spatialTelemetry.value = telemetry
+            _dspDiagnosticMessage.value = dspProcessor.lastDspError ?: telemetry.diagnosticMessage
         },
         onBufferingChanged = { buffering ->
             if (usingOnlinePlayer) {
@@ -195,9 +206,12 @@ class SonoraAudioEngine(private val context: Context) {
     private val _waveformSamples = MutableStateFlow(FloatArray(64) { 0f })
     val waveformSamples: StateFlow<FloatArray> = _waveformSamples.asStateFlow()
 
-    // TWS & Bluetooth Audio Device Detection
+    // TWS, Bluetooth & Headphone Audio Device Detection
     private val _isTwsConnected = MutableStateFlow(false)
     val isTwsConnected: StateFlow<Boolean> = _isTwsConnected.asStateFlow()
+
+    private val _isHeadphoneConnected = MutableStateFlow(false)
+    val isHeadphoneConnected: StateFlow<Boolean> = _isHeadphoneConnected.asStateFlow()
 
     private val _connectedAudioDeviceName = MutableStateFlow("Phone Speaker")
     val connectedAudioDeviceName: StateFlow<String> = _connectedAudioDeviceName.asStateFlow()
@@ -207,23 +221,32 @@ class SonoraAudioEngine(private val context: Context) {
 
     // Audio Studio & DSP State
     private var bassBoostStrength = 600 // 0..1000
-    private var virtualizerStrength = 750 // 0..1000
+    private var virtualizerStrength = 0 // 0..1000 (0 default so legacy virtualizer never secretly forces Around ON)
     private var currentReverbPreset: Short = PresetReverb.PRESET_NONE
     private var loudnessGainMb = 300 // millibels
-    private var spatialConfig = SpatialAudioConfig()
+    private var spatialConfig = SpatialAudioConfig(isEnabled = false)
+    private var headphoneSpatialConfig = HeadphoneSpatialStudioConfig()
+    private var cinematic8dConfig = Cinematic8DConfig()
+    private var spatial360Config = Spatial360Config()
     private var currentPlaybackSpeed = 1.0f
     val playbackSpeed: Float
         get() = currentPlaybackSpeed
 
     private var globalEffectsBypass = false
     private var orbit8dEnabled = false
-    private var orbit8dSpeed = 0.35f
+    private var orbit8dSpeed = com.example.model.OrbitSpatialConfig.DEFAULT_SPEED
     private var orbit8dDepth = 0.75f
     private val _orbitAzimuthRad = MutableStateFlow(0f)
     val orbitAzimuthRad: StateFlow<Float> = _orbitAzimuthRad.asStateFlow()
 
+    private val _spatialTelemetry = MutableStateFlow(SpatialTelemetry())
+    val spatialTelemetry: StateFlow<SpatialTelemetry> = _spatialTelemetry.asStateFlow()
+
     private val _dspDiagnosticMessage = MutableStateFlow<String?>(null)
     val dspDiagnosticMessage: StateFlow<String?> = _dspDiagnosticMessage.asStateFlow()
+
+    // Reusable scratch buffer to keep real-time audio callbacks 100% allocation-free
+    private val liveEqOffsetsScratch = FloatArray(com.example.equalizer.EqualizerCalibration.BAND_COUNT)
 
     // Native PCM DSP pipeline supports Bass, Virtualizer, Reverb, and Loudness cleanly on all devices
     private val _isBassBoostSupported = MutableStateFlow(true)
@@ -267,10 +290,24 @@ class SonoraAudioEngine(private val context: Context) {
         }
     }
 
+    private fun publishLiveEqTelemetry() {
+        dspProcessor.copyDynamicBandOffsets(liveEqOffsetsScratch)
+        adaptiveEqualizer.updateLiveDspTelemetry(
+            dynamicOffsets = liveEqOffsetsScratch,
+            compressorGrDb = dspProcessor.lastCompressorGainReductionDb,
+            limiterGrDb = dspProcessor.lastLimiterGainReductionDb
+        )
+    }
+
     private fun pushDspSnapshot(eqSettings: AdaptiveEqualizerSettings = adaptiveEqualizer.settings.value) {
         val eqBoostDb = if (eqSettings.isEnabled) eqSettings.volumeBoostDb else 0f
         val totalBoostDb = (eqBoostDb + (loudnessGainMb.coerceAtLeast(0) / 100f * 0.35f))
             .coerceIn(0f, 10f)
+        val autoEq = adaptiveEqualizer.autoEqState.value
+        val autoEqEffective = eqSettings.isEnabled && autoEq.isActive
+        val isBaseTarget = autoEq.activeProfile != null &&
+            autoEq.activeTarget != null &&
+            autoEq.activeTarget.id == autoEq.activeProfile.baseTargetId
 
         dspProcessor.updateSnapshot(
             SonoraDspSnapshot(
@@ -289,7 +326,48 @@ class SonoraAudioEngine(private val context: Context) {
                 orbit8dEnabled = orbit8dEnabled,
                 orbit8dSpeed = orbit8dSpeed,
                 orbit8dDepth = orbit8dDepth,
-                volumeScale = (currentVolumeScale * focusDuckScale).coerceIn(0f, 1f)
+                volumeScale = (currentVolumeScale * focusDuckScale).coerceIn(0f, 1f),
+                autoEqEnabled = autoEqEffective,
+                autoEqFilters = if (autoEqEffective) autoEq.resolvedFilters else emptyList(),
+                autoEqProfilePreampDb = if (autoEqEffective) (autoEq.activeProfile?.preampDb ?: 0f) else 0f,
+                autoEqIsBaseTarget = isBaseTarget,
+                autoEqRevision = autoEq.revision,
+                autoEqPreparedSampleRate = adaptiveEqualizer.preparedAutoEqSampleRate,
+                autoEqPreparedCoeffs = adaptiveEqualizer.preparedAutoEqCoeffs,
+                autoEqPreparedActive = adaptiveEqualizer.preparedAutoEqActive,
+                dynamicModeEnabled = eqSettings.isEnabled && eqSettings.mode == com.example.equalizer.EqualizerMode.DYNAMIC,
+                bassShelfDb = if (eqSettings.isEnabled) eqSettings.bassDb else 0f,
+                trebleShelfDb = if (eqSettings.isEnabled) eqSettings.trebleDb else 0f,
+                compressorEnabled = eqSettings.isEnabled && eqSettings.compressorEnabled,
+                compressorAttackMs = eqSettings.compressorAttackMs,
+                compressorReleaseMs = eqSettings.compressorReleaseMs,
+                compressorRatio = eqSettings.compressorRatio,
+                compressorThresholdDb = eqSettings.compressorThresholdDb,
+                compressorMakeupGainDb = eqSettings.compressorMakeupGainDb,
+                compressorSidechainFreqHz = eqSettings.compressorSidechainFreqHz,
+                filterEnabled = eqSettings.isEnabled && eqSettings.filterEnabled,
+                filterType = eqSettings.filterType,
+                filterCutoffHz = eqSettings.filterCutoffHz,
+                filterResonanceQ = eqSettings.filterResonanceQ,
+                filterDamping = eqSettings.filterDamping,
+                reverbEnabled = eqSettings.isEnabled && eqSettings.reverbEnabled,
+                reverbRoomSize = eqSettings.reverbRoomSize,
+                reverbPreDelayMs = eqSettings.reverbPreDelayMs,
+                reverbPreDelayMix = eqSettings.reverbPreDelayMix,
+                reverbMix = eqSettings.reverbMix,
+                reverbDamping = eqSettings.reverbDamping,
+                stereoExpansionPercent = eqSettings.stereoExpansionPercent,
+                effectFadeMs = eqSettings.effectFadeMs,
+                eqBalance = if (eqSettings.isEnabled) eqSettings.balance else 0f,
+                eqOutputGainLinear = if (eqSettings.isEnabled) eqSettings.computeOutputGainLinear() else 1.0f,
+                limiterEnabled = eqSettings.limiterEnabled,
+                limiterThresholdDb = eqSettings.limiterThresholdDb,
+                limiterAttackMs = eqSettings.limiterAttackMs,
+                limiterReleaseMs = eqSettings.limiterReleaseMs,
+                headphoneSpatialConfig = headphoneSpatialConfig,
+                headphoneOutputActive = _isHeadphoneConnected.value,
+                cinematic8dConfig = cinematic8dConfig,
+                spatial360Config = spatial360Config
             )
         )
     }
@@ -333,14 +411,17 @@ class SonoraAudioEngine(private val context: Context) {
         val manager = audioManager
         if (manager == null) {
             _isTwsConnected.value = false
+            _isHeadphoneConnected.value = false
             _connectedAudioDeviceName.value = "Phone Speaker"
             pushDspSnapshot()
+            emitImmediateSpatialTelemetry()
             return
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 var isBluetooth = false
+                var isHeadphone = false
                 var devName = "Phone Speaker"
 
                 for (dev in devices) {
@@ -348,39 +429,63 @@ class SonoraAudioEngine(private val context: Context) {
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
                         AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> {
                             isBluetooth = true
-                            devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth TWS"
+                            isHeadphone = true
+                            devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth Headphones"
                             break
+                        }
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> {
+                            isHeadphone = true
+                            devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Wired Headphones"
+                        }
+                        AudioDeviceInfo.TYPE_USB_HEADSET,
+                        AudioDeviceInfo.TYPE_USB_DEVICE -> {
+                            isHeadphone = true
+                            devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB-C Headphones"
+                        }
+                        AudioDeviceInfo.TYPE_HEARING_AID -> {
+                            isHeadphone = true
+                            devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Hearing Aid"
                         }
                         else -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 if (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                                    dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
                                     dev.type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
                                     isBluetooth = true
-                                    devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "BLE TWS Earbuds"
+                                    isHeadphone = true
+                                    devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "BLE Headphones"
                                     break
                                 }
-                            }
-                            if (dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
-                                devName = "Wired Headphones"
+                                if (dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                                    isBluetooth = true
+                                    devName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "BLE Speaker"
+                                }
                             }
                         }
                     }
                 }
 
                 _isTwsConnected.value = isBluetooth
+                _isHeadphoneConnected.value = isHeadphone
                 _connectedAudioDeviceName.value = devName
             } else {
                 @Suppress("DEPRECATION")
                 val isBt = manager.isBluetoothA2dpOn
+                @Suppress("DEPRECATION")
+                val isWired = manager.isWiredHeadsetOn
                 _isTwsConnected.value = isBt
-                _connectedAudioDeviceName.value = if (isBt) "Bluetooth TWS" else "Built-in Speaker"
+                _isHeadphoneConnected.value = isBt || isWired
+                _connectedAudioDeviceName.value = when {
+                    isBt -> "Bluetooth Headphones"
+                    isWired -> "Wired Headphones"
+                    else -> "Phone Speaker"
+                }
             }
         } catch (e: Throwable) {
             Log.w(tag, "Audio device query failed: ${e.message}")
         }
         pushDspSnapshot()
+        emitImmediateSpatialTelemetry()
     }
 
     fun getAudioSessionId(): Int = currentSessionId
@@ -888,20 +993,147 @@ class SonoraAudioEngine(private val context: Context) {
         }
     }
 
-    fun update8dOrbitConfig(enabled: Boolean, speed: Float, depth: Float) {
-        orbit8dEnabled = enabled
-        orbit8dSpeed = (if (speed.isFinite()) speed else orbit8dSpeed).coerceIn(0.1f, 2.0f)
-        orbit8dDepth = (if (depth.isFinite()) depth else orbit8dDepth).coerceIn(0.1f, 1.0f)
+    fun updateHeadphoneSpatialConfig(config: HeadphoneSpatialStudioConfig) {
+        val clean = config.sanitized()
+        headphoneSpatialConfig = clean
+        val orbitOn = clean.activeMode == SpatialEngineMode.ORBIT
+        val aroundOn = clean.activeMode == SpatialEngineMode.AROUND
+
+        cinematic8dConfig = Cinematic8DConfig.fromOrbit(orbitOn, clean.orbit)
+        spatial360Config = Spatial360Config.fromAround(aroundOn, clean.around)
+        orbit8dEnabled = orbitOn
+        orbit8dSpeed = clean.orbit.rotationSpeed
+        orbit8dDepth = clean.orbit.depth
+        spatialConfig = spatialConfig.copy(isEnabled = aroundOn)
+        virtualizerStrength = 0
+
         pushDspSnapshot()
+        emitImmediateSpatialTelemetry()
+        syncFallbackOrbitState()
         if (usingFallbackPlayer) {
-            if (enabled && !globalEffectsBypass) {
-                startFallbackOrbitLoop()
-            } else {
-                fallbackOrbitJob?.cancel()
-                fallbackOrbitJob = null
-                applyFallbackVolumeBalance()
-            }
+            applyFallbackVolumeBalance()
         }
+    }
+
+    fun updateCinematic8dConfig(config: Cinematic8DConfig) {
+        val clean = config.sanitized()
+        cinematic8dConfig = clean
+        orbit8dEnabled = clean.enabled
+        orbit8dSpeed = clean.rotationSpeed
+        orbit8dDepth = clean.spatialDepth
+        val nextMode = when {
+            clean.enabled -> SpatialEngineMode.ORBIT
+            headphoneSpatialConfig.activeMode == SpatialEngineMode.ORBIT -> SpatialEngineMode.OFF
+            else -> headphoneSpatialConfig.activeMode
+        }
+        headphoneSpatialConfig = headphoneSpatialConfig.copy(
+            activeMode = nextMode,
+            orbit = clean.toOrbitConfig()
+        ).sanitized()
+        if (clean.enabled) {
+            spatial360Config = spatial360Config.copy(enabled = false)
+            spatialConfig = spatialConfig.copy(isEnabled = false)
+            virtualizerStrength = 0
+        } else if (!spatial360Config.enabled) {
+            virtualizerStrength = 0
+        }
+        pushDspSnapshot()
+        emitImmediateSpatialTelemetry()
+        syncFallbackOrbitState()
+    }
+
+    fun updateSpatial360Config(config: Spatial360Config) {
+        val clean = config.sanitized()
+        spatial360Config = clean
+        spatialConfig = spatialConfig.copy(
+            isEnabled = clean.enabled,
+            mode = clean.outputMode,
+            intensity = clean.spatialIntensity,
+            soundstageWidth = clean.depth,
+            stereoWidening = clean.stereoWidth,
+            virtualSurround = clean.surroundIntensity > 0.1f
+        )
+        val nextMode = when {
+            clean.enabled -> SpatialEngineMode.AROUND
+            headphoneSpatialConfig.activeMode == SpatialEngineMode.AROUND -> SpatialEngineMode.OFF
+            else -> headphoneSpatialConfig.activeMode
+        }
+        headphoneSpatialConfig = headphoneSpatialConfig.copy(
+            activeMode = nextMode,
+            around = clean.toAroundConfig()
+        ).sanitized()
+        if (clean.enabled) {
+            cinematic8dConfig = cinematic8dConfig.copy(enabled = false)
+            orbit8dEnabled = false
+        } else if (!cinematic8dConfig.enabled) {
+            virtualizerStrength = 0
+        }
+        pushDspSnapshot()
+        emitImmediateSpatialTelemetry()
+        syncFallbackOrbitState()
+        if (usingFallbackPlayer) {
+            applyFallbackVolumeBalance()
+        }
+    }
+
+    private fun emitImmediateSpatialTelemetry() {
+        val live = dspProcessor.getSpatialTelemetry()
+        val requestedMode = when {
+            globalEffectsBypass -> SpatialEngineMode.OFF
+            headphoneSpatialConfig.activeMode != SpatialEngineMode.OFF -> headphoneSpatialConfig.activeMode
+            cinematic8dConfig.enabled || orbit8dEnabled -> SpatialEngineMode.ORBIT
+            spatial360Config.enabled || spatialConfig.isEnabled -> SpatialEngineMode.AROUND
+            else -> SpatialEngineMode.OFF
+        }
+        val hpConnected = _isHeadphoneConnected.value
+        val binauralPermitted = hpConnected || headphoneSpatialConfig.allowSpeakerPreview
+        val speakerBypass = requestedMode != SpatialEngineMode.OFF && !binauralPermitted
+        val effectiveMode = if (binauralPermitted) requestedMode else SpatialEngineMode.OFF
+
+        val immediateAz = when (effectiveMode) {
+            SpatialEngineMode.ORBIT -> if (!headphoneSpatialConfig.orbit.rotationEnabled) {
+                Math.toRadians(headphoneSpatialConfig.orbit.manualAzimuthDeg.toDouble()).toFloat()
+            } else {
+                live.azimuthRad
+            }
+            else -> live.azimuthRad
+        }
+        _orbitAzimuthRad.value = immediateAz
+        _spatialTelemetry.value = live.copy(
+            activeMode = effectiveMode,
+            azimuthRad = immediateAz,
+            orbitPeriodSec = headphoneSpatialConfig.orbit.rotationPeriodSeconds,
+            headphoneOutputActive = hpConnected,
+            speakerBypassed = speakerBypass,
+            hallOwnsReverb = effectiveMode == SpatialEngineMode.HALL,
+            rotationPaused = effectiveMode == SpatialEngineMode.ORBIT &&
+                (headphoneSpatialConfig.orbit.rotationPaused || !headphoneSpatialConfig.orbit.rotationEnabled),
+            hrtfActive = effectiveMode != SpatialEngineMode.OFF
+        )
+    }
+
+    private fun syncFallbackOrbitState() {
+        if (!usingFallbackPlayer) return
+        if (orbit8dEnabled && !globalEffectsBypass) {
+            startFallbackOrbitLoop()
+        } else {
+            fallbackOrbitJob?.cancel()
+            fallbackOrbitJob = null
+            applyFallbackVolumeBalance()
+        }
+    }
+
+    fun update8dOrbitConfig(enabled: Boolean, speed: Float, depth: Float) {
+        val clampedSpeed = (if (speed.isFinite()) speed else orbit8dSpeed)
+            .coerceIn(com.example.model.OrbitSpatialConfig.MIN_SPEED, com.example.model.OrbitSpatialConfig.MAX_SPEED)
+        val clampedDepth = (if (depth.isFinite()) depth else orbit8dDepth).coerceIn(0.0f, 1.0f)
+        updateCinematic8dConfig(
+            cinematic8dConfig.copy(
+                enabled = enabled,
+                rotationSpeed = clampedSpeed,
+                spatialDepth = clampedDepth
+            )
+        )
     }
 
     fun setBassBoost(strength: Int) {
@@ -933,7 +1165,19 @@ class SonoraAudioEngine(private val context: Context) {
             listenerX = (if (config.listenerX.isFinite()) config.listenerX else spatialConfig.listenerX).coerceIn(-1f, 1f),
             listenerY = (if (config.listenerY.isFinite()) config.listenerY else spatialConfig.listenerY).coerceIn(-1f, 1f)
         )
+        spatial360Config = spatial360Config.copy(
+            enabled = spatialConfig.isEnabled,
+            outputMode = spatialConfig.mode,
+            spatialIntensity = spatialConfig.intensity,
+            stereoWidth = spatialConfig.stereoWidening,
+            depth = spatialConfig.soundstageWidth
+        ).sanitized()
+        if (spatialConfig.isEnabled) {
+            cinematic8dConfig = cinematic8dConfig.copy(enabled = false)
+            orbit8dEnabled = false
+        }
         pushDspSnapshot()
+        emitImmediateSpatialTelemetry()
         if (usingFallbackPlayer) {
             applyFallbackVolumeBalance()
         }
@@ -965,19 +1209,28 @@ class SonoraAudioEngine(private val context: Context) {
         fallbackOrbitJob?.cancel()
         fallbackOrbitJob = scope.launch {
             var angle = _orbitAzimuthRad.value
+            val twoPi = (2.0 * Math.PI).toFloat()
+            val baseOmegaRadPerSec = twoPi / com.example.model.OrbitSpatialConfig.DEFAULT_ROTATION_PERIOD_SEC
+            var lastTickMs = android.os.SystemClock.elapsedRealtime()
             while (isActive && usingFallbackPlayer && orbit8dEnabled && !globalEffectsBypass) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val dtSec = ((nowMs - lastTickMs).coerceIn(0L, 120L)) / 1000f
+                lastTickMs = nowMs
                 if (_isPlayingState) {
-                    val profile = spatialConfig.spatialProfile
-                    val speedMul = when (profile) {
-                        com.example.model.SpatialProfile.ORBIT -> 0.65f
-                        com.example.model.SpatialProfile.DYNAMIC_360 -> 1.0f
-                        com.example.model.SpatialProfile.CINEMATIC -> 0.30f
+                    val orb = headphoneSpatialConfig.orbit
+                    if (!orb.rotationEnabled) {
+                        angle = Math.toRadians(orb.manualAzimuthDeg.toDouble()).toFloat()
+                    } else if (!orb.rotationPaused) {
+                        val speed = orb.rotationSpeed.coerceIn(
+                            com.example.model.OrbitSpatialConfig.MIN_SPEED,
+                            com.example.model.OrbitSpatialConfig.MAX_SPEED
+                        )
+                        val step = baseOmegaRadPerSec * speed * orb.direction.sign * dtSec
+                        angle = (angle + step) % twoPi
+                        if (angle < 0f) angle += twoPi
                     }
-                    val depthWeight = if (profile == com.example.model.SpatialProfile.CINEMATIC) 0.45f else 1.0f
-                    angle = (angle + 0.03f * orbit8dSpeed * speedMul) % (2f * Math.PI.toFloat())
                     _orbitAzimuthRad.value = angle
-                    val pan = sin(angle.toDouble()).toFloat() * orbit8dDepth * depthWeight *
-                        spatialConfig.spatialIntensity.multiplier.coerceIn(0.5f, 1.05f)
+                    val pan = sin(angle.toDouble()).toFloat() * orb.depth * orb.spatialIntensity
                     val leftGain = (1f - (pan.coerceAtLeast(0f) * 0.45f)).coerceIn(0.45f, 1f)
                     val rightGain = (1f - ((-pan).coerceAtLeast(0f) * 0.45f)).coerceIn(0.45f, 1f)
                     val effectiveVol = (currentVolumeScale * focusDuckScale).coerceIn(0f, 1f)

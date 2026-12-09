@@ -2,6 +2,7 @@ package data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -13,7 +14,8 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 private val Context.playbackLifecycleDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "sonora_playback_lifecycle_prefs"
+    name = "sonora_playback_lifecycle_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 data class BackgroundPlaybackSettings(

@@ -181,8 +181,19 @@ class SpotifyTokenVault(context: Context) {
     private fun getOrCreateKeystoreSecretKey(): SecretKey? {
         return runCatching {
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+            val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }
+                .onFailure {
+                    runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+                }
+                .getOrNull()
+            if (existing != null) {
+                val usable = runCatching {
+                    Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, existing)
+                    true
+                }.getOrDefault(false)
+                if (usable) return existing
+                runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            }
 
             val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
             val spec = KeyGenParameterSpec.Builder(

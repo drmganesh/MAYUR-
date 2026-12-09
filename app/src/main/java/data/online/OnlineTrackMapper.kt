@@ -246,11 +246,7 @@ object OnlineTrackMapper {
         val opt = resolved?.selectedStream
         val bitrate = opt?.averageBitrateKbps ?: 0
         val sampleRate = opt?.sampleRateHz?.takeIf { it > 0 } ?: 0
-        val effectiveDuration = if ((resolved?.durationMs ?: 0L) > 0L) {
-            resolved!!.durationMs
-        } else {
-            track.durationMs
-        }
+        val effectiveDuration = resolved?.durationMs?.takeIf { it > 0L } ?: track.durationMs
         val effectiveArtwork = resolved?.artworkUrl ?: track.artworkUrl
         return Song(
             id = track.stableId,

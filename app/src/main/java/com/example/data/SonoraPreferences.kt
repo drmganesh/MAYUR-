@@ -19,7 +19,16 @@ import com.example.model.RepeatMode
 import com.example.model.ShuffleMode
 import com.example.model.SingleTapAction
 import com.example.model.SortOption
+import com.example.model.AroundSpatialConfig
+import com.example.model.Cinematic8DConfig
+import com.example.model.HallSpatialConfig
+import com.example.model.HeadphoneSpatialStudioConfig
+import com.example.model.OrbitSpatialConfig
+import com.example.model.RotationDirection
+import com.example.model.Spatial360Config
 import com.example.model.SpatialAudioConfig
+import com.example.model.SpatialEngineMode
+import com.example.model.WideSpatialConfig
 import com.example.model.SpatialIntensity
 import com.example.model.SpatialMode
 import com.example.model.SpatialProfile
@@ -46,6 +55,9 @@ class SonoraPreferences(context: Context) {
         val savedQuality = prefs.getString("online_quality_preference", null)
         if (savedQuality != null && AudioQualityPreference.entries.none { it.id == savedQuality }) {
             prefs.edit().putString("online_quality_preference", AudioQualityPreference.AUTO.id).apply()
+        }
+        if (prefs.contains("appearance_liquid_glass_enabled")) {
+            prefs.edit().remove("appearance_liquid_glass_enabled").apply()
         }
         migrateLegacySpatialIntensityIfNeeded()
     }
@@ -436,6 +448,218 @@ class SonoraPreferences(context: Context) {
     var orbit8dDepth: Float
         get() = prefs.getFloat("orbit_8d_depth", 0.75f)
         set(value) = prefs.edit().putFloat("orbit_8d_depth", value).apply()
+
+    // Dedicated Cinematic 8D & 360 Audio Configurations (mutual-exclusion aware)
+    var cinematic8dConfig: Cinematic8DConfig
+        get() {
+            val allPrefs = prefs.all
+            val enabled = readBooleanSafe(allPrefs, "c8d_enabled", orbit8dEnabled)
+            val speed = readFloatSafe(allPrefs, "c8d_rotation_speed", orbit8dSpeed)
+            val dir = RotationDirection.fromId(readStringSafe(allPrefs, "c8d_direction", RotationDirection.CLOCKWISE.id))
+            val depth = readFloatSafe(allPrefs, "c8d_spatial_depth", orbit8dDepth)
+            val intensity = readFloatSafe(allPrefs, "c8d_movement_intensity", 0.75f)
+            val width = readFloatSafe(allPrefs, "c8d_stereo_width", 0.70f)
+            val autoRot = readBooleanSafe(allPrefs, "c8d_auto_rotation", true)
+            val paused = readBooleanSafe(allPrefs, "c8d_rotation_paused", false)
+            val manualDeg = readFloatSafe(allPrefs, "c8d_manual_azimuth_deg", 0f)
+            return Cinematic8DConfig(
+                enabled = enabled,
+                rotationSpeed = speed,
+                direction = dir,
+                spatialDepth = depth,
+                movementIntensity = intensity,
+                stereoWidth = width,
+                autoRotation = autoRot,
+                rotationPaused = paused,
+                manualAzimuthDeg = manualDeg
+            ).sanitized()
+        }
+        set(value) {
+            val safe = value.sanitized()
+            prefs.edit()
+                .putBoolean("c8d_enabled", safe.enabled)
+                .putFloat("c8d_rotation_speed", safe.rotationSpeed)
+                .putString("c8d_direction", safe.direction.id)
+                .putFloat("c8d_spatial_depth", safe.spatialDepth)
+                .putFloat("c8d_movement_intensity", safe.movementIntensity)
+                .putFloat("c8d_stereo_width", safe.stereoWidth)
+                .putBoolean("c8d_auto_rotation", safe.autoRotation)
+                .putBoolean("c8d_rotation_paused", safe.rotationPaused)
+                .putFloat("c8d_manual_azimuth_deg", safe.manualAzimuthDeg)
+                // Keep legacy keys in sync for backward compatibility
+                .putBoolean("orbit_8d_enabled", safe.enabled)
+                .putFloat("orbit_8d_speed", safe.rotationSpeed)
+                .putFloat("orbit_8d_depth", safe.spatialDepth)
+                .apply()
+        }
+
+    var spatial360Config: Spatial360Config
+        get() {
+            val allPrefs = prefs.all
+            val legacy = spatialConfig
+            // Default 360 Audio OFF if Cinematic 8D was enabled, otherwise honor persisted preference
+            val defaultEnabled = if (allPrefs.containsKey("s360_enabled")) {
+                readBooleanSafe(allPrefs, "s360_enabled", false)
+            } else {
+                !orbit8dEnabled && readBooleanSafe(allPrefs, "spatial_enabled", false)
+            }
+            val modeName = readStringSafe(allPrefs, "s360_output_mode", legacy.mode.name)
+            val outputMode = try {
+                SpatialMode.valueOf(modeName)
+            } catch (_: Exception) {
+                SpatialMode.HEADPHONES
+            }
+            return Spatial360Config(
+                enabled = defaultEnabled,
+                spatialIntensity = readFloatSafe(allPrefs, "s360_spatial_intensity", legacy.intensity),
+                stereoWidth = readFloatSafe(allPrefs, "s360_stereo_width", legacy.stereoWidening),
+                depth = readFloatSafe(allPrefs, "s360_depth", legacy.soundstageWidth),
+                ambience = readFloatSafe(allPrefs, "s360_ambience", 0.32f),
+                surroundIntensity = readFloatSafe(allPrefs, "s360_surround_intensity", 0.68f),
+                frontBackBalance = readFloatSafe(allPrefs, "s360_front_back", legacy.listenerY),
+                azimuthOffsetDeg = readFloatSafe(allPrefs, "s360_azimuth_deg", legacy.listenerX * 90f),
+                movementEnabled = readBooleanSafe(allPrefs, "s360_movement_enabled", false),
+                hrtfEnabled = readBooleanSafe(allPrefs, "s360_hrtf_enabled", true),
+                outputMode = outputMode
+            ).sanitized()
+        }
+        set(value) {
+            val safe = value.sanitized()
+            prefs.edit()
+                .putBoolean("s360_enabled", safe.enabled)
+                .putFloat("s360_spatial_intensity", safe.spatialIntensity)
+                .putFloat("s360_stereo_width", safe.stereoWidth)
+                .putFloat("s360_depth", safe.depth)
+                .putFloat("s360_ambience", safe.ambience)
+                .putFloat("s360_surround_intensity", safe.surroundIntensity)
+                .putFloat("s360_front_back", safe.frontBackBalance)
+                .putFloat("s360_azimuth_deg", safe.azimuthOffsetDeg)
+                .putBoolean("s360_movement_enabled", safe.movementEnabled)
+                .putBoolean("s360_hrtf_enabled", safe.hrtfEnabled)
+                .putString("s360_output_mode", safe.outputMode.name)
+                .apply()
+        }
+
+    /**
+     * Unified persistence for the 4-mode Headphone Immersive Spatial Audio system
+     * (Orbit, Around, Wide, Hall). Seamlessly migrates legacy Cinematic 8D / 360 Audio
+     * settings on first read while keeping legacy keys synchronized on write.
+     */
+    var headphoneSpatialStudioConfig: HeadphoneSpatialStudioConfig
+        get() {
+            val allPrefs = prefs.all
+            val hasV2 = allPrefs.containsKey("hsa_active_mode")
+            val activeMode = if (hasV2) {
+                SpatialEngineMode.fromId(readStringSafe(allPrefs, "hsa_active_mode", SpatialEngineMode.OFF.id))
+            } else {
+                val legacy8d = cinematic8dConfig
+                val legacy360 = spatial360Config
+                when {
+                    legacy8d.enabled -> SpatialEngineMode.ORBIT
+                    legacy360.enabled -> SpatialEngineMode.AROUND
+                    else -> SpatialEngineMode.OFF
+                }
+            }
+
+            val orbit = if (allPrefs.containsKey("hsa_orbit_speed")) {
+                OrbitSpatialConfig(
+                    rotationSpeed = readFloatSafe(allPrefs, "hsa_orbit_speed", OrbitSpatialConfig.DEFAULT_SPEED),
+                    direction = RotationDirection.fromId(readStringSafe(allPrefs, "hsa_orbit_direction", RotationDirection.CLOCKWISE.id)),
+                    spatialIntensity = readFloatSafe(allPrefs, "hsa_orbit_intensity", 0.72f),
+                    depth = readFloatSafe(allPrefs, "hsa_orbit_depth", 0.45f),
+                    rotationEnabled = readBooleanSafe(allPrefs, "hsa_orbit_rotation_enabled", true),
+                    rotationPaused = readBooleanSafe(allPrefs, "hsa_orbit_paused", false),
+                    manualAzimuthDeg = readFloatSafe(allPrefs, "hsa_orbit_manual_deg", 0f)
+                ).sanitized()
+            } else {
+                val legacy8d = cinematic8dConfig
+                OrbitSpatialConfig(
+                    rotationSpeed = OrbitSpatialConfig.DEFAULT_SPEED, // Ensure exact 10.0s default rotation
+                    direction = legacy8d.direction,
+                    spatialIntensity = legacy8d.movementIntensity,
+                    depth = legacy8d.spatialDepth,
+                    rotationEnabled = legacy8d.autoRotation,
+                    rotationPaused = legacy8d.rotationPaused,
+                    manualAzimuthDeg = legacy8d.manualAzimuthDeg
+                ).sanitized()
+            }
+
+            val around = if (allPrefs.containsKey("hsa_around_surround")) {
+                AroundSpatialConfig(
+                    surroundIntensity = readFloatSafe(allPrefs, "hsa_around_surround", 0.68f),
+                    frontToSideBalance = readFloatSafe(allPrefs, "hsa_around_front_side", 0.50f),
+                    roomAmbience = readFloatSafe(allPrefs, "hsa_around_ambience", 0.36f),
+                    depth = readFloatSafe(allPrefs, "hsa_around_depth", 0.50f),
+                    reflectionLevel = readFloatSafe(allPrefs, "hsa_around_reflections", 0.45f)
+                ).sanitized()
+            } else {
+                spatial360Config.toAroundConfig()
+            }
+
+            val wide = WideSpatialConfig(
+                width = readFloatSafe(allPrefs, "hsa_wide_width", 0.65f),
+                separation = readFloatSafe(allPrefs, "hsa_wide_separation", 0.55f),
+                spatialDepth = readFloatSafe(allPrefs, "hsa_wide_depth", 0.40f),
+                intensity = readFloatSafe(allPrefs, "hsa_wide_intensity", 0.70f)
+            ).sanitized()
+
+            val hall = HallSpatialConfig(
+                hallSize = readFloatSafe(allPrefs, "hsa_hall_size", 0.62f),
+                decayTimeSec = readFloatSafe(allPrefs, "hsa_hall_decay_sec", 1.85f),
+                preDelayMs = readFloatSafe(allPrefs, "hsa_hall_predelay_ms", 24f),
+                damping = readFloatSafe(allPrefs, "hsa_hall_damping", 0.48f),
+                reverbMix = readFloatSafe(allPrefs, "hsa_hall_mix", 0.34f)
+            ).sanitized()
+
+            val allowSpeakerPreview = readBooleanSafe(allPrefs, "hsa_allow_speaker_preview", false)
+
+            return HeadphoneSpatialStudioConfig(
+                activeMode = activeMode,
+                orbit = orbit,
+                around = around,
+                wide = wide,
+                hall = hall,
+                allowSpeakerPreview = allowSpeakerPreview
+            ).sanitized()
+        }
+        set(value) {
+            val safe = value.sanitized()
+            prefs.edit()
+                .putString("hsa_active_mode", safe.activeMode.id)
+                .putBoolean("hsa_allow_speaker_preview", safe.allowSpeakerPreview)
+                // Orbit
+                .putFloat("hsa_orbit_speed", safe.orbit.rotationSpeed)
+                .putString("hsa_orbit_direction", safe.orbit.direction.id)
+                .putFloat("hsa_orbit_intensity", safe.orbit.spatialIntensity)
+                .putFloat("hsa_orbit_depth", safe.orbit.depth)
+                .putBoolean("hsa_orbit_rotation_enabled", safe.orbit.rotationEnabled)
+                .putBoolean("hsa_orbit_paused", safe.orbit.rotationPaused)
+                .putFloat("hsa_orbit_manual_deg", safe.orbit.manualAzimuthDeg)
+                // Around
+                .putFloat("hsa_around_surround", safe.around.surroundIntensity)
+                .putFloat("hsa_around_front_side", safe.around.frontToSideBalance)
+                .putFloat("hsa_around_ambience", safe.around.roomAmbience)
+                .putFloat("hsa_around_depth", safe.around.depth)
+                .putFloat("hsa_around_reflections", safe.around.reflectionLevel)
+                // Wide
+                .putFloat("hsa_wide_width", safe.wide.width)
+                .putFloat("hsa_wide_separation", safe.wide.separation)
+                .putFloat("hsa_wide_depth", safe.wide.spatialDepth)
+                .putFloat("hsa_wide_intensity", safe.wide.intensity)
+                // Hall
+                .putFloat("hsa_hall_size", safe.hall.hallSize)
+                .putFloat("hsa_hall_decay_sec", safe.hall.decayTimeSec)
+                .putFloat("hsa_hall_predelay_ms", safe.hall.preDelayMs)
+                .putFloat("hsa_hall_damping", safe.hall.damping)
+                .putFloat("hsa_hall_mix", safe.hall.reverbMix)
+                // Keep legacy keys mirrored for backward compatibility
+                .putBoolean("c8d_enabled", safe.activeMode == SpatialEngineMode.ORBIT)
+                .putBoolean("orbit_8d_enabled", safe.activeMode == SpatialEngineMode.ORBIT)
+                .putFloat("c8d_rotation_speed", safe.orbit.rotationSpeed)
+                .putFloat("orbit_8d_speed", safe.orbit.rotationSpeed)
+                .putBoolean("s360_enabled", safe.activeMode == SpatialEngineMode.AROUND)
+                .apply()
+        }
 
     // Extended Playback & Notification Preferences
     var audioFocusEnabled: Boolean

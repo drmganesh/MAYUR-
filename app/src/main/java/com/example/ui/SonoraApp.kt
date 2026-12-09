@@ -530,6 +530,24 @@ fun SonoraApp(
                 !showSettingsScreen &&
                 !showAuthScreen
 
+            // Shared bottom mini-player visibility (single source of truth)
+            val showVideoMiniPlayer = videoPlayerState.hasActiveVideo && !isVideoPlayerExpanded
+            val isInOnlineVideoExperience = domain.player.MusicMiniPlayerVisibilityPolicy.isInOnlineVideoExperience(
+                currentTab = currentTab,
+                homeMusicMode = homeMusicMode,
+                librarySectionMode = librarySectionMode,
+                isVideoPlayerExpanded = isVideoPlayerExpanded,
+                isVideoMiniPlayerVisible = showVideoMiniPlayer,
+                isChannelDetailOpen = isChannelDetailOpen
+            )
+            val miniPlayerVisualState = domain.player.MusicMiniPlayerVisibilityPolicy.resolveVisualState(
+                hasCurrentSong = currentSong != null,
+                isInOnlineVideoExperience = isInOnlineVideoExperience,
+                isCircularCollapsed = isMiniPlayerCircular,
+                isDismissedByUser = isMiniPlayerDismissed
+            )
+            val showMusicMiniPlayer = miniPlayerVisualState == domain.player.MiniPlayerVisualState.EXPANDED_BAR
+
             Box(modifier = Modifier.fillMaxSize()) {
                 // 1. Primary Destinations (Home <-> Search <-> Library <-> Online)
                 AnimatedContent(
@@ -619,24 +637,6 @@ fun SonoraApp(
                         }
                     }
                 }
-
-                // Shared bottom mini-player visibility (single source of truth)
-                val showVideoMiniPlayer = videoPlayerState.hasActiveVideo && !isVideoPlayerExpanded
-                val isInOnlineVideoExperience = domain.player.MusicMiniPlayerVisibilityPolicy.isInOnlineVideoExperience(
-                    currentTab = currentTab,
-                    homeMusicMode = homeMusicMode,
-                    librarySectionMode = librarySectionMode,
-                    isVideoPlayerExpanded = isVideoPlayerExpanded,
-                    isVideoMiniPlayerVisible = showVideoMiniPlayer,
-                    isChannelDetailOpen = isChannelDetailOpen
-                )
-                val miniPlayerVisualState = domain.player.MusicMiniPlayerVisibilityPolicy.resolveVisualState(
-                    hasCurrentSong = currentSong != null,
-                    isInOnlineVideoExperience = isInOnlineVideoExperience,
-                    isCircularCollapsed = isMiniPlayerCircular,
-                    isDismissedByUser = isMiniPlayerDismissed
-                )
-                val showMusicMiniPlayer = miniPlayerVisualState == domain.player.MiniPlayerVisualState.EXPANDED_BAR
 
                 // 2. Persistent Floating Audio Mini-Player + Floating Pill Bottom Navigation
                 // (In-app floating video PiP and circular floating mini-player are mounted in dedicated

@@ -61,7 +61,18 @@ object AlbumArtColorExtractor {
 
             val swatches = palette.swatches
             if (swatches.isEmpty()) {
-                return@withContext AlbumArtPalette.default(artworkIdentifier)
+                val samplePx = analysisBitmap.getPixel(analysisBitmap.width / 2, analysisBitmap.height / 2)
+                val sampleColor = Color(samplePx)
+                val sampleLum = sampleColor.luminance()
+                val mono = AlbumArtPalette.default(artworkIdentifier).copy(
+                    dominantColor = sampleColor,
+                    vibrantColor = sampleColor,
+                    isMonochrome = true,
+                    averageLuminance = sampleLum,
+                    isDarkArtwork = sampleLum < 0.44f
+                )
+                AlbumColorCache.put(artworkIdentifier, mono)
+                return@withContext mono
             }
 
             val isMonochrome = checkIsMonochrome(swatches)

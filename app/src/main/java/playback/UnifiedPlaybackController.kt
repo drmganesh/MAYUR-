@@ -139,13 +139,13 @@ class UnifiedPlaybackController(
         preloadJob = scope.launch {
             try {
                 val hqResolved: ResolvedOnlineStreamResult? = if (hqFallbackManager?.isHqActiveForPlayback() == true) {
-                    when (val hqDecision = hqFallbackManager.resolveOptionalHqStream(
+                    val decision = hqFallbackManager.resolveOptionalHqStream(
                         song = song,
-                        qualityPreference = qualityPreference
-                    )) {
-                        is HqResolutionDecision.UseJioSaavnHq -> hqDecision.resolvedStream
-                        else -> null
-                    }
+                        qualityPreference = qualityPreference,
+                        excludedStreamIds = emptySet(),
+                        forceRefresh = false
+                    )
+                    (decision as? HqResolutionDecision.UseJioSaavnHq)?.resolvedStream
                 } else {
                     null
                 }
@@ -351,15 +351,13 @@ class UnifiedPlaybackController(
                     manualStreamId == null &&
                     hqFallbackManager?.isHqActiveForPlayback() == true
                 ) {
-                    when (val decision = hqFallbackManager.resolveOptionalHqStream(
+                    val decision = hqFallbackManager.resolveOptionalHqStream(
                         song = song,
                         qualityPreference = qualityPreference,
                         excludedStreamIds = failedStreamIds,
                         forceRefresh = forceRefresh
-                    )) {
-                        is HqResolutionDecision.UseJioSaavnHq -> decision.resolvedStream
-                        else -> null
-                    }
+                    )
+                    (decision as? HqResolutionDecision.UseJioSaavnHq)?.resolvedStream
                 } else {
                     null
                 }
@@ -518,9 +516,9 @@ class UnifiedPlaybackController(
 
                 if (JioSaavnStreamResolver.isJioSaavnResolvedStream(resolved)) {
                     failedStreamIds.add(resolved.selectedStream.id)
-                    if (isExpired && retriesRemaining > 0 && hqFallbackManager != null) {
+                    if (isExpired && retriesRemaining > 0) {
                         resolveJob = scope.launch {
-                            val refreshed = hqFallbackManager.refreshExpiredHqStream(
+                            val refreshed = hqFallbackManager?.refreshExpiredHqStream(
                                 song = enrichedSong,
                                 failedResolved = resolved,
                                 qualityPreference = qualityPreference,

@@ -3,6 +3,7 @@ package data.cache
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -17,7 +18,8 @@ import java.io.IOException
 import java.util.Locale
 
 private val Context.cacheManagementDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "sonora_cache_management_prefs"
+    name = "sonora_cache_management_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 private const val CACHE_PREFS_TAG = "CacheManagementPrefs"

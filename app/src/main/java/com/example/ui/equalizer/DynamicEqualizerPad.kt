@@ -48,6 +48,7 @@ import ui.motion.LocalEffectiveMotionState
 import ui.motion.rememberMotionAwareHaptic
 import ui.theme.LocalEditorialColors
 import ui.theme.LocalReduceAnimations
+import ui.theme.LocalStudioDynamicColors
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -67,10 +68,11 @@ fun DynamicEqualizerPad(
     val performHaptic = rememberMotionAwareHaptic()
     val motionState = LocalEffectiveMotionState.current
     val colors = LocalEditorialColors.current
+    val dynColors = LocalStudioDynamicColors.current
     val reduceAnimations = LocalReduceAnimations.current || !motionState.animationsEnabled
 
-    val accentColor = if (isEnabled) colors.accentStrong else colors.textMuted
-    val pillAccent = if (isEnabled) colors.accentPill else colors.textMuted
+    val accentColor = if (isEnabled) dynColors.primaryAccent else EqConsolePalette.TextMuted
+    val pillAccent = if (isEnabled) dynColors.secondaryAccent else EqConsolePalette.TextMuted
 
     val animatedTilt = remember { Animatable(tilt) }
     val animatedContour = remember { Animatable(contour) }
@@ -137,10 +139,10 @@ fun DynamicEqualizerPad(
                     .weight(1f)
                     .aspectRatio(1.22f)
                     .clip(RoundedCornerShape(26.dp))
-                    .background(colors.surface)
+                    .background(if (isEnabled) dynColors.darkSurfaceTint else EqConsolePalette.SurfaceElevated)
                     .border(
                         width = 1.dp,
-                        color = if (isEnabled) accentColor.copy(alpha = 0.32f) else colors.cardBorder,
+                        color = if (isEnabled) accentColor.copy(alpha = 0.36f) else EqConsolePalette.BorderSubtle,
                         shape = RoundedCornerShape(26.dp)
                     )
             ) {
@@ -313,8 +315,8 @@ fun DynamicEqualizerPad(
 
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = colors.surfaceTinted,
-            border = androidx.compose.foundation.BorderStroke(0.75.dp, colors.cardBorder),
+            color = EqConsolePalette.SurfaceElevated,
+            border = androidx.compose.foundation.BorderStroke(0.75.dp, EqConsolePalette.BorderSubtle),
             modifier = Modifier.padding(horizontal = 16.dp)
         ) {
             Row(

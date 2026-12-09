@@ -1861,16 +1861,22 @@ class OnlineVideoController(
     fun connectOAuthToken(accountLabel: String, accessToken: String, expiresInSeconds: Long, scopes: Set<String>) {
         scope.launch {
             val expiresAt = System.currentTimeMillis() + (expiresInSeconds.coerceAtLeast(300L) * 1000L)
-            accountPreferences.saveOAuthSession(accountLabel, accessToken, expiresAt, scopes)
-            _pendingAccountActionPrompt.value = null
-            _feedbackMessage.value = "Connected YouTube OAuth session for $accountLabel"
-            _playerState.value.activeVideo?.let { refreshProviderAccountStatus(it) }
+            runCatching {
+                accountPreferences.saveOAuthSession(accountLabel, accessToken, expiresAt, scopes)
+            }.onSuccess {
+                _pendingAccountActionPrompt.value = null
+                _feedbackMessage.value = "Connected YouTube OAuth session for $accountLabel"
+                _playerState.value.activeVideo?.let { refreshProviderAccountStatus(it) }
+            }.onFailure { err ->
+                android.util.Log.w("OnlineVideoController", "Failed saving OAuth session securely: ${err.javaClass.simpleName}")
+                _feedbackMessage.value = "Unable to store OAuth session securely on this device. Please try again."
+            }
         }
     }
 
     fun disconnectOAuthSession() {
         scope.launch {
-            accountPreferences.clearOAuthSession()
+            runCatching { accountPreferences.clearOAuthSession() }
             _playerState.update { it.copy(ratingState = VideoRatingState.NONE, isSubscribedOnProvider = false) }
             _feedbackMessage.value = "Signed out of YouTube account session"
         }

@@ -65,41 +65,47 @@ class NetworkConnectivityMonitor(context: Context) {
 
     fun getEstimatedDownstreamKbps(): Int {
         val cm = connectivityManager ?: return 0
-        val active = cm.activeNetwork ?: return 0
-        val caps = cm.getNetworkCapabilities(active) ?: return 0
-        return runCatching { caps.linkDownstreamBandwidthKbps }.getOrDefault(0).coerceAtLeast(0)
+        return runCatching {
+            val active = cm.activeNetwork ?: return@runCatching 0
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching 0
+            caps.linkDownstreamBandwidthKbps.coerceAtLeast(0)
+        }.getOrDefault(0)
     }
 
     fun getCurrentQualityTier(): NetworkQualityTier {
         val cm = connectivityManager ?: return NetworkQualityTier.STANDARD
-        val active = cm.activeNetwork ?: return NetworkQualityTier.OFFLINE
-        val caps = cm.getNetworkCapabilities(active) ?: return NetworkQualityTier.OFFLINE
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-            return NetworkQualityTier.OFFLINE
-        }
-        val downstreamKbps = runCatching { caps.linkDownstreamBandwidthKbps }.getOrDefault(0)
-        val metered = cm.isActiveNetworkMetered
-        val isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return runCatching {
+            val active = cm.activeNetwork ?: return@runCatching NetworkQualityTier.OFFLINE
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching NetworkQualityTier.OFFLINE
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return@runCatching NetworkQualityTier.OFFLINE
+            }
+            val downstreamKbps = runCatching { caps.linkDownstreamBandwidthKbps }.getOrDefault(0)
+            val metered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
+            val isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
 
-        return when {
-            downstreamKbps in 1..1500 -> NetworkQualityTier.CONSTRAINED
-            metered -> NetworkQualityTier.CONSTRAINED
-            isWifiOrEthernet && (downstreamKbps == 0 || downstreamKbps >= 5000) -> NetworkQualityTier.FAST
-            else -> NetworkQualityTier.STANDARD
-        }
+            when {
+                downstreamKbps in 1..1500 -> NetworkQualityTier.CONSTRAINED
+                metered -> NetworkQualityTier.CONSTRAINED
+                isWifiOrEthernet && (downstreamKbps == 0 || downstreamKbps >= 5000) -> NetworkQualityTier.FAST
+                else -> NetworkQualityTier.STANDARD
+            }
+        }.getOrDefault(NetworkQualityTier.STANDARD)
     }
 
     private fun computeIsOnline(): Boolean {
         val cm = connectivityManager ?: return true
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return runCatching {
+            val active = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     private fun computeIsMetered(): Boolean {
         val cm = connectivityManager ?: return false
-        return cm.isActiveNetworkMetered
+        return runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
     }
 
     fun unregister() {

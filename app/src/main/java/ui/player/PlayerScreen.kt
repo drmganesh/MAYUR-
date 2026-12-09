@@ -390,100 +390,99 @@ fun PlayerScreen(
                 onOpenQueue = openQueueAction
             )
     ) {
-        // Configurable Player Background Atmosphere
-        when (playerAppearance.backgroundStyle) {
-            PlayerBackgroundStyle.THEME_DEFAULT,
-            PlayerBackgroundStyle.SOLID_SURFACE,
-            PlayerBackgroundStyle.AMOLED_PURE -> Unit
+                // Configurable Player Background Atmosphere
+                when (playerAppearance.backgroundStyle) {
+                    PlayerBackgroundStyle.THEME_DEFAULT,
+                    PlayerBackgroundStyle.SOLID_SURFACE,
+                    PlayerBackgroundStyle.AMOLED_PURE -> Unit
 
-            PlayerBackgroundStyle.GRADIENT_GLOW -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    palette.primary.copy(alpha = glowAlpha),
-                                    colors.accentStrong.copy(alpha = glowAlpha * 0.45f),
-                                    Color.Transparent
+                    PlayerBackgroundStyle.GRADIENT_GLOW -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            palette.primary.copy(alpha = glowAlpha),
+                                            colors.accentStrong.copy(alpha = glowAlpha * 0.45f),
+                                            Color.Transparent
+                                        )
+                                    )
                                 )
-                            )
                         )
-                )
-            }
+                    }
 
-            PlayerBackgroundStyle.BLURRED_ARTWORK -> {
-                ArtworkAlbumView(
-                    song = currentSong,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (colors.isDark) 0.22f else 0.14f),
-                    cornerRadius = 0.dp,
-                    isPlaying = playbackInfo.isPlaying,
-                    artworkRole = ArtworkDisplayRole.NOW_PLAYING
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    rootBackground.copy(alpha = 0.72f),
-                                    rootBackground.copy(alpha = 0.56f),
-                                    rootBackground.copy(alpha = 0.88f)
+                    PlayerBackgroundStyle.BLURRED_ARTWORK -> {
+                        ArtworkAlbumView(
+                            song = currentSong,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (colors.isDark) 0.22f else 0.14f),
+                            cornerRadius = 0.dp,
+                            isPlaying = playbackInfo.isPlaying,
+                            artworkRole = ArtworkDisplayRole.NOW_PLAYING
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            rootBackground.copy(alpha = 0.72f),
+                                            rootBackground.copy(alpha = 0.56f),
+                                            rootBackground.copy(alpha = 0.88f)
+                                        )
+                                    )
                                 )
-                            )
                         )
+                    }
+                }
+
+                // Coordinated Weather + Festival Atmosphere Layers (behind all player styles, artwork, visualizers, lyrics, and controls)
+                val playerWeatherRole = remember(resolvedActivePlayerStyle) {
+                    domain.weather.WeatherSurfaceRole.FullscreenPlayer(resolvedActivePlayerStyle)
+                }
+                val playerContext = LocalContext.current
+                val playerIsLowRam = remember(playerContext) {
+                    val am = playerContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                    am?.isLowRamDevice == true
+                }
+                val coordinatedPlayerAmbient = remember(
+                    resolvedActivePlayerStyle,
+                    weatherAmbientSettings,
+                    weatherFetchState.latestSnapshot,
+                    festivalAtmosphereSettings,
+                    activeFestivalResolution,
+                    playerIsLowRam,
+                    reduceAnimations
+                ) {
+                    domain.ambient.AmbientEffectCoordinator.coordinatePlayer(
+                        playerStyle = resolvedActivePlayerStyle,
+                        weatherSettings = weatherAmbientSettings,
+                        weatherSnapshot = weatherFetchState.latestSnapshot,
+                        festivalSettings = festivalAtmosphereSettings,
+                        festivalResolution = activeFestivalResolution,
+                        isLowRamDevice = playerIsLowRam,
+                        globalReduceAnimations = reduceAnimations
+                    )
+                }
+                ui.components.WeatherAtmosphereOverlay(
+                    plan = coordinatedPlayerAmbient.weatherPlan,
+                    settings = weatherAmbientSettings,
+                    colors = colors,
+                    surfaceRole = playerWeatherRole,
+                    isActive = coordinatedPlayerAmbient.isWeatherActive,
+                    screenVisible = true,
+                    modifier = Modifier.fillMaxSize(),
+                    testTagName = "player_weather_atmosphere_overlay"
                 )
-            }
-        }
-
-        // Coordinated Weather + Festival Atmosphere Layers (behind all player styles, artwork, visualizers, lyrics, and controls)
-        val playerWeatherRole = remember(resolvedActivePlayerStyle) {
-            domain.weather.WeatherSurfaceRole.FullscreenPlayer(resolvedActivePlayerStyle)
-        }
-        val playerContext = LocalContext.current
-        val playerIsLowRam = remember(playerContext) {
-            val am = playerContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            am?.isLowRamDevice == true
-        }
-        val coordinatedPlayerAmbient = remember(
-            resolvedActivePlayerStyle,
-            weatherAmbientSettings,
-            weatherFetchState.latestSnapshot,
-            festivalAtmosphereSettings,
-            activeFestivalResolution,
-            playerIsLowRam,
-            reduceAnimations
-        ) {
-            domain.ambient.AmbientEffectCoordinator.coordinatePlayer(
-                playerStyle = resolvedActivePlayerStyle,
-                weatherSettings = weatherAmbientSettings,
-                weatherSnapshot = weatherFetchState.latestSnapshot,
-                festivalSettings = festivalAtmosphereSettings,
-                festivalResolution = activeFestivalResolution,
-                isLowRamDevice = playerIsLowRam,
-                globalReduceAnimations = reduceAnimations
-            )
-        }
-        ui.components.WeatherAtmosphereOverlay(
-            plan = coordinatedPlayerAmbient.weatherPlan,
-            settings = weatherAmbientSettings,
-            colors = colors,
-            surfaceRole = playerWeatherRole,
-            isActive = coordinatedPlayerAmbient.isWeatherActive,
-            screenVisible = true,
-            modifier = Modifier.fillMaxSize(),
-            testTagName = "player_weather_atmosphere_overlay"
-        )
-        ui.components.FestivalAnimationRenderer(
-            plan = coordinatedPlayerAmbient.festivalPlan,
-            colors = colors,
-            screenVisible = coordinatedPlayerAmbient.isFestivalActive,
-            modifier = Modifier.fillMaxSize(),
-            testTagName = "player_festival_atmosphere_overlay"
-        )
-
+                ui.components.FestivalAnimationRenderer(
+                    plan = coordinatedPlayerAmbient.festivalPlan,
+                    colors = colors,
+                    screenVisible = coordinatedPlayerAmbient.isFestivalActive,
+                    modifier = Modifier.fillMaxSize(),
+                    testTagName = "player_festival_atmosphere_overlay"
+                )
         Column(modifier = Modifier.fillMaxSize()) {
             androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.weight(1f)) {
                 val isLandscapeContainer = maxWidth > maxHeight && maxWidth >= 560.dp

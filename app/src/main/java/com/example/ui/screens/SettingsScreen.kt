@@ -9,6 +9,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -327,13 +328,12 @@ fun SettingsScreen(
             ) {
                 if (onBack != null) {
                     Surface(
+                        onClick = { onBack() },
                         shape = CircleShape,
                         color = colors.surface,
-                        shadowElevation = 2.dp,
+                        contentColor = colors.textPrimary,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable { onBack() }
                             .testTag("settings_back_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -376,12 +376,11 @@ fun SettingsScreen(
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = colors.surface,
+                        border = BorderStroke(0.75.dp, colors.cardBorder),
+                        shadowElevation = 3.dp,
+                        onClick = { showProfileSettings = true },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .shadow(3.dp, RoundedCornerShape(20.dp), ambientColor = colors.shadowColor, spotColor = colors.shadowColor)
-                            .border(0.75.dp, colors.cardBorder, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { showProfileSettings = true }
                             .testTag("settings_profile_row")
                     ) {
                         Row(
@@ -832,13 +831,13 @@ fun SettingsScreen(
                             }
                         )
 
+                        val activeMovieEvent = activeMovieAmbientResolution.activeEvent
+                        val nextMovieRelease = activeMovieAmbientResolution.nextScheduledMappedRelease
                         val ambientMoviesSubtitle = when {
-                            activeMovieAmbientResolution.isEffectActive && activeMovieAmbientResolution.activeEvent != null ->
-                                "Active Today • ${activeMovieAmbientResolution.activeEvent!!.movie.title} (IST)"
-                            ambientMoviesSettings.enabled && activeMovieAmbientResolution.nextScheduledMappedRelease != null -> {
-                                val next = activeMovieAmbientResolution.nextScheduledMappedRelease!!
-                                "On • Next: ${next.movie.title} (${next.effectiveReleaseDate})"
-                            }
+                            activeMovieAmbientResolution.isEffectActive && activeMovieEvent != null ->
+                                "Active Today • ${activeMovieEvent.movie.title} (IST)"
+                            ambientMoviesSettings.enabled && nextMovieRelease != null ->
+                                "On • Next: ${nextMovieRelease.movie.title} (${nextMovieRelease.effectiveReleaseDate})"
                             ambientMoviesSettings.enabled ->
                                 "On • Region IN theatrical releases (Asia/Kolkata)"
                             ambientMoviesSettings.connectionStatus == domain.movies.TmdbConnectionStatus.NOT_CONFIGURED ->
@@ -1708,7 +1707,7 @@ fun SettingsScreen(
                                 SettingsLinkRow(
                                     icon = Icons.Rounded.Source,
                                     title = "Open-Source Libraries",
-                                    subtitle = "NewPipe Extractor (GPL-3.0), Media3, Jetpack Compose & Room",
+                                    subtitle = "NewPipe Extractor (GPL-3.0), Media3 & Compose",
                                     colors = colors,
                                     onClick = { showLicensesDialog = true }
                                 )
@@ -2295,15 +2294,10 @@ private fun ExpandableSettingsSection(
     Surface(
         shape = cardShape,
         color = colors.surface,
+        border = BorderStroke(0.75.dp, borderColor),
+        shadowElevation = if (expanded) 4.dp else 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (expanded) 4.dp else 2.dp,
-                shape = cardShape,
-                ambientColor = colors.shadowColor,
-                spotColor = colors.shadowColor
-            )
-            .border(0.75.dp, borderColor, cardShape)
             .testTag("settings_section_card_$sectionKey")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

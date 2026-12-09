@@ -171,13 +171,12 @@ fun ProfileSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
+                    onClick = onBack,
                     shape = CircleShape,
                     color = colors.surface,
-                    shadowElevation = 2.dp,
+                    contentColor = colors.textPrimary,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable { onBack() }
                         .testTag("profile_settings_back_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {

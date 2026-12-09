@@ -127,10 +127,11 @@ fun AmbientEffectsSettingsScreen(
         }
         AmbientEffectsSubScreen.MAIN -> {
             val festivalSummary = androidx.compose.runtime.remember(festivalSettings, activeFestivalResolution) {
+                val primaryFestival = activeFestivalResolution.primary
                 when {
                     !festivalSettings.enabled -> "Off • Pan-India Hindu festivals"
-                    activeFestivalResolution.primary != null ->
-                        "${activeFestivalResolution.primary!!.record.iconGlyph} ${activeFestivalResolution.primary!!.displayNameForRegion} Active Today"
+                    primaryFestival != null ->
+                        "${primaryFestival.record.iconGlyph} ${primaryFestival.displayNameForRegion} Active Today"
                     festivalSettings.regionMode == domain.festival.FestivalRegionMode.ALL_INDIA ->
                         "Auto • All India • Battery Saver ${if (festivalSettings.batterySaver) "On" else "Off"}"
                     else ->

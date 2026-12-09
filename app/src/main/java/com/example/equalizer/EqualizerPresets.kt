@@ -14,10 +14,27 @@ data class SoundProfile(
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
         other as SoundProfile
-        return id == other.id
+        return id == other.id &&
+            name == other.name &&
+            description == other.description &&
+            tilt == other.tilt &&
+            contour == other.contour &&
+            macroProfile == other.macroProfile &&
+            nightModeCompression == other.nightModeCompression &&
+            (manualGains?.contentEquals(other.manualGains) ?: (other.manualGains == null))
     }
 
-    override fun hashCode(): Int = id.hashCode()
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + description.hashCode()
+        result = 31 * result + tilt.hashCode()
+        result = 31 * result + contour.hashCode()
+        result = 31 * result + macroProfile.hashCode()
+        result = 31 * result + nightModeCompression.hashCode()
+        result = 31 * result + (manualGains?.contentHashCode() ?: 0)
+        return result
+    }
 }
 
 object EqualizerPresets {
@@ -25,38 +42,36 @@ object EqualizerPresets {
     const val CUSTOM_PRESET_ID = "custom"
     const val FLAT_PRESET_ID = "flat"
 
-    /**
-     * Dynamic 2D Pad tonal profiles (preserved for Dynamic Pad mode).
-     */
+    // 8 dynamic acoustic profiles mapped to the 2D Tonal Pad
     val PROFILES: List<SoundProfile> = listOf(
         SoundProfile(
             id = "balanced",
             name = "Balanced",
-            description = "Neutral studio reference curve with zero coloration across all frequencies",
-            tilt = 0f,
-            contour = 0f,
+            description = "Pure studio neutrality with faithful instrument separation",
+            tilt = 0.0f,
+            contour = 0.0f,
             macroProfile = MacroProfile.BROAD
         ),
         SoundProfile(
             id = "warm",
             name = "Warm",
-            description = "Enriched analog low-end warmth with silky, rolled-off high frequencies",
+            description = "Rich analog low-end weight with smooth, velvety highs",
             tilt = -0.55f,
             contour = 0.05f,
             macroProfile = MacroProfile.BROAD
         ),
         SoundProfile(
-            id = "forward",
-            name = "Forward",
-            description = "Brings vocals, guitars, and lead instruments into prominent, direct focus",
+            id = "vocal",
+            name = "Vocal",
+            description = "Intimate, articulate vocals with crisp harmonic clarity",
             tilt = 0.05f,
-            contour = 0.50f,
+            contour = 0.55f,
             macroProfile = MacroProfile.FOCUSED
         ),
         SoundProfile(
             id = "bright",
             name = "Bright",
-            description = "Crisp upper treble brilliance and airy acoustic shimmer",
+            description = "Sparkling upper harmonics and airy acoustic brilliance",
             tilt = 0.55f,
             contour = 0.0f,
             macroProfile = MacroProfile.BROAD
@@ -96,10 +111,8 @@ object EqualizerPresets {
     )
 
     /**
-     * 16 distinct professional 15-band equalizer presets tuned for MAYUR's ISO 2/3-octave bands:
-     * [25, 40, 63, 100, 160, 250, 400, 630, 1k, 1.6k, 2.5k, 4k, 6.3k, 10k, 16k] Hz.
-     *
-     * Note: Actual acoustic perception varies with headphones, earbuds, and speakers.
+     * 16 distinct professional 10-band equalizer presets tuned for standard ISO octave bands:
+     * [31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k] Hz.
      */
     val AUDIO_PRESETS: List<SoundProfile> = listOf(
         SoundProfile(
@@ -109,11 +122,7 @@ object EqualizerPresets {
             tilt = 0f,
             contour = 0f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 0.0f, 0.0f, 0.0f
-            )
+            manualGains = floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)
         ),
         SoundProfile(
             id = "bass_boost",
@@ -122,11 +131,7 @@ object EqualizerPresets {
             tilt = -0.50f,
             contour = -0.15f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                4.5f, 5.5f, 5.0f, 3.5f, 1.5f,
-                0.0f, -0.5f, -0.5f, 0.0f, 0.5f,
-                0.5f, 0.5f, 0.5f, 0.5f, 0.0f
-            )
+            manualGains = floatArrayOf(4.8f, 5.5f, 3.4f, 0.4f, -0.5f, 0.0f, 0.5f, 0.6f, 0.5f, 0.0f)
         ),
         SoundProfile(
             id = "deep_bass",
@@ -135,11 +140,7 @@ object EqualizerPresets {
             tilt = -0.65f,
             contour = -0.35f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                7.5f, 6.8f, 5.2f, 2.8f, 0.5f,
-                -1.0f, -1.0f, -0.5f, 0.0f, 0.5f,
-                0.5f, 0.5f, 0.5f, 1.0f, 0.5f
-            )
+            manualGains = floatArrayOf(7.8f, 6.2f, 2.5f, -1.0f, -0.8f, 0.0f, 0.5f, 0.6f, 0.9f, 0.5f)
         ),
         SoundProfile(
             id = "treble_boost",
@@ -148,11 +149,7 @@ object EqualizerPresets {
             tilt = 0.65f,
             contour = 0.05f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                -0.5f, -0.5f, 0.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 0.5f, 1.0f, 1.8f,
-                2.8f, 4.0f, 5.2f, 6.0f, 5.5f
-            )
+            manualGains = floatArrayOf(-0.5f, 0.0f, 0.0f, 0.0f, 0.2f, 1.0f, 2.2f, 4.0f, 5.8f, 5.5f)
         ),
         SoundProfile(
             id = "vocal",
@@ -161,11 +158,7 @@ object EqualizerPresets {
             tilt = 0.15f,
             contour = 0.65f,
             macroProfile = MacroProfile.FOCUSED,
-            manualGains = floatArrayOf(
-                -3.0f, -2.5f, -2.0f, -1.2f, -0.8f,
-                -0.5f, 0.5f, 2.0f, 3.5f, 4.5f,
-                4.0f, 2.8f, 1.2f, 0.0f, -0.8f
-            )
+            manualGains = floatArrayOf(-3.2f, -2.2f, -1.2f, -0.5f, 1.2f, 3.6f, 4.4f, 2.6f, 0.5f, -0.8f)
         ),
         SoundProfile(
             id = "acoustic",
@@ -174,11 +167,7 @@ object EqualizerPresets {
             tilt = 0.10f,
             contour = 0.25f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                1.0f, 1.5f, 2.0f, 1.5f, 0.5f,
-                -0.5f, 0.5f, 1.5f, 2.0f, 2.2f,
-                2.5f, 2.2f, 2.5f, 3.0f, 2.0f
-            )
+            manualGains = floatArrayOf(0.8f, 1.6f, 1.2f, 0.8f, 1.4f, 2.2f, 2.6f, 2.4f, 2.8f, 1.8f)
         ),
         SoundProfile(
             id = "classical",
@@ -187,11 +176,7 @@ object EqualizerPresets {
             tilt = 0.10f,
             contour = -0.25f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                2.0f, 2.5f, 2.0f, 1.0f, 0.0f,
-                -0.5f, -1.0f, -0.5f, 0.0f, 0.5f,
-                1.5f, 2.2f, 2.8f, 3.5f, 3.8f
-            )
+            manualGains = floatArrayOf(2.4f, 2.2f, 0.8f, -0.6f, -0.8f, 0.0f, 1.2f, 2.3f, 3.2f, 3.8f)
         ),
         SoundProfile(
             id = "jazz",
@@ -200,11 +185,7 @@ object EqualizerPresets {
             tilt = -0.10f,
             contour = 0.10f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                2.0f, 2.5f, 3.0f, 2.5f, 1.5f,
-                0.5f, -0.5f, -1.0f, 0.5f, 1.8f,
-                2.2f, 1.5f, 1.8f, 2.5f, 2.0f
-            )
+            manualGains = floatArrayOf(2.2f, 3.0f, 2.2f, 0.6f, -0.8f, 0.8f, 2.2f, 1.6f, 2.3f, 2.0f)
         ),
         SoundProfile(
             id = "rock",
@@ -213,11 +194,7 @@ object EqualizerPresets {
             tilt = 0.05f,
             contour = -0.35f,
             macroProfile = MacroProfile.FOCUSED,
-            manualGains = floatArrayOf(
-                3.5f, 4.0f, 3.5f, 2.0f, -0.5f,
-                -2.0f, -1.5f, 0.0f, 1.5f, 2.5f,
-                3.2f, 3.8f, 3.5f, 3.0f, 2.0f
-            )
+            manualGains = floatArrayOf(3.8f, 3.6f, 1.4f, -2.0f, -1.0f, 1.6f, 3.0f, 3.8f, 3.2f, 2.0f)
         ),
         SoundProfile(
             id = "pop",
@@ -226,11 +203,7 @@ object EqualizerPresets {
             tilt = 0.05f,
             contour = 0.15f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                1.5f, 2.5f, 3.0f, 2.0f, 0.5f,
-                -0.5f, -0.5f, 0.5f, 1.8f, 2.2f,
-                2.0f, 1.8f, 2.2f, 2.8f, 2.5f
-            )
+            manualGains = floatArrayOf(2.0f, 3.2f, 1.8f, -0.8f, -0.4f, 1.6f, 2.2f, 1.8f, 2.8f, 2.6f)
         ),
         SoundProfile(
             id = "electronic",
@@ -239,11 +212,7 @@ object EqualizerPresets {
             tilt = -0.10f,
             contour = -0.55f,
             macroProfile = MacroProfile.FOCUSED,
-            manualGains = floatArrayOf(
-                5.5f, 6.0f, 4.5f, 2.0f, -0.5f,
-                -1.5f, -1.0f, 0.0f, 1.0f, 2.0f,
-                2.5f, 3.5f, 4.5f, 5.0f, 4.0f
-            )
+            manualGains = floatArrayOf(5.8f, 4.8f, 1.5f, -1.6f, -0.6f, 1.2f, 2.4f, 3.6f, 4.8f, 4.0f)
         ),
         SoundProfile(
             id = "hip_hop",
@@ -252,11 +221,7 @@ object EqualizerPresets {
             tilt = -0.40f,
             contour = -0.25f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                6.0f, 6.5f, 5.0f, 3.0f, 1.0f,
-                -1.0f, -1.5f, 0.0f, 1.5f, 2.8f,
-                3.0f, 2.0f, 1.2f, 1.8f, 1.5f
-            )
+            manualGains = floatArrayOf(6.4f, 5.4f, 2.6f, -1.0f, -1.2f, 1.6f, 3.0f, 2.0f, 1.6f, 1.5f)
         ),
         SoundProfile(
             id = "rnb",
@@ -265,11 +230,7 @@ object EqualizerPresets {
             tilt = -0.35f,
             contour = 0.10f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                4.0f, 4.8f, 4.2f, 2.8f, 1.2f,
-                0.0f, -0.8f, 0.5f, 2.0f, 2.8f,
-                2.2f, 1.0f, 0.5f, 1.5f, 1.2f
-            )
+            manualGains = floatArrayOf(4.4f, 4.4f, 2.4f, 0.0f, -0.4f, 2.0f, 2.6f, 1.0f, 1.2f, 1.2f)
         ),
         SoundProfile(
             id = "dance",
@@ -278,37 +239,25 @@ object EqualizerPresets {
             tilt = -0.05f,
             contour = -0.60f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                4.0f, 5.5f, 5.8f, 4.0f, 1.0f,
-                -1.5f, -2.0f, -0.5f, 0.5f, 1.5f,
-                2.5f, 3.8f, 4.8f, 5.2f, 4.2f
-            )
+            manualGains = floatArrayOf(4.6f, 5.8f, 3.4f, -1.6f, -1.6f, 0.6f, 2.2f, 3.8f, 5.0f, 4.2f)
         ),
         SoundProfile(
             id = "podcast",
             name = "Podcast",
-            description = "Focused speech clarity with low rumble and hiss reduction",
+            description = "High speech intelligibility with rumble and sibilance reduction",
             tilt = 0.25f,
             contour = 0.80f,
             macroProfile = MacroProfile.FOCUSED,
-            manualGains = floatArrayOf(
-                -6.0f, -5.5f, -4.5f, -3.0f, -1.5f,
-                -0.5f, 1.0f, 2.5f, 4.0f, 4.8f,
-                4.2f, 2.5f, 0.5f, -2.0f, -3.5f
-            )
+            manualGains = floatArrayOf(-6.5f, -4.5f, -2.0f, 0.5f, 2.2f, 4.2f, 4.8f, 2.0f, -1.2f, -3.5f)
         ),
         SoundProfile(
             id = "night_mode",
             name = "Night Mode",
-            description = "Gentle late-night curve with reduced dynamic intensity",
-            tilt = 0.0f,
-            contour = 0.35f,
+            description = "Gentle low-volume tonal shaping with dynamic range compression",
+            tilt = -0.15f,
+            contour = 0.30f,
             macroProfile = MacroProfile.BROAD,
-            manualGains = floatArrayOf(
-                -4.5f, -3.8f, -2.8f, -1.5f, -0.5f,
-                0.5f, 1.5f, 2.2f, 2.5f, 2.2f,
-                1.5f, 0.0f, -1.5f, -2.8f, -4.0f
-            ),
+            manualGains = floatArrayOf(-3.2f, -1.6f, 0.0f, 1.0f, 1.8f, 2.4f, 2.0f, 0.2f, -2.0f, -3.5f),
             nightModeCompression = true
         )
     )
@@ -316,10 +265,11 @@ object EqualizerPresets {
     fun getById(id: String): SoundProfile {
         return PROFILES.find { it.id == id }
             ?: AUDIO_PRESETS.find { it.id == id }
-            ?: PROFILES[0]
+            ?: PROFILES.first()
     }
 
     fun getAudioPresetById(id: String): SoundProfile? {
+        if (id == "balanced") return AUDIO_PRESETS.first()
         return AUDIO_PRESETS.find { it.id == id }
     }
 
@@ -328,10 +278,10 @@ object EqualizerPresets {
     }
 
     fun resolveDisplayName(selectedProfileId: String): String {
-        return when {
-            selectedProfileId == CUSTOM_PRESET_ID -> "Custom"
-            selectedProfileId.startsWith("user_") -> selectedProfileId.removePrefix("user_").ifBlank { "Custom" }
-            else -> findAnyById(selectedProfileId)?.name ?: "Custom"
-        }
+        if (selectedProfileId == CUSTOM_PRESET_ID) return "Custom"
+        if (selectedProfileId.startsWith("user_")) return "Custom"
+        return AUDIO_PRESETS.find { it.id == selectedProfileId }?.name
+            ?: PROFILES.find { it.id == selectedProfileId }?.name
+            ?: "Custom"
     }
 }

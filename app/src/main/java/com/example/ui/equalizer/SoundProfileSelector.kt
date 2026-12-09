@@ -31,11 +31,10 @@ import androidx.compose.ui.unit.sp
 import com.example.equalizer.EqualizerPresets
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
-import ui.theme.LocalEditorialColors
+import ui.theme.LocalStudioDynamicColors
 
 /**
- * Professional 15-Band Audio Presets Selector — MAYUR EDITORIAL UI.
- * Displays all 16 tuned audio presets plus quick recall for the preserved Custom curve.
+ * 10-Band Audio Presets Selector styled for MAYUR's AMOLED dark studio console.
  */
 @Composable
 fun AudioPresetSelector(
@@ -47,7 +46,6 @@ fun AudioPresetSelector(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val colors = LocalEditorialColors.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -58,10 +56,10 @@ fun AudioPresetSelector(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "AUDIO PRESETS",
+                text = "AUDIO PRESETS (10-BAND)",
                 fontFamily = PlusJakartaFontFamily,
-                color = colors.textMuted,
-                fontSize = 11.sp,
+                color = EqConsolePalette.TextMuted,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
             )
@@ -69,7 +67,7 @@ fun AudioPresetSelector(
             Text(
                 text = EqualizerPresets.resolveDisplayName(selectedProfileId),
                 fontFamily = OutfitFontFamily,
-                color = if (isEnabled) colors.accentStrong else colors.textMuted,
+                color = if (isEnabled) LocalStudioDynamicColors.current.primaryAccent else EqConsolePalette.TextMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.testTag("eq_active_preset_label")
@@ -131,13 +129,17 @@ private fun PresetChip(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val colors = LocalEditorialColors.current
-    val activeBg = if (isSelected && isEnabled) colors.accentPill else colors.surface
-    val activeBorder = if (isSelected && isEnabled) colors.accentStrong else colors.cardBorder
+    val dynColors = LocalStudioDynamicColors.current
+    val activeBg = if (isSelected && isEnabled) {
+        dynColors.primaryAccent.copy(alpha = 0.16f)
+    } else {
+        EqConsolePalette.SurfaceElevated
+    }
+    val activeBorder = if (isSelected && isEnabled) dynColors.primaryAccent else EqConsolePalette.BorderSubtle
     val textColor = when {
-        isSelected && isEnabled -> colors.onAccentPill
-        isEnabled -> colors.textPrimary
-        else -> colors.textMuted
+        isSelected && isEnabled -> dynColors.primaryAccent
+        isEnabled -> EqConsolePalette.TextPrimary
+        else -> EqConsolePalette.TextMuted
     }
 
     Surface(
@@ -167,7 +169,7 @@ private fun PresetChip(
 }
 
 /**
- * Sound Profile Selector — SONORA AESTHETIC UI (Dynamic Pad tonal presets).
+ * Sound Profile Selector (Dynamic Pad tonal presets) styled for the AMOLED console.
  */
 @Composable
 fun SoundProfileSelector(
@@ -177,7 +179,6 @@ fun SoundProfileSelector(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val colors = LocalEditorialColors.current
     val scrollState = rememberScrollState()
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -191,8 +192,8 @@ fun SoundProfileSelector(
             Text(
                 text = "SOUND PROFILES",
                 fontFamily = PlusJakartaFontFamily,
-                color = colors.textMuted,
-                fontSize = 11.sp,
+                color = EqConsolePalette.TextMuted,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
             )
@@ -200,7 +201,7 @@ fun SoundProfileSelector(
             Text(
                 text = EqualizerPresets.resolveDisplayName(selectedProfileId),
                 fontFamily = OutfitFontFamily,
-                color = if (isEnabled) colors.accentStrong else colors.textMuted,
+                color = if (isEnabled) LocalStudioDynamicColors.current.primaryAccent else EqConsolePalette.TextMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )

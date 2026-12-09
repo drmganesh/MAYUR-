@@ -208,13 +208,12 @@ class PlaylistImportRepository(
 
         val trackEntities = preview.tracks.map { track ->
             val isSelected = selectedOrderIndices?.contains(track.orderIndex) ?: track.isAvailable
-            val hasDirectPlayable = track.isAvailable && !track.directPlayableUrl.isNullOrBlank()
+            val directUrl = track.directPlayableUrl?.takeIf { track.isAvailable && it.isNotBlank() }
+            val hasDirectPlayable = directUrl != null
             val directProviderKey = track.directProviderKey.orEmpty().ifBlank { preview.provider.key }
             val directProviderName = track.directProviderName.orEmpty().ifBlank { preview.provider.shortLabel }
-            val directStableId = if (hasDirectPlayable) {
-                OnlineTrackMapper.computeStableId(directProviderKey, track.directPlayableUrl!!)
-            } else {
-                null
+            val directStableId = directUrl?.let { url ->
+                OnlineTrackMapper.computeStableId(directProviderKey, url)
             }
 
             val initialStatus = when {
@@ -402,7 +401,7 @@ class PlaylistImportRepository(
                     overrideError = if (summaryAfterMatch.uncertainTracks > 0) {
                         "${summaryAfterMatch.uncertainTracks} track(s) need match review before finalizing."
                     } else null
-                )!!
+                ) ?: return@withContext PlaylistImportResult.Failure(PlaylistImportError.Cancelled)
                 onProgress?.invoke(reviewSummary)
                 return@withContext PlaylistImportResult.Success(reviewSummary)
             }
@@ -572,7 +571,7 @@ class PlaylistImportRepository(
                 jobId = jobId,
                 overrideStatus = PlaylistImportJobStatus.COMPLETED_WITH_WARNINGS,
                 overrideError = "No playable matches were found for the selected tracks."
-            )!!
+            ) ?: return@withContext PlaylistImportResult.Failure(PlaylistImportError.Cancelled)
             return@withContext PlaylistImportResult.Success(summary)
         }
 
@@ -699,7 +698,7 @@ class PlaylistImportRepository(
             overrideError = warningText,
             overrideMayurPlaylistId = targetPlaylistId,
             overrideImportedAt = now
-        )!!
+        ) ?: return@withContext PlaylistImportResult.Failure(PlaylistImportError.Cancelled)
         PlaylistImportResult.Success(finalSummary)
     }
 

@@ -132,10 +132,9 @@ private fun AudioShortcutCard(
     val colors = LocalEditorialColors.current
 
     Surface(
+        onClick = onClick,
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .heightIn(min = 48.dp),
         color = if (isActive) colors.accentPill else colors.surface,
         border = BorderStroke(
             width = 1.dp,

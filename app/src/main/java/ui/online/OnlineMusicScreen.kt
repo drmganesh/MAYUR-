@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -574,7 +575,7 @@ fun OnlineMusicScreen(
                     }
                 }
 
-                items(savedTracks, key = { "saved_onl_${it.id}" }) { song ->
+                itemsIndexed(savedTracks, key = { idx, s -> "saved_onl_${idx}_${s.id}" }) { _, song ->
                     val track = remember(song) { OnlineTrackMapper.toOnlineTrack(song) }
                     val isCurrent = currentSong?.id == song.id
                     OnlineResultRow(
@@ -605,7 +606,7 @@ fun OnlineMusicScreen(
                     )
                 }
 
-                items(recentOnlineTracks.take(10), key = { "rec_onl_${it.id}" }) { song ->
+                itemsIndexed(recentOnlineTracks.take(10), key = { idx, s -> "rec_onl_${idx}_${s.id}" }) { _, song ->
                     val track = remember(song) { OnlineTrackMapper.toOnlineTrack(song) }
                     val isCurrent = currentSong?.id == song.id
                     OnlineResultRow(
@@ -952,7 +953,7 @@ private fun DiscoverSectionBlock(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(state.items, key = { "disc_${sectionType.name}_${it.stableId}_${it.contentUrl}" }) { item ->
+                    itemsIndexed(state.items, key = { idx, t -> "disc_${sectionType.name}_${idx}_${t.stableId}_${t.contentUrl}" }) { _, item ->
                         val isCurrent = currentSongId == item.stableId
                         OnlineDiscoveryCard(
                             track = item,
@@ -1225,7 +1226,7 @@ private fun MoodAndActivityDiscoverySection(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(tracks, key = { "mood_tr_${selectedMood.id}_${it.stableId}_${it.contentUrl}" }) { item ->
+                    itemsIndexed(tracks, key = { idx, t -> "mood_tr_${selectedMood.id}_${idx}_${t.stableId}_${t.contentUrl}" }) { _, item ->
                         OnlineDiscoveryCard(
                             track = item,
                             isCurrent = currentSongId == item.stableId,
@@ -1371,7 +1372,7 @@ private fun IndiaMusicDiscoverySection(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(tracks, key = { "india_tr_${selectedCategory.id}_${it.stableId}_${it.contentUrl}" }) { item ->
+                    itemsIndexed(tracks, key = { idx, t -> "india_tr_${selectedCategory.id}_${idx}_${t.stableId}_${t.contentUrl}" }) { _, item ->
                         OnlineDiscoveryCard(
                             track = item,
                             isCurrent = currentSongId == item.stableId,

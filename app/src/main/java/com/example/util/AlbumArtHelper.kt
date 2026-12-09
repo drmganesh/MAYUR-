@@ -201,7 +201,13 @@ object AlbumArtHelper {
                         .get()
                         .build()
                     client.newCall(request).execute().use { response ->
-                        val bytes = if (response.isSuccessful) response.body?.bytes() else null
+                        val bytes = if (response.isSuccessful) {
+                            response.body?.byteStream()?.use { stream ->
+                                util.SecureUrlValidator.readBoundedBytes(stream, 6L * 1024L * 1024L)
+                            }
+                        } else {
+                            null
+                        }
                         if (bytes != null && bytes.isNotEmpty()) {
                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

@@ -158,10 +158,11 @@ class ChannelUploadNotificationWorker(
         if (data.network.InternetActivityProtectionController.shouldBlockBackgroundNetwork(applicationContext)) {
             return@withContext Result.success()
         }
+        var connectivityMonitor: NetworkConnectivityMonitor? = null
         try {
             val db = SonoraDatabase.getDatabase(applicationContext)
             val dao = db.dao()
-            val connectivityMonitor = NetworkConnectivityMonitor(applicationContext)
+            connectivityMonitor = NetworkConnectivityMonitor(applicationContext)
             if (!connectivityMonitor.isCurrentlyOnline()) {
                 return@withContext Result.retry()
             }
@@ -199,6 +200,8 @@ class ChannelUploadNotificationWorker(
         } catch (t: Throwable) {
             Log.w(TAG, "Periodic channel upload check failed", t)
             Result.retry()
+        } finally {
+            connectivityMonitor?.unregister()
         }
     }
 

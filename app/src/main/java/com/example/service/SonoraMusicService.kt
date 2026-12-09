@@ -25,9 +25,10 @@ import com.example.model.Song
 import data.analytics.PlaybackSessionSnapshotEntity
 import data.preferences.PlaybackLifecyclePreferences
 import domain.player.PlaybackAudioFocusController
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -56,6 +57,9 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     lateinit var audioEngine: SonoraAudioEngine
         private set
 
+    val isAudioEngineInitialized: Boolean
+        get() = ::audioEngine.isInitialized
+
     lateinit var notificationManager: SonoraNotificationManager
         private set
 
@@ -64,8 +68,11 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     val focusController: PlaybackAudioFocusController = PlaybackAudioFocusController()
 
-    private val serviceJob = Job()
-    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private val serviceJob = SupervisorJob()
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled error in SonoraMusicService coroutine: ${throwable.javaClass.simpleName}", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob + serviceExceptionHandler)
     private var autonomousController: playback.UnifiedPlaybackController? = null
     private var connectivityMonitor: data.online.NetworkConnectivityMonitor? = null
     private var lifecyclePrefs: PlaybackLifecyclePreferences? = null

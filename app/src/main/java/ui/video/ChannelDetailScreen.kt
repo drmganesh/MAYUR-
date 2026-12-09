@@ -35,8 +35,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -1159,7 +1161,7 @@ private fun ChannelVideosTabList(
                         )
                     }
                 } else {
-                    items(tabState.videos, key = { "ch_vid_${it.videoId}" }) { video ->
+                    itemsIndexed(tabState.videos, key = { idx, v -> "ch_vid_${idx}_${v.videoId}" }) { _, video ->
                         CompactVideoRowCard(
                             video = video,
                             colors = colors,
@@ -1263,11 +1265,10 @@ private fun ChannelShortsTabGrid(
                         )
                     }
                 } else {
-                    items(
+                    gridItemsIndexed(
                         items = tabState.videos,
-                        key = { "ch_short_${it.videoId}" }
-                    ) { shortVideo ->
-                        val index = tabState.videos.indexOf(shortVideo)
+                        key = { idx, v -> "ch_short_${idx}_${v.videoId}" }
+                    ) { index, shortVideo ->
                         val startPad = if (index % 2 == 0) 16.dp else 0.dp
                         val endPad = if (index % 2 == 1) 16.dp else 0.dp
                         ChannelShortVerticalCard(
@@ -1462,10 +1463,10 @@ private fun ChannelPlaylistsTabList(
                         )
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = tabState.playlists,
-                        key = { "ch_pl_${it.externalUrl ?: it.name}" }
-                    ) { playlist ->
+                        key = { idx, pl -> "ch_pl_${idx}_${pl.externalUrl ?: pl.name}" }
+                    ) { _, playlist ->
                         ChannelPlaylistRowCard(
                             playlist = playlist,
                             colors = colors,
@@ -2267,7 +2268,7 @@ fun ChannelPlaylistDetailSheet(
                             )
                         }
                     } else {
-                        items(playlist.videos, key = { "ch_pl_vid_${it.videoId}" }) { video ->
+                        itemsIndexed(playlist.videos, key = { idx, v -> "ch_pl_vid_${idx}_${v.videoId}" }) { _, video ->
                             CompactVideoRowCard(
                                 video = video,
                                 colors = colors,

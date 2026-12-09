@@ -59,8 +59,12 @@ class SonoraApplication : Application(), ImageLoaderFactory {
         }
     }
 
+    private val appStartupExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled error in startup background scope: ${throwable.javaClass.simpleName}", throwable)
+    }
+
     private val appStartupScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + appStartupExceptionHandler
     )
 
     override fun onCreate() {
@@ -73,7 +77,11 @@ class SonoraApplication : Application(), ImageLoaderFactory {
         hadPreExistingInstallationDataOnProcessStart = detectExistingInstallationData(this)
         // Defer NewPipe/OkHttp construction off the main thread so cold start never stalls frame 1
         appStartupScope.launch {
-            data.online.NewPipeInitializer.ensureInitialized(this@SonoraApplication)
+            runCatching {
+                data.online.NewPipeInitializer.ensureInitialized(this@SonoraApplication)
+            }.onFailure { err ->
+                Log.w(TAG, "Deferred NewPipe initialization failed: ${err.javaClass.simpleName}")
+            }
         }
         Log.i(TAG, "SONORA startup initialized (SDK=${Build.VERSION.SDK_INT}, existingInstall=$hadPreExistingInstallationDataOnProcessStart)")
         createNotificationChannel()

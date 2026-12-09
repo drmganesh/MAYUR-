@@ -428,63 +428,63 @@ fun HomeScreen(
             .testTag("home_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Original movie poster cinematic backdrop across highlighted top Home header (IST release day only; non-interactive)
-        ui.components.MoviePosterHeaderBackdrop(
-            backdropState = moviePosterBackdropState,
-            colors = colors,
-            headerHeightDp = moviePosterBackdropHeightDp,
-            reduceAnimations = reduceAnimations,
-            scrollOffsetPxProvider = {
-                val activeListState = when (homeMusicMode) {
-                    HomeMusicMode.OFFLINE -> offlineListState
-                    HomeMusicMode.ONLINE -> onlineListState
-                    HomeMusicMode.ONLINE_VIDEO -> null
-                }
-                when {
-                    activeListState == null -> 0
-                    activeListState.firstVisibleItemIndex == 0 -> activeListState.firstVisibleItemScrollOffset
-                    else -> 10_000
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
+                // Original movie poster cinematic backdrop across highlighted top Home header (IST release day only; non-interactive)
+                ui.components.MoviePosterHeaderBackdrop(
+                    backdropState = moviePosterBackdropState,
+                    colors = colors,
+                    headerHeightDp = moviePosterBackdropHeightDp,
+                    reduceAnimations = reduceAnimations,
+                    scrollOffsetPxProvider = {
+                        val activeListState = when (homeMusicMode) {
+                            HomeMusicMode.OFFLINE -> offlineListState
+                            HomeMusicMode.ONLINE -> onlineListState
+                            HomeMusicMode.ONLINE_VIDEO -> null
+                        }
+                        when {
+                            activeListState == null -> 0
+                            activeListState.firstVisibleItemIndex == 0 -> activeListState.firstVisibleItemScrollOffset
+                            else -> 10_000
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
 
-        // Weather-synced ambient atmosphere layer (behind all Home content; non-interactive; off in Online Video)
-        ui.components.WeatherAtmosphereOverlay(
-            plan = coordinatedAmbient.weatherPlan,
-            settings = weatherAmbientSettings,
-            colors = colors,
-            surfaceRole = domain.weather.WeatherSurfaceRole.HomeBackground,
-            isActive = coordinatedAmbient.isWeatherActive,
-            screenVisible = screenVisible,
-            isScrollingProvider = isHomeScrollingProvider,
-            modifier = Modifier.fillMaxSize(),
-            testTagName = "home_weather_atmosphere_overlay"
-        )
+                // Weather-synced ambient atmosphere layer (behind all Home content; non-interactive; off in Online Video)
+                ui.components.WeatherAtmosphereOverlay(
+                    plan = coordinatedAmbient.weatherPlan,
+                    settings = weatherAmbientSettings,
+                    colors = colors,
+                    surfaceRole = domain.weather.WeatherSurfaceRole.HomeBackground,
+                    isActive = coordinatedAmbient.isWeatherActive,
+                    screenVisible = screenVisible,
+                    isScrollingProvider = isHomeScrollingProvider,
+                    modifier = Modifier.fillMaxSize(),
+                    testTagName = "home_weather_atmosphere_overlay"
+                )
 
-        // Pan-India Festival Atmosphere layer (coordinated with Weather; battery-efficient; off in Online Video)
-        ui.components.FestivalAnimationRenderer(
-            plan = coordinatedAmbient.festivalPlan,
-            colors = colors,
-            screenVisible = screenVisible && coordinatedAmbient.isFestivalActive,
-            isScrollingProvider = isHomeScrollingProvider,
-            modifier = Modifier.fillMaxSize(),
-            testTagName = "home_festival_atmosphere_overlay"
-        )
+                // Pan-India Festival Atmosphere layer (coordinated with Weather; battery-efficient; off in Online Video)
+                ui.components.FestivalAnimationRenderer(
+                    plan = coordinatedAmbient.festivalPlan,
+                    colors = colors,
+                    screenVisible = screenVisible && coordinatedAmbient.isFestivalActive,
+                    isScrollingProvider = isHomeScrollingProvider,
+                    modifier = Modifier.fillMaxSize(),
+                    testTagName = "home_festival_atmosphere_overlay"
+                )
 
-        // Ambient Movies: single shared Home-only layer active strictly on verified India theatrical release dates (IST)
-        ui.components.MovieAmbientOverlay(
-            profile = activeMovieAmbientResolution.activeProfile,
-            isActive = activeMovieAmbientResolution.isEffectActive,
-            screenVisible = screenVisible,
-            isScrollingProvider = isHomeScrollingProvider,
-            reduceAnimations = reduceAnimations,
-            soundReactiveEnabled = ambientMoviesSettings.soundReactiveEnabled,
-            isMusicPlaying = playbackInfo.isPlaying,
-            visualizerFrequenciesFlow = viewModel.visualizerFrequencies,
-            modifier = Modifier.fillMaxSize(),
-            testTagName = "home_movie_ambient_overlay"
-        )
+                // Ambient Movies: single shared Home-only layer active strictly on verified India theatrical release dates (IST)
+                ui.components.MovieAmbientOverlay(
+                    profile = activeMovieAmbientResolution.activeProfile,
+                    isActive = activeMovieAmbientResolution.isEffectActive,
+                    screenVisible = screenVisible,
+                    isScrollingProvider = isHomeScrollingProvider,
+                    reduceAnimations = reduceAnimations,
+                    soundReactiveEnabled = ambientMoviesSettings.soundReactiveEnabled,
+                    isMusicPlaying = playbackInfo.isPlaying,
+                    visualizerFrequenciesFlow = viewModel.visualizerFrequencies,
+                    modifier = Modifier.fillMaxSize(),
+                    testTagName = "home_movie_ambient_overlay"
+                )
 
         Column(
             modifier = Modifier
@@ -1719,10 +1719,10 @@ private fun RecentlyAddedSection(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
+            border = BorderStroke(0.75.dp, colors.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .border(0.75.dp, colors.cardBorder, RoundedCornerShape(26.dp))
         ) {
             Column(modifier = Modifier.padding(vertical = 6.dp)) {
                 songs.forEachIndexed { idx, song ->

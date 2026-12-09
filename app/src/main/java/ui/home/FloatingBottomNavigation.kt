@@ -9,6 +9,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,11 +94,11 @@ fun FloatingBottomNavigation(
         Surface(
             shape = pillShape,
             color = colors.floatingNavBackground.copy(alpha = 0.96f),
+            border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.85f)),
             shadowElevation = 10.dp,
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .border(0.75.dp, colors.cardBorder.copy(alpha = 0.85f), pillShape)
                 .testTag("floating_bottom_navigation")
         ) {
             Row(

@@ -70,6 +70,9 @@ class SonoraNotificationManager(
     var mediaSession: MediaSessionCompat? = null
         private set
 
+    internal var lastPublishedMetadata: MediaMetadataCompat? = null
+        private set
+
     // Memory cache for rounded artwork bitmaps (keyed by song ID)
     private val roundedBitmapCache = object : LruCache<Long, Bitmap>(20) {}
 
@@ -92,6 +95,7 @@ class SonoraNotificationManager(
     }
 
     private fun setupMediaSession() {
+        if (service.baseContext == null) return
         try {
             mediaSession = MediaSessionCompat(service, "SonoraMediaSession").apply {
                 setCallback(object : MediaSessionCompat.Callback() {
@@ -166,13 +170,22 @@ class SonoraNotificationManager(
         }
 
         mediaSession?.let { session ->
-            if (!session.isActive) {
-                session.isActive = true
+            runCatching {
+                if (!session.isActive) {
+                    session.isActive = true
+                }
+            }.onFailure { err ->
+                Log.w("SonoraNotifManager", "Failed activating MediaSession: ${err.javaClass.simpleName}")
             }
         }
 
-        val position = currentPositionMs ?: service.audioEngine.currentPosition
-        val duration = if (song.durationMs > 0) song.durationMs else service.audioEngine.duration
+        val position = currentPositionMs
+            ?: if (service.isAudioEngineInitialized) service.audioEngine.currentPosition else 0L
+        val duration = when {
+            song.durationMs > 0L -> song.durationMs
+            service.isAudioEngineInitialized -> service.audioEngine.duration
+            else -> 0L
+        }
 
         // 1. Immediately update MediaSession playback state for lock-screen seekbar & controls
         updatePlaybackState(isPlaying, position, duration, isShuffle, repeatMode)
@@ -190,31 +203,39 @@ class SonoraNotificationManager(
             updateMediaMetadata(song, fallbackArt, duration, deviceName)
             postNotification(song, isPlaying, isShuffle, repeatMode, fallbackArt, fallbackColor, deviceName)
 
-            // Asynchronously decode embedded high-res art & extract dynamic palette
+            // Asynchronously decode embedded art, round bitmap, & extract dynamic palette off Main thread
             artworkLoadingJob?.cancel()
             artworkLoadingJob = scope.launch {
-                val rawBitmap = AlbumArtHelper.loadAlbumArt(service, song)
-                val finalArt = if (rawBitmap != null) {
-                    createRoundedBitmap(rawBitmap, cornerRadiusPx = 32f).also {
-                        roundedBitmapCache.put(song.id, it)
+                try {
+                    val rawBitmap = AlbumArtHelper.loadAlbumArt(service, song)
+                    val finalArt = if (rawBitmap != null) {
+                        withContext(Dispatchers.Default) {
+                            createRoundedBitmap(rawBitmap, cornerRadiusPx = 16f)
+                        }.also {
+                            roundedBitmapCache.put(song.id, it)
+                        }
+                    } else {
+                        fallbackArt
                     }
-                } else {
-                    fallbackArt
-                }
 
-                val accentColor = if (rawBitmap != null) {
-                    extractAdaptiveAccentColor(rawBitmap).also {
-                        accentColorCache.put(song.id, it)
+                    val accentColor = if (rawBitmap != null) {
+                        extractAdaptiveAccentColor(rawBitmap).also {
+                            accentColorCache.put(song.id, it)
+                        }
+                    } else {
+                        DEFAULT_ACCENT_COLOR
                     }
-                } else {
-                    DEFAULT_ACCENT_COLOR
-                }
 
-                withContext(Dispatchers.Main) {
-                    if (currentSong?.id == song.id) {
-                        updateMediaMetadata(song, finalArt, duration, deviceName)
-                        postNotification(song, isPlayingState, isShuffleState, repeatModeState, finalArt, accentColor, deviceName)
+                    withContext(Dispatchers.Main) {
+                        if (currentSong?.id == song.id) {
+                            updateMediaMetadata(song, finalArt, duration, deviceName)
+                            postNotification(song, isPlayingState, isShuffleState, repeatModeState, finalArt, accentColor, deviceName)
+                        }
                     }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w("SonoraNotifManager", "Async artwork update skipped: ${t.javaClass.simpleName}")
                 }
             }
         }
@@ -271,7 +292,13 @@ class SonoraNotificationManager(
             R.drawable.ic_notif_stop
         ).build()
 
-        val speed = if (isPlaying) service.audioEngine.playbackSpeed else 0f
+        val speed = if (isPlaying && service.isAudioEngineInitialized) {
+            service.audioEngine.playbackSpeed
+        } else if (isPlaying) {
+            1.0f
+        } else {
+            0f
+        }
         val stateBuilder = PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(state, positionMs.coerceAtLeast(0L), speed, SystemClock.elapsedRealtime())
@@ -279,7 +306,11 @@ class SonoraNotificationManager(
             .addCustomAction(repeatCustomAction)
             .addCustomAction(stopCustomAction)
 
-        session.setPlaybackState(stateBuilder.build())
+        runCatching {
+            session.setPlaybackState(stateBuilder.build())
+        }.onFailure { err ->
+            Log.w("SonoraNotifManager", "Failed updating MediaSession playback state: ${err.javaClass.simpleName}")
+        }
     }
 
     private fun updateMediaMetadata(
@@ -300,13 +331,18 @@ class SonoraNotificationManager(
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, "${song.artist} • ${song.album}")
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, hifiMetadata)
 
-        if (artworkBitmap != null) {
+        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+            // Put a single compact <=256px bitmap so Binder IPC stays far below the 1 MB TransactionTooLargeException limit.
             metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artworkBitmap)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artworkBitmap)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artworkBitmap)
         }
 
-        session.setMetadata(metadataBuilder.build())
+        val builtMetadata = metadataBuilder.build()
+        lastPublishedMetadata = builtMetadata
+        runCatching {
+            session.setMetadata(builtMetadata)
+        }.onFailure { err ->
+            Log.w("SonoraNotifManager", "Failed updating MediaSession metadata: ${err.javaClass.simpleName}")
+        }
     }
 
     private fun buildNotification(
@@ -412,6 +448,7 @@ class SonoraNotificationManager(
         accentColor: Int,
         deviceName: String
     ) {
+        if (service.baseContext == null) return
         val notification = buildNotification(
             song = song,
             isPlaying = isPlaying,
@@ -594,7 +631,7 @@ class SonoraNotificationManager(
     }
 
     private fun createRoundedBitmap(source: Bitmap, cornerRadiusPx: Float): Bitmap {
-        val size = 512
+        val size = 256
         val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         if (source.isRecycled || source.width <= 0 || source.height <= 0) {
@@ -616,17 +653,19 @@ class SonoraNotificationManager(
     }
 
     private val cachedFallbackArtwork: Bitmap by lazy {
-        val size = 512
+        val size = 256
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val drawable = ContextCompat.getDrawable(service, R.drawable.ic_default_album_art)
+        val drawable = runCatching {
+            ContextCompat.getDrawable(service, R.drawable.ic_default_album_art)
+        }.getOrNull()
         if (drawable != null) {
             drawable.setBounds(0, 0, size, size)
             drawable.draw(canvas)
         } else {
             canvas.drawColor(0xFF18112C.toInt())
         }
-        val rounded = createRoundedBitmap(bitmap, 32f)
+        val rounded = createRoundedBitmap(bitmap, 16f)
         if (rounded !== bitmap && !bitmap.isRecycled) {
             bitmap.recycle()
         }
@@ -637,9 +676,11 @@ class SonoraNotificationManager(
 
     fun release() {
         artworkLoadingJob?.cancel()
-        mediaSession?.apply {
-            isActive = false
-            release()
+        runCatching {
+            mediaSession?.apply {
+                isActive = false
+                release()
+            }
         }
         mediaSession = null
         roundedBitmapCache.evictAll()

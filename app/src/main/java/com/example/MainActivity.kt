@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Clear closed-app internet protection gate BEFORE lazy viewModel init fires initial foreground requests
+        data.network.InternetActivityProtectionController.onAppForegrounded(applicationContext)
 
         val restoredCompleted = savedInstanceState?.getBoolean(KEY_LAUNCH_ANIMATION_COMPLETED, false) == true
         val alreadyPlayedInSession = restoredCompleted || viewModel.hasCompletedLaunchAnimation

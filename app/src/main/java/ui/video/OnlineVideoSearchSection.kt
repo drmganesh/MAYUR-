@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -142,7 +143,7 @@ fun SearchVideoControlsHeader(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(suggestions, key = { "vid_sug_$it" }) { sug ->
+                itemsIndexed(suggestions, key = { idx, sug -> "vid_sug_${idx}_$sug" }) { _, sug ->
                     Surface(
                         onClick = { onExecuteSuggestion(sug) },
                         shape = RoundedCornerShape(16.dp),
@@ -236,7 +237,7 @@ fun LazyListScope.onlineVideoSearchLazyContent(
                     }
                 }
 
-                items(searchHistory, key = { "vsh_$it" }) { term ->
+                itemsIndexed(searchHistory, key = { idx, term -> "vsh_${idx}_$term" }) { _, term ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -370,7 +371,7 @@ fun LazyListScope.onlineVideoSearchLazyContent(
                     }
                 }
             } else {
-                items(searchState.videos, key = { "vs_vid_${it.videoId}" }) { video ->
+                itemsIndexed(searchState.videos, key = { idx, v -> "vs_vid_${idx}_${v.videoId}" }) { _, video ->
                     CompactVideoRowCard(
                         video = video,
                         colors = colors,
@@ -394,7 +395,7 @@ fun LazyListScope.onlineVideoSearchLazyContent(
                     )
                 }
 
-                items(searchState.channels, key = { "vs_ch_${it.channelId}" }) { channel ->
+                itemsIndexed(searchState.channels, key = { idx, ch -> "vs_ch_${idx}_${ch.channelId}" }) { _, channel ->
                     Surface(
                         onClick = { onOpenChannel(channel) },
                         shape = RoundedCornerShape(16.dp),
@@ -450,7 +451,7 @@ fun LazyListScope.onlineVideoSearchLazyContent(
                     }
                 }
 
-                items(searchState.playlists, key = { "vs_pl_${it.externalUrl ?: it.name}" }) { pl ->
+                itemsIndexed(searchState.playlists, key = { idx, pl -> "vs_pl_${idx}_${pl.externalUrl ?: pl.name}" }) { _, pl ->
                     Surface(
                         onClick = { onOpenPlaylist(pl) },
                         shape = RoundedCornerShape(16.dp),
