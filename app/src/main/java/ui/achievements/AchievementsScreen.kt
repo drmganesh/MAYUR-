@@ -121,15 +121,20 @@ fun AchievementsScreen(
                     )
                 )
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("achievements_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.ACHIEVEMENTS,
+            isDarkThemeOverride = true,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             // Top Bar
             Row(

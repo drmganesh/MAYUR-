@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,21 +85,21 @@ import kotlin.math.sin
  */
 
 @Composable
-private fun rememberLifecycleAwarePhase(
+private fun rememberLifecycleAwarePhaseState(
     state: PlayerRenderState,
     durationMs: Int,
     label: String
-): Float {
+): State<Float>? {
     val reduceAnim = LocalReduceAnimations.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val shouldRun = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
-    if (!shouldRun) return 0.25f
+    if (!shouldRun) return null
 
     val speedScale = state.appearance.animationIntensity.multiplier.coerceAtLeast(0.4f)
     val adjustedDuration = (durationMs / speedScale).toInt().coerceIn(2400, 22000)
     val transition = rememberInfiniteTransition(label = label)
-    val phase by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -106,7 +108,6 @@ private fun rememberLifecycleAwarePhase(
         ),
         label = "${label}_phase"
     )
-    return phase
 }
 
 private fun computeBassEnergy(frequencies: FloatArray, isPlaying: Boolean): Float {
@@ -130,24 +131,26 @@ fun AudioVisualizerPlayer(
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
     val accent = PlayerStyleManager.resolveAccentColor(state.appearance, colors, palette)
-    val phase = rememberLifecycleAwarePhase(state, durationMs = 7000, label = "audioVisualizer")
+    val phaseState = rememberLifecycleAwarePhaseState(state, durationMs = 7000, label = "audioVisualizer")
     val isLive = state.isNowPlayingActive && state.playbackInfo.isPlaying
     val bass = computeBassEnergy(state.frequencies, isLive)
+    val bgBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF0A0D16), Color(0xFF101524), Color(0xFF080A12))
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A0D16), Color(0xFF101524), Color(0xFF080A12))
-                )
-            )
+            .background(bgBrush)
             .navigationBarsPadding()
             .testTag("player_style_audio_visualizer"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Rising audio-energy particles behind player
+        // Rising audio-energy particles behind player (draw-phase state read)
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val phase = phaseState?.value ?: 0.25f
             val particleCount = 26
             for (i in 0 until particleCount) {
                 val seed = (i * 0.6180339f) % 1f
@@ -196,6 +199,7 @@ fun AudioVisualizerPlayer(
                 widthFraction = 0.84f
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val phase = phaseState?.value ?: 0.25f
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val innerR = size.minDimension * 0.34f
                     val maxBarLen = size.minDimension * 0.14f
@@ -305,10 +309,18 @@ fun AuroraPlayer(
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
-    val phase = rememberLifecycleAwarePhase(state, durationMs = 11000, label = "auroraRibbons")
+    val phaseState = rememberLifecycleAwarePhaseState(state, durationMs = 11000, label = "auroraRibbons")
     val gradientStrength = state.appearance.gradientIntensity.coerceIn(0.25f, 1f)
     val auroraTeal = Color(0xFF2EE6C5)
     val auroraViolet = Color(0xFF8B6BFF)
+    val ribbonPath = remember { Path() }
+    val ribbonSpecs = remember(palette.primary) {
+        listOf(
+            Triple(palette.primary, 0.24f, 0f),
+            Triple(auroraTeal, 0.38f, 1.9f),
+            Triple(auroraViolet, 0.52f, 3.6f)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -318,30 +330,26 @@ fun AuroraPlayer(
             .testTag("player_style_aurora"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Flowing northern lights aurora curtains
+        // Flowing northern lights aurora curtains (draw-phase state read + reused Path)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val ribbons = listOf(
-                Triple(palette.primary, 0.24f, 0f),
-                Triple(auroraTeal, 0.38f, 1.9f),
-                Triple(auroraViolet, 0.52f, 3.6f)
-            )
-            ribbons.forEachIndexed { idx, (tint, baseY, offset) ->
-                val path = Path()
+            val phase = phaseState?.value ?: 0.25f
+            ribbonSpecs.forEachIndexed { idx, (tint, baseY, offset) ->
+                ribbonPath.reset()
                 val steps = 20
                 val yAnchor = size.height * baseY
-                path.moveTo(0f, yAnchor)
+                ribbonPath.moveTo(0f, yAnchor)
                 for (s in 0..steps) {
                     val t = s.toFloat() / steps
                     val x = size.width * t
                     val wave = sin((t * 4.5 + phase * 2 * PI + offset)).toFloat() * size.height * 0.08f
                     val y = yAnchor + wave
-                    path.lineTo(x, y)
+                    ribbonPath.lineTo(x, y)
                 }
-                path.lineTo(size.width, yAnchor + size.height * 0.24f)
-                path.lineTo(0f, yAnchor + size.height * 0.24f)
-                path.close()
+                ribbonPath.lineTo(size.width, yAnchor + size.height * 0.24f)
+                ribbonPath.lineTo(0f, yAnchor + size.height * 0.24f)
+                ribbonPath.close()
                 drawPath(
-                    path = path,
+                    path = ribbonPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             tint.copy(alpha = (0.44f - idx * 0.06f) * gradientStrength),
@@ -470,8 +478,21 @@ fun LiquidMusicPlayer(
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
-    val phase = rememberLifecycleAwarePhase(state, durationMs = 9000, label = "liquidMusic")
+    val phaseState = rememberLifecycleAwarePhaseState(state, durationMs = 9000, label = "liquidMusic")
     val bass = computeBassEnergy(state.frequencies, state.isNowPlayingActive && state.playbackInfo.isPlaying)
+    val liquidRingPath = remember { Path() }
+    val blobSpecs = remember(palette.primary, palette.secondary, palette.accent) {
+        listOf(
+            Triple(palette.primary, 0f, 0.36f),
+            Triple(palette.secondary, 2.1f, 0.31f),
+            Triple(palette.accent, 4.2f, 0.27f)
+        )
+    }
+    val ringBrush = remember(palette.primary, palette.accent, palette.secondary) {
+        Brush.sweepGradient(
+            colors = listOf(palette.primary, palette.accent, palette.secondary, palette.primary)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -481,16 +502,12 @@ fun LiquidMusicPlayer(
             .testTag("player_style_liquid_music"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Organic morphing liquid metaball shapes
+        // Organic morphing liquid metaball shapes (draw-phase state read)
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val phase = phaseState?.value ?: 0.25f
             val cx = size.width * 0.5f
             val cy = size.height * 0.40f
-            val blobs = listOf(
-                Triple(palette.primary, 0f, 0.36f),
-                Triple(palette.secondary, 2.1f, 0.31f),
-                Triple(palette.accent, 4.2f, 0.27f)
-            )
-            blobs.forEach { (blobColor, angleOffset, sizeRatio) ->
+            blobSpecs.forEach { (blobColor, angleOffset, sizeRatio) ->
                 val orbit = size.width * (0.12f + bass * 0.08f)
                 val angle = phase * 2.0 * PI + angleOffset
                 val bx = cx + (cos(angle) * orbit).toFloat()
@@ -535,11 +552,12 @@ fun LiquidMusicPlayer(
             AdaptiveHeroSlot(
                 widthFraction = 0.76f
             ) {
-                // Morphing organic liquid ring around circular album art
+                // Morphing organic liquid ring around circular album art (reused Path + cached Brush)
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val phase = phaseState?.value ?: 0.25f
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val baseR = size.minDimension * 0.42f
-                    val path = Path()
+                    liquidRingPath.reset()
                     val pts = 48
                     for (i in 0..pts) {
                         val theta = (i.toDouble() / pts) * 2.0 * PI
@@ -547,15 +565,12 @@ fun LiquidMusicPlayer(
                         val r = baseR + wobble * (0.6f + bass)
                         val x = center.x + (cos(theta) * r).toFloat()
                         val y = center.y + (sin(theta) * r).toFloat()
-                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        if (i == 0) liquidRingPath.moveTo(x, y) else liquidRingPath.lineTo(x, y)
                     }
-                    path.close()
+                    liquidRingPath.close()
                     drawPath(
-                        path = path,
-                        brush = Brush.sweepGradient(
-                            colors = listOf(palette.primary, palette.accent, palette.secondary, palette.primary),
-                            center = center
-                        ),
+                        path = liquidRingPath,
+                        brush = ringBrush,
                         style = Stroke(width = 4.dp.toPx())
                     )
                 }
@@ -639,21 +654,23 @@ fun ParticleFlowPlayer(
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
-    val phase = rememberLifecycleAwarePhase(state, durationMs = 8000, label = "particleFlow")
+    val phaseState = rememberLifecycleAwarePhaseState(state, durationMs = 8000, label = "particleFlow")
     val isLive = state.isNowPlayingActive && state.playbackInfo.isPlaying
     val bass = computeBassEnergy(state.frequencies, isLive)
+    val bgBrush = remember {
+        Brush.verticalGradient(listOf(Color(0xFF070810), Color(0xFF121426), Color(0xFF070810)))
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF070810), Color(0xFF121426), Color(0xFF070810)))
-            )
+            .background(bgBrush)
             .navigationBarsPadding()
             .testTag("player_style_particle_flow"),
         contentAlignment = Alignment.TopCenter
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val phase = phaseState?.value ?: 0.25f
             val streamCount = 42
             for (i in 0 until streamCount) {
                 val lane = (i % 7) / 7f
@@ -788,25 +805,23 @@ fun Spatial3DPlayer(
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
-    val phase = rememberLifecycleAwarePhase(state, durationMs = 10000, label = "spatial3d")
+    val phaseState = rememberLifecycleAwarePhaseState(state, durationMs = 10000, label = "spatial3d")
     val isLive = state.isNowPlayingActive && state.playbackInfo.isPlaying
     val bass = computeBassEnergy(state.frequencies, isLive)
-
-    val tiltY = if (isLive) sin(phase * 2.0 * PI).toFloat() * 14f else -8f
-    val tiltX = if (isLive) cos(phase * 2.0 * PI).toFloat() * 7f else 5f
+    val bgBrush = remember(palette.primary) {
+        Brush.radialGradient(
+            colors = listOf(
+                palette.primary.copy(alpha = 0.34f),
+                Color(0xFF0C101C),
+                Color(0xFF06070D)
+            )
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        palette.primary.copy(alpha = 0.34f),
-                        Color(0xFF0C101C),
-                        Color(0xFF06070D)
-                    )
-                )
-            )
+            .background(bgBrush)
             .navigationBarsPadding()
             .testTag("player_style_spatial_3d"),
         contentAlignment = Alignment.TopCenter
@@ -852,8 +867,8 @@ fun Spatial3DPlayer(
                             style = Stroke(width = 1.6.dp.toPx())
                         )
                     }
-                    // Orbiting spatial sound node
-                    val nodeAngle = phase * 2.0 * PI
+                    // Orbiting spatial sound node (draw-phase state read)
+                    val nodeAngle = (phaseState?.value ?: 0.25f) * 2.0 * PI
                     val orbitRx = size.width * 0.44f
                     val orbitRy = orbitRx * 0.34f
                     val nodePos = Offset(
@@ -883,8 +898,9 @@ fun Spatial3DPlayer(
                     modifier = Modifier
                         .fillMaxSize(0.72f)
                         .graphicsLayer {
-                            rotationY = tiltY
-                            rotationX = tiltX
+                            val phase = phaseState?.value ?: 0.25f
+                            rotationY = if (isLive) sin(phase * 2.0 * PI).toFloat() * 14f else -8f
+                            rotationX = if (isLive) cos(phase * 2.0 * PI).toFloat() * 7f else 5f
                             cameraDistance = 14f * density
                         }
                         .shadow(22.dp, RoundedCornerShape(26.dp))
@@ -968,6 +984,17 @@ fun CinematicPlayer(
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
     val goldAccent = Color(0xFFE6C27A)
 
+    val spotlightConePath = remember { Path() }
+    val spotlightBrush = remember(palette.primary) {
+        Brush.verticalGradient(
+            colors = listOf(
+                palette.primary.copy(alpha = 0.28f),
+                goldAccent.copy(alpha = 0.08f),
+                Color.Transparent
+            )
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -976,24 +1003,17 @@ fun CinematicPlayer(
             .testTag("player_style_cinematic"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Overhead theater spotlight cone
+        // Overhead theater spotlight cone (reused Path + cached Brush)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val cone = Path().apply {
-                moveTo(size.width * 0.34f, 0f)
-                lineTo(size.width * 0.66f, 0f)
-                lineTo(size.width * 0.96f, size.height * 0.72f)
-                lineTo(size.width * 0.04f, size.height * 0.72f)
-                close()
-            }
+            spotlightConePath.reset()
+            spotlightConePath.moveTo(size.width * 0.34f, 0f)
+            spotlightConePath.lineTo(size.width * 0.66f, 0f)
+            spotlightConePath.lineTo(size.width * 0.96f, size.height * 0.72f)
+            spotlightConePath.lineTo(size.width * 0.04f, size.height * 0.72f)
+            spotlightConePath.close()
             drawPath(
-                path = cone,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        palette.primary.copy(alpha = 0.28f),
-                        goldAccent.copy(alpha = 0.08f),
-                        Color.Transparent
-                    )
-                )
+                path = spotlightConePath,
+                brush = spotlightBrush
             )
         }
 

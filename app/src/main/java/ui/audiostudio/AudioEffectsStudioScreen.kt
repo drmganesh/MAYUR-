@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speaker
@@ -52,11 +53,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,23 +121,23 @@ fun AudioEffectsStudioScreen(
     modifier: Modifier = Modifier
 ) {
     val performHaptic = rememberMotionAwareHaptic()
-    val globalBypass by viewModel.globalEffectsBypass.collectAsState()
-    val headphoneSpatialConfig by viewModel.headphoneSpatialConfig.collectAsState()
-    val isHeadphoneConnected by viewModel.isHeadphoneConnected.collectAsState()
-    val spatialTelemetry by viewModel.spatialTelemetry.collectAsState()
-    val spatialConfig by viewModel.spatialConfig.collectAsState()
-    val bassBoost by viewModel.bassBoost.collectAsState()
-    val reverbPreset by viewModel.reverbPreset.collectAsState()
-    val connectedDevice by viewModel.connectedAudioDeviceName.collectAsState()
-    val isTws by viewModel.isTwsConnected.collectAsState()
-    val dspDiagnostic by viewModel.dspDiagnosticMessage.collectAsState()
-    val studioColorState by viewModel.studioDynamicColorState.collectAsState()
+    val globalBypass by viewModel.globalEffectsBypass.collectAsStateWithLifecycle()
+    val headphoneSpatialConfig by viewModel.headphoneSpatialConfig.collectAsStateWithLifecycle()
+    val isHeadphoneConnected by viewModel.isHeadphoneConnected.collectAsStateWithLifecycle()
+    val spatialConfig by viewModel.spatialConfig.collectAsStateWithLifecycle()
+    val bassBoost by viewModel.bassBoost.collectAsStateWithLifecycle()
+    val reverbPreset by viewModel.reverbPreset.collectAsStateWithLifecycle()
+    val connectedDevice by viewModel.connectedAudioDeviceName.collectAsStateWithLifecycle()
+    val isTws by viewModel.isTwsConnected.collectAsStateWithLifecycle()
+    val dspDiagnostic by viewModel.dspDiagnosticMessage.collectAsStateWithLifecycle()
+    val studioColorState by viewModel.studioDynamicColorState.collectAsStateWithLifecycle()
 
     ProvideStudioDynamicColors(palette = studioColorState.palette) {
         HeadphoneSpatialStudioScaffold(
             globalBypass = globalBypass,
             studioConfig = headphoneSpatialConfig,
-            spatialTelemetry = spatialTelemetry,
+            spatialTelemetry = SpatialTelemetry(),
+            spatialTelemetryFlow = viewModel.spatialTelemetry,
             legacySpatialConfig = spatialConfig,
             bassBoost = bassBoost,
             reverbPreset = reverbPreset,
@@ -227,13 +232,15 @@ fun HeadphoneSpatialStudioScaffold(
     onOpenEqualizer: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    dynamicColors: StudioDynamicColorPalette? = null
+    dynamicColors: StudioDynamicColorPalette? = null,
+    spatialTelemetryFlow: StateFlow<SpatialTelemetry>? = null
 ) {
     val content: @Composable () -> Unit = {
         HeadphoneSpatialStudioContent(
             globalBypass = globalBypass,
             studioConfig = studioConfig,
             spatialTelemetry = spatialTelemetry,
+            spatialTelemetryFlow = spatialTelemetryFlow,
             legacySpatialConfig = legacySpatialConfig,
             bassBoost = bassBoost,
             reverbPreset = reverbPreset,
@@ -384,9 +391,15 @@ private fun HeadphoneSpatialStudioContent(
     onSetReverbPreset: (Short) -> Unit,
     onOpenEqualizer: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    spatialTelemetryFlow: StateFlow<SpatialTelemetry>? = null
 ) {
     val dynColors = LocalStudioDynamicColors.current
+    val safetyBypassFlow = remember(spatialTelemetryFlow) {
+        spatialTelemetryFlow?.map { it.spatialSafetyBypassed }?.distinctUntilChanged()
+    }
+    val liveSafetyBypassed by (safetyBypassFlow?.collectAsStateWithLifecycle(initialValue = spatialTelemetry.spatialSafetyBypassed)
+        ?: remember(spatialTelemetry.spatialSafetyBypassed) { mutableStateOf(spatialTelemetry.spatialSafetyBypassed) })
     var selectedTab by rememberSaveable {
         mutableStateOf(SpatialConsoleTab.fromEngineMode(studioConfig.activeMode))
     }
@@ -418,10 +431,28 @@ private fun HeadphoneSpatialStudioContent(
         studioConfig.activeMode == SpatialEngineMode.HALL &&
         (isHeadphoneConnected || studioConfig.allowSpeakerPreview)
 
-    Scaffold(
+    val activeSpatialBackdropScreenId = remember(selectedTab) {
+        when (selectedTab) {
+            SpatialConsoleTab.ORBIT -> domain.backdrop.BackdropScreenId.STUDIO_ORBIT
+            SpatialConsoleTab.AROUND -> domain.backdrop.BackdropScreenId.STUDIO_AROUND
+            SpatialConsoleTab.WIDE -> domain.backdrop.BackdropScreenId.STUDIO_WIDE
+            SpatialConsoleTab.HALL -> domain.backdrop.BackdropScreenId.STUDIO_HALL
+        }
+    }
+
+    Box(
         modifier = modifier
-            .fillMaxSize(),
-        containerColor = SpatialConsolePalette.Background,
+            .fillMaxSize()
+            .background(SpatialConsolePalette.Background)
+    ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = activeSpatialBackdropScreenId,
+            isDarkThemeOverride = true,
+            modifier = Modifier.fillMaxSize()
+        )
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(
@@ -430,8 +461,8 @@ private fun HeadphoneSpatialStudioContent(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                dynColors.darkSurfaceTint.copy(alpha = 0.72f),
-                                SpatialConsolePalette.Background
+                                dynColors.darkSurfaceTint.copy(alpha = 0.56f),
+                                Color.Transparent
                             )
                         )
                     )
@@ -539,6 +570,27 @@ private fun HeadphoneSpatialStudioContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 100.dp)
+                                )
+                            }
+                        }
+
+                        val openBackdropStudio = ui.backdrop.LocalBackdropStudioLauncher.current
+                        Surface(
+                            onClick = { openBackdropStudio(activeSpatialBackdropScreenId) },
+                            shape = CircleShape,
+                            color = SpatialConsolePalette.SurfacePill,
+                            contentColor = dynColors.primaryAccent,
+                            border = BorderStroke(1.dp, SpatialConsolePalette.BorderSubtle),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("studio_open_backdrop_studio_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.Palette,
+                                    contentDescription = "Customize Backdrop",
+                                    tint = dynColors.primaryAccent,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -780,8 +832,9 @@ private fun HeadphoneSpatialStudioContent(
                 }
 
                 // 3. Diagnostic banner if spatial fail-safe was ever tripped
-                if (!dspDiagnostic.isNullOrBlank() || spatialTelemetry.spatialSafetyBypassed) {
+                if (!dspDiagnostic.isNullOrBlank() || liveSafetyBypassed) {
                     item(key = "dsp_diagnostic") {
+                        val diagnosticTelemetry = spatialTelemetryFlow?.collectAsStateWithLifecycle()?.value ?: spatialTelemetry
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color(0xFF2B1B1B),
@@ -800,7 +853,7 @@ private fun HeadphoneSpatialStudioContent(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = dspDiagnostic ?: spatialTelemetry.diagnosticMessage ?: "DSP safety recovery active",
+                                    text = dspDiagnostic ?: diagnosticTelemetry.diagnosticMessage ?: "DSP safety recovery active",
                                     fontFamily = PlusJakartaFontFamily,
                                     fontSize = 12.sp,
                                     color = SpatialConsolePalette.TextPrimary
@@ -810,12 +863,13 @@ private fun HeadphoneSpatialStudioContent(
                     }
                 }
 
-                // 4. Mode-Specific Real-Time Acoustic Visualizer
+                // 4. Mode-Specific Real-Time Acoustic Visualizer (scoped telemetry collection)
                 item(key = "spatial_visualizer") {
+                    val liveTelemetry = spatialTelemetryFlow?.collectAsStateWithLifecycle()?.value ?: spatialTelemetry
                     SpatialModeVisualizerCard(
                         selectedTab = selectedTab,
                         config = studioConfig,
-                        telemetry = spatialTelemetry,
+                        telemetry = liveTelemetry,
                         globalBypass = globalBypass
                     )
                 }
@@ -845,24 +899,30 @@ private fun HeadphoneSpatialStudioContent(
                                 onUpdate = onUpdateAround,
                                 onReset = onResetAround
                             )
-                            SpatialConsoleTab.WIDE -> WideControlsPanel(
-                                isModeActive = studioConfig.activeMode == SpatialEngineMode.WIDE,
-                                config = studioConfig.wide,
-                                telemetry = spatialTelemetry,
-                                globalBypass = globalBypass,
-                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.WIDE, it) },
-                                onUpdate = onUpdateWide,
-                                onReset = onResetWide
-                            )
-                            SpatialConsoleTab.HALL -> HallControlsPanel(
-                                isModeActive = studioConfig.activeMode == SpatialEngineMode.HALL,
-                                config = studioConfig.hall,
-                                hallOwnsReverb = spatialTelemetry.hallOwnsReverb || hallOwnsReverb,
-                                globalBypass = globalBypass,
-                                onToggleMode = { onSetModeEnabled(SpatialEngineMode.HALL, it) },
-                                onUpdate = onUpdateHall,
-                                onReset = onResetHall
-                            )
+                            SpatialConsoleTab.WIDE -> {
+                                val wideTelemetry = spatialTelemetryFlow?.collectAsStateWithLifecycle()?.value ?: spatialTelemetry
+                                WideControlsPanel(
+                                    isModeActive = studioConfig.activeMode == SpatialEngineMode.WIDE,
+                                    config = studioConfig.wide,
+                                    telemetry = wideTelemetry,
+                                    globalBypass = globalBypass,
+                                    onToggleMode = { onSetModeEnabled(SpatialEngineMode.WIDE, it) },
+                                    onUpdate = onUpdateWide,
+                                    onReset = onResetWide
+                                )
+                            }
+                            SpatialConsoleTab.HALL -> {
+                                val hallTelemetry = spatialTelemetryFlow?.collectAsStateWithLifecycle()?.value ?: spatialTelemetry
+                                HallControlsPanel(
+                                    isModeActive = studioConfig.activeMode == SpatialEngineMode.HALL,
+                                    config = studioConfig.hall,
+                                    hallOwnsReverb = hallTelemetry.hallOwnsReverb || hallOwnsReverb,
+                                    globalBypass = globalBypass,
+                                    onToggleMode = { onSetModeEnabled(SpatialEngineMode.HALL, it) },
+                                    onUpdate = onUpdateHall,
+                                    onReset = onResetHall
+                                )
+                            }
                         }
                     }
                 }
@@ -1077,5 +1137,6 @@ private fun HeadphoneSpatialStudioContent(
                 }
             }
         }
+    }
     }
 }

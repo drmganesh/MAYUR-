@@ -1,7 +1,9 @@
 package com.example.model
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class Song(
     val id: Long,
     val title: String,
@@ -41,10 +43,10 @@ data class Song(
 ) {
     val durationFormatted: String
         get() {
-            val totalSeconds = (durationMs / 1000).coerceAtLeast(0)
-            val minutes = totalSeconds / 60
-            val seconds = totalSeconds % 60
-            return String.format("%d:%02d", minutes, seconds)
+            val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            return if (seconds < 10L) "$minutes:0$seconds" else "$minutes:$seconds"
         }
 
     val audioFormatInfo: String
@@ -89,6 +91,7 @@ data class Song(
         }
 }
 
+@Immutable
 data class Album(
     val id: Long,
     val title: String,
@@ -98,6 +101,7 @@ data class Album(
     val artworkUri: Uri?
 )
 
+@Immutable
 data class Artist(
     val id: Long,
     val name: String,
@@ -105,17 +109,20 @@ data class Artist(
     val albumCount: Int
 )
 
+@Immutable
 data class Genre(
     val name: String,
     val songCount: Int
 )
 
+@Immutable
 data class MusicFolder(
     val path: String,
     val name: String,
     val songCount: Int
 )
 
+@Immutable
 data class Playlist(
     val id: Long,
     val name: String,

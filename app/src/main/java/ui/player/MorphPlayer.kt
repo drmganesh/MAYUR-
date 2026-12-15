@@ -97,32 +97,7 @@ fun MorphPlayer(
     val duration = (playbackInfo.durationMs).coerceAtLeast(song?.durationMs ?: 0L)
     val scale = appearance.typographyScale.coerceIn(0.85f, 1.25f)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "morphTransition")
-    val animatedMorph by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(6000, easing = LinearEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "morphProgress"
-    )
-    val morphProgress = if (reduceAnimations || !playbackInfo.isPlaying) 0.35f else animatedMorph
-
-    val breathingScale = if (playbackInfo.isPlaying && !reduceAnimations) {
-        1f + (sin(morphProgress * Math.PI.toFloat()) * 0.035f * appearance.animationIntensity.multiplier)
-    } else 1f
-    val cornerTopStart = (28 + (morphProgress * 24)).dp
-    val cornerTopEnd = (52 - (morphProgress * 24)).dp
-    val cornerBottomEnd = (32 + (morphProgress * 20)).dp
-    val cornerBottomStart = (48 - (morphProgress * 20)).dp
-
-    val morphShape = RoundedCornerShape(
-        topStart = cornerTopStart,
-        topEnd = cornerTopEnd,
-        bottomEnd = cornerBottomEnd,
-        bottomStart = cornerBottomStart
-    )
+    val shouldMorph = playbackInfo.isPlaying && !reduceAnimations
 
     Box(
         modifier = modifier
@@ -179,44 +154,25 @@ fun MorphPlayer(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(appearance.artworkSize.fraction)
-                    .aspectRatio(1f)
-                    .graphicsLayer {
-                        val combined = breathingScale * gestureController.artworkZoomScale
-                        scaleX = combined
-                        scaleY = combined
-                        translationX = if (motionState.animationsEnabled) {
-                            (gestureController.artworkDragOffsetX * 0.25f).coerceIn(-68f, 68f)
-                        } else 0f
-                    }
-                    .shadow(
-                        elevation = if (playbackInfo.isPlaying) 18.dp else 8.dp,
-                        shape = morphShape,
-                        ambientColor = colors.shadowColor,
-                        spotColor = colors.shadowColor
-                    )
-                    .clip(morphShape)
-                    .border(2.dp, colors.accentStrong.copy(alpha = 0.65f), morphShape)
-                    .playerArtworkGestures(
-                        config = gestureConfig,
-                        controller = gestureController,
-                        currentPositionMs = playbackInfo.currentPositionMs,
-                        durationMs = duration,
-                        isPlaying = playbackInfo.isPlaying,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onPlayNext = onPlayNext,
-                        onPlayPrevious = onPlayPrevious,
-                        onSeekTo = onSeekTo,
-                        onOpenQueue = onOpenQueue,
-                        onClose = onClose,
-                        onArtworkLongPress = onArtworkLongPress,
-                        onToggleFavorite = onToggleFavorite,
-                        onCyclePlayerStyle = onCyclePlayerStyle
-                    )
-                    .testTag("player_artwork_box"),
-                contentAlignment = Alignment.Center
+            MorphPlayerArtworkFrame(
+                shouldMorph = shouldMorph,
+                isPlaying = playbackInfo.isPlaying,
+                appearance = appearance,
+                colors = colors,
+                motionState = motionState,
+                gestureConfig = gestureConfig,
+                gestureController = gestureController,
+                currentPositionMs = playbackInfo.currentPositionMs,
+                durationMs = duration,
+                onTogglePlayPause = onTogglePlayPause,
+                onPlayNext = onPlayNext,
+                onPlayPrevious = onPlayPrevious,
+                onSeekTo = onSeekTo,
+                onOpenQueue = onOpenQueue,
+                onClose = onClose,
+                onArtworkLongPress = onArtworkLongPress,
+                onToggleFavorite = onToggleFavorite,
+                onCyclePlayerStyle = onCyclePlayerStyle
             ) {
                 AnimatedContent(
                     targetState = song?.id,
@@ -310,3 +266,89 @@ fun MorphPlayer(
         }
     }
 }
+
+@Composable
+private fun MorphPlayerArtworkFrame(
+    shouldMorph: Boolean,
+    isPlaying: Boolean,
+    appearance: PlayerAppearanceConfig,
+    colors: ui.theme.EditorialColors,
+    motionState: domain.motion.EffectiveMotionState,
+    gestureConfig: PlayerGestureConfig,
+    gestureController: PlayerGestureController,
+    currentPositionMs: Long,
+    durationMs: Long,
+    onTogglePlayPause: () -> Unit,
+    onPlayNext: () -> Unit,
+    onPlayPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onOpenQueue: () -> Unit,
+    onClose: () -> Unit,
+    onArtworkLongPress: () -> Unit,
+    onToggleFavorite: (() -> Unit)?,
+    onCyclePlayerStyle: (() -> Unit)?,
+    content: @Composable () -> Unit
+) {
+    val morphPhaseState = if (shouldMorph) {
+        val transition = rememberInfiniteTransition(label = "morph")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.2831855f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = (6400f / appearance.animationIntensity.multiplier.coerceAtLeast(0.5f)).toInt(),
+                    easing = LinearEasing
+                ),
+                repeatMode = AnimRepeatMode.Restart
+            ),
+            label = "morphPhase"
+        )
+    } else null
+
+    val sizeFraction = appearance.artworkSize.fraction.coerceIn(0.70f, 0.92f)
+    val baseRadiusDp = PlayerStyleManager.resolveCornerRadius(appearance, 32.dp).value.coerceIn(24f, 64f)
+    val staticShape = RoundedCornerShape(baseRadiusDp.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth(sizeFraction)
+            .aspectRatio(1f)
+            .graphicsLayer {
+                if (morphPhaseState != null) {
+                    val phase = morphPhaseState.value
+                    val c1 = (baseRadiusDp + sin(phase) * 18f).coerceIn(14f, 84f).dp
+                    val c2 = (baseRadiusDp + sin(phase + 1.57f) * 18f).coerceIn(14f, 84f).dp
+                    val c3 = (baseRadiusDp + sin(phase + 3.14f) * 18f).coerceIn(14f, 84f).dp
+                    val c4 = (baseRadiusDp + sin(phase + 4.71f) * 18f).coerceIn(14f, 84f).dp
+                    shape = RoundedCornerShape(topStart = c1, topEnd = c2, bottomEnd = c3, bottomStart = c4)
+                    val breathe = 1f + sin(phase) * 0.015f
+                    scaleX = breathe
+                    scaleY = breathe
+                } else {
+                    shape = staticShape
+                }
+                clip = true
+                shadowElevation = 18.dp.toPx()
+            }
+            .border(1.5.dp, colors.accentStrong.copy(alpha = 0.28f), staticShape)
+            .playerArtworkGestures(
+                config = gestureConfig,
+                controller = gestureController,
+                currentPositionMs = currentPositionMs,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                onTogglePlayPause = onTogglePlayPause,
+                onPlayNext = onPlayNext,
+                onPlayPrevious = onPlayPrevious,
+                onSeekTo = onSeekTo,
+                onOpenQueue = onOpenQueue,
+                onClose = onClose,
+                onArtworkLongPress = onArtworkLongPress,
+                onToggleFavorite = onToggleFavorite,
+                onCyclePlayerStyle = onCyclePlayerStyle
+            )
+    ) {
+        content()
+    }
+}
+

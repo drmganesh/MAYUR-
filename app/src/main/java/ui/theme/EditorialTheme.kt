@@ -158,10 +158,11 @@ data class EditorialColors(
 ) {
     /**
      * Global background brush: smooth multi-stop tonal gradient when [gradientEnabled] is true,
-     * or crisp flat [background] fill when disabled.
+     * or crisp flat [background] fill when disabled. Cached per palette instance to avoid
+     * allocating a new Brush and color list on every screen recomposition.
      */
-    val backgroundBrush: Brush
-        get() = if (gradientEnabled) {
+    val backgroundBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        if (gradientEnabled) {
             Brush.verticalGradient(
                 colors = listOf(
                     gradientTop,
@@ -172,6 +173,7 @@ data class EditorialColors(
         } else {
             SolidColor(background)
         }
+    }
 
     companion object {
         fun default(): EditorialColors = editorialColorsFor(

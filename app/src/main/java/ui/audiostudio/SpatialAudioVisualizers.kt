@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -137,6 +138,11 @@ fun SpatialModeVisualizerCard(
             }
 
             // Mode-Specific Canvas Stage
+            val wideLeftWingPath = remember { Path() }
+            val wideRightWingPath = remember { Path() }
+            val hallEnvelopeFillPath = remember { Path() }
+            val hallEnvelopeStrokePath = remember { Path() }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,7 +178,9 @@ fun SpatialModeVisualizerCard(
                             phaseCorr = telemetry.phaseCorrelation,
                             isActive = isModeActive,
                             accent = accent,
-                            secondary = dynColors.primaryAccent
+                            secondary = dynColors.primaryAccent,
+                            leftWing = wideLeftWingPath,
+                            rightWing = wideRightWingPath
                         )
                         SpatialConsoleTab.HALL -> drawHallStage(
                             hallSize = config.hall.hallSize,
@@ -182,7 +190,9 @@ fun SpatialModeVisualizerCard(
                             mix = config.hall.reverbMix,
                             isActive = isModeActive,
                             accent = accent,
-                            secondary = dynColors.secondaryAccent
+                            secondary = dynColors.secondaryAccent,
+                            envelopeFill = hallEnvelopeFillPath,
+                            envelopeStroke = hallEnvelopeStrokePath
                         )
                     }
                 }
@@ -449,7 +459,9 @@ private fun DrawScope.drawWideStage(
     phaseCorr: Float,
     isActive: Boolean,
     accent: Color,
-    secondary: Color
+    secondary: Color,
+    leftWing: Path,
+    rightWing: Path
 ) {
     val cx = size.width * 0.5f
     val cy = size.height * 0.55f
@@ -464,10 +476,11 @@ private fun DrawScope.drawWideStage(
         strokeWidth = 1.dp.toPx()
     )
 
-    // Expanded Left & Right stereo stage wings
+    // Expanded Left & Right stereo stage wings (reused Path buffers)
     val wingReach = halfW * (0.35f + 0.62f * width)
     val wingHeight = size.height * (0.16f + 0.24f * separation)
-    val leftWing = Path().apply {
+    leftWing.reset()
+    leftWing.apply {
         moveTo(cx, cy)
         cubicTo(
             cx - wingReach * 0.45f, cy - wingHeight * 1.15f,
@@ -481,7 +494,8 @@ private fun DrawScope.drawWideStage(
         )
         close()
     }
-    val rightWing = Path().apply {
+    rightWing.reset()
+    rightWing.apply {
         moveTo(cx, cy)
         cubicTo(
             cx + wingReach * 0.45f, cy - wingHeight * 1.15f,
@@ -550,7 +564,9 @@ private fun DrawScope.drawHallStage(
     mix: Float,
     isActive: Boolean,
     accent: Color,
-    secondary: Color
+    secondary: Color,
+    envelopeFill: Path,
+    envelopeStroke: Path
 ) {
     val leftPad = 14.dp.toPx()
     val rightPad = size.width - 14.dp.toPx()
@@ -583,10 +599,15 @@ private fun DrawScope.drawHallStage(
 
     // Early reflection impulses (scaled by hallSize)
     val erSpan = plotW * (0.14f + 0.12f * hallSize)
-    val erAmps = floatArrayOf(0.68f, 0.52f, 0.40f, 0.30f)
-    for (i in erAmps.indices) {
-        val x = erStartX + erSpan * ((i + 0.25f) / erAmps.size)
-        val h = plotH * erAmps[i] * (0.45f + 0.85f * mix).coerceAtMost(1f)
+    for (i in 0 until 4) {
+        val erAmp = when (i) {
+            0 -> 0.68f
+            1 -> 0.52f
+            2 -> 0.40f
+            else -> 0.30f
+        }
+        val x = erStartX + erSpan * ((i + 0.25f) / 4f)
+        val h = plotH * erAmp * (0.45f + 0.85f * mix).coerceAtMost(1f)
         drawLine(
             color = secondary.copy(alpha = 0.85f * dimAlpha),
             start = Offset(x, baseY),
@@ -596,36 +617,27 @@ private fun DrawScope.drawHallStage(
         )
     }
 
-    // Smooth exponential FDN concert hall reverberation decay envelope
+    // Smooth exponential FDN concert hall reverberation decay envelope (reused Path buffers)
     val tailStartX = erStartX + erSpan * 0.55f
     val tailSpan = (rightPad - tailStartX).coerceAtLeast(10f)
     val rtScale = (decaySec / 4.5f).coerceIn(0.15f, 1f)
     val dampSlope = 1.0f + damping * 1.45f
     val mixHeight = (0.32f + 1.05f * mix).coerceIn(0.25f, 0.92f)
 
-    val envelopeFill = Path().apply {
-        moveTo(tailStartX, baseY)
-        val steps = 40
-        for (s in 0..steps) {
-            val t = s.toFloat() / steps
-            val x = tailStartX + t * tailSpan
-            val decayVal = exp((-t * (4.2f / rtScale) * (0.65f + 0.35f * dampSlope)).toDouble()).toFloat()
-            val y = baseY - plotH * mixHeight * decayVal
-            lineTo(x, y)
-        }
-        lineTo(rightPad, baseY)
-        close()
+    envelopeFill.reset()
+    envelopeStroke.reset()
+    envelopeFill.moveTo(tailStartX, baseY)
+    val steps = 40
+    for (s in 0..steps) {
+        val t = s.toFloat() / steps
+        val x = tailStartX + t * tailSpan
+        val decayVal = exp((-t * (4.2f / rtScale) * (0.65f + 0.35f * dampSlope)).toDouble()).toFloat()
+        val y = baseY - plotH * mixHeight * decayVal
+        envelopeFill.lineTo(x, y)
+        if (s == 0) envelopeStroke.moveTo(x, y) else envelopeStroke.lineTo(x, y)
     }
-    val envelopeStroke = Path().apply {
-        val steps = 40
-        for (s in 0..steps) {
-            val t = s.toFloat() / steps
-            val x = tailStartX + t * tailSpan
-            val decayVal = exp((-t * (4.2f / rtScale) * (0.65f + 0.35f * dampSlope)).toDouble()).toFloat()
-            val y = baseY - plotH * mixHeight * decayVal
-            if (s == 0) moveTo(x, y) else lineTo(x, y)
-        }
-    }
+    envelopeFill.lineTo(rightPad, baseY)
+    envelopeFill.close()
 
     drawPath(
         path = envelopeFill,

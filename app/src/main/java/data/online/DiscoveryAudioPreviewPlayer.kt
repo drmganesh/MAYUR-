@@ -1,18 +1,27 @@
 package data.online
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import domain.onboarding.MusicTasteDiscoveryTrack
 import domain.onboarding.MusicTastePreviewState
 import domain.online.AudioQualityPreference
 import domain.online.OnlineErrorKind
 import domain.online.OnlineResult
+import playback.OnlineMediaItemHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +57,9 @@ class DiscoveryAudioPreviewPlayer(
     private var exoPlayer: ExoPlayer? = null
     private var resolveJob: Job? = null
     private var progressJob: Job? = null
+
+    @Volatile
+    private var activePreviewHeaders: Map<String, String> = emptyMap()
 
     fun togglePreview(track: MusicTasteDiscoveryTrack, isNetworkOnline: Boolean) {
         val current = _previewState.value
@@ -119,12 +131,29 @@ class DiscoveryAudioPreviewPlayer(
 
             when (resolved) {
                 is OnlineResult.Success -> {
-                    val streamUrl = resolved.value.selectedStream.url
+                    val selected = resolved.value.selectedStream
+                    val streamUrl = selected.url
+                    val headers = HashMap(selected.headers).apply {
+                        if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                            put("User-Agent", NewPipeDownloader.DEFAULT_USER_AGENT)
+                        }
+                    }
+                    activePreviewHeaders = headers
+                    val adaptiveMime = OnlineMediaItemHelper.resolveMedia3MimeType(
+                        url = streamUrl,
+                        deliveryType = selected.deliveryType,
+                        mimeType = selected.mimeType
+                    )
+                    val mediaItem = MediaItem.Builder()
+                        .setMediaId(resolved.value.contentUrl)
+                        .setUri(streamUrl)
+                        .apply { if (adaptiveMime != null) setMimeType(adaptiveMime) }
+                        .build()
                     withContext(Dispatchers.Main) {
                         if (_previewState.value.activeTrackUrl != trackUrl) return@withContext
                         runCatching {
                             val player = ensurePlayerOnMain()
-                            player.setMediaItem(MediaItem.fromUri(streamUrl))
+                            player.setMediaItem(mediaItem)
                             player.prepare()
                             player.playWhenReady = true
                             _previewState.value = _previewState.value.copy(
@@ -157,13 +186,45 @@ class DiscoveryAudioPreviewPlayer(
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun ensurePlayerOnMain(): ExoPlayer {
         exoPlayer?.let { return it }
+        val upstreamFactory = OkHttpDataSource.Factory(NewPipeInitializer.getDownloader().mediaStreamingClient)
+            .setUserAgent(NewPipeDownloader.DEFAULT_USER_AGENT)
+        val headerAwareFactory = DataSource.Factory {
+            val delegate = upstreamFactory.createDataSource()
+            object : DataSource {
+                override fun addTransferListener(transferListener: TransferListener) {
+                    delegate.addTransferListener(transferListener)
+                }
+
+                override fun open(dataSpec: DataSpec): Long {
+                    val headers = activePreviewHeaders
+                    val merged = HashMap<String, String>(headers.size + 1)
+                    if (headers.isNotEmpty()) merged.putAll(headers)
+                    if (merged.keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
+                        merged["Accept-Encoding"] = "identity"
+                    }
+                    return delegate.open(dataSpec.withAdditionalHeaders(merged))
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    delegate.read(buffer, offset, length)
+
+                override fun getUri(): Uri? = delegate.uri
+
+                override fun getResponseHeaders(): MutableMap<String, MutableList<String>> =
+                    delegate.responseHeaders
+
+                override fun close() = delegate.close()
+            }
+        }
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         return ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(headerAwareFactory))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

@@ -96,6 +96,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -175,46 +176,65 @@ fun PlayerScreen(
     val homeThemeMode by viewModel.homeThemeMode.collectAsState()
     val dynamicColorsEnabled by viewModel.dynamicColorsEnabled.collectAsState()
 
-    val currentPortraitStyle by viewModel.playerStyle.collectAsState()
-    val landscapePlayerStyle by viewModel.landscapePlayerStyle.collectAsState()
-    val currentSeekbarStyle by viewModel.seekbarStyle.collectAsState()
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackInfo.collectAsState()
-    val queue by viewModel.queue.collectAsState()
-    val queueIndex by viewModel.queueIndex.collectAsState()
-    val currentTrackLyrics by viewModel.currentTrackLyrics.collectAsState()
-    val playbackSpeed by viewModel.playbackSpeed.collectAsState()
-    val connectedAudioDevice by viewModel.connectedAudioDeviceName.collectAsState()
-    val isTwsConnected by viewModel.isTwsConnected.collectAsState()
-    val qualityPreference by viewModel.onlineQualityPreference.collectAsState()
-    val currentResolvedStream by viewModel.currentResolvedStream.collectAsState()
-    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsState()
-    val isNetworkOnline by viewModel.isNetworkOnline.collectAsState()
-    val downloadedKeys by viewModel.downloadedSourceKeys.collectAsState()
+    val currentPortraitStyle by viewModel.playerStyle.collectAsStateWithLifecycle()
+    val landscapePlayerStyle by viewModel.landscapePlayerStyle.collectAsStateWithLifecycle()
+    val currentSeekbarStyle by viewModel.seekbarStyle.collectAsStateWithLifecycle()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackInfo.collectAsStateWithLifecycle()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val queueIndex by viewModel.queueIndex.collectAsStateWithLifecycle()
+    val currentTrackLyrics by viewModel.currentTrackLyrics.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val connectedAudioDevice by viewModel.connectedAudioDeviceName.collectAsStateWithLifecycle()
+    val isTwsConnected by viewModel.isTwsConnected.collectAsStateWithLifecycle()
+    val qualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
+    val currentResolvedStream by viewModel.currentResolvedStream.collectAsStateWithLifecycle()
+    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsStateWithLifecycle()
+    val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
+    val downloadedKeys by viewModel.downloadedSourceKeys.collectAsStateWithLifecycle()
     val isCurrentDownloaded = remember(currentSong, downloadedKeys) {
         currentSong?.let { viewModel.isSongDownloaded(it) } == true
     }
-    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsState()
-    val onlinePlaylists by viewModel.onlinePlaylists.collectAsState()
+    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
+    val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
     val isCurrentSavedOnline = remember(currentSong, onlineSavedTracks) {
         val id = currentSong?.id
         id != null && onlineSavedTracks.any { it.id == id }
     }
     var showOnlinePlaylistPicker by remember { mutableStateOf(false) }
 
-    val playerAppearance by viewModel.playerAppearance.collectAsState()
-    val playerGestureConfig by viewModel.playerGestureConfig.collectAsState()
-    val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsState()
-    val weatherFetchState by viewModel.weatherFetchState.collectAsState()
-    val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsState()
-    val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsState()
+    val playerAppearance by viewModel.playerAppearance.collectAsStateWithLifecycle()
+    val playerGestureConfig by viewModel.playerGestureConfig.collectAsStateWithLifecycle()
+    val weatherAmbientSettings by viewModel.weatherAmbientSettings.collectAsStateWithLifecycle()
+    val weatherFetchState by viewModel.weatherFetchState.collectAsStateWithLifecycle()
+    val festivalAtmosphereSettings by viewModel.festivalAtmosphereSettings.collectAsStateWithLifecycle()
+    val activeFestivalResolution by viewModel.activeFestivalResolution.collectAsStateWithLifecycle()
     val gestureController = rememberPlayerGestureController()
     var resolvedActivePlayerStyle by remember(currentPortraitStyle) { mutableStateOf(currentPortraitStyle) }
 
-    val visualizerFrequencies by viewModel.visualizerFrequencies.collectAsState()
-    val waveformSamples by viewModel.waveformSamples.collectAsState()
-    val visualizerStyle by viewModel.visualizerStyle.collectAsState()
+    val visualizerStyle by viewModel.visualizerStyle.collectAsStateWithLifecycle()
     var isVisualizerActive by remember { mutableStateOf(false) }
+
+    // Only collect 20-30Hz FFT / PCM streams when the active player style, seekbar style,
+    // or visualizer overlay actually renders them — eliminates 20-30Hz full-screen player
+    // recompositions on all standard/artwork/editorial/minimal player styles.
+    val emptyAudioArray = remember { FloatArray(0) }
+    val needsLiveFrequencies = isVisualizerActive ||
+        PlayerAudioStreamRequirement.requiresLiveFrequencies(resolvedActivePlayerStyle)
+    val needsLiveWaveform = isVisualizerActive ||
+        PlayerAudioStreamRequirement.requiresLiveWaveform(resolvedActivePlayerStyle, currentSeekbarStyle)
+    val visualizerFrequencies: FloatArray = if (needsLiveFrequencies) {
+        val freq by viewModel.visualizerFrequencies.collectAsStateWithLifecycle()
+        freq
+    } else {
+        emptyAudioArray
+    }
+    val waveformSamples: FloatArray = if (needsLiveWaveform) {
+        val wave by viewModel.waveformSamples.collectAsStateWithLifecycle()
+        wave
+    } else {
+        emptyAudioArray
+    }
 
     var isArtworkFocusMode by remember { mutableStateOf(false) }
     var showStyleWheel by remember { mutableStateOf(false) }
@@ -390,6 +410,10 @@ fun PlayerScreen(
                 onOpenQueue = openQueueAction
             )
     ) {
+                ui.backdrop.DynamicBackdropLayer(
+                    screenId = domain.backdrop.BackdropScreenId.MUSIC_PLAYER,
+                    modifier = Modifier.fillMaxSize()
+                )
                 // Configurable Player Background Atmosphere
                 when (playerAppearance.backgroundStyle) {
                     PlayerBackgroundStyle.THEME_DEFAULT,
@@ -413,28 +437,35 @@ fun PlayerScreen(
                     }
 
                     PlayerBackgroundStyle.BLURRED_ARTWORK -> {
-                        ArtworkAlbumView(
-                            song = currentSong,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (colors.isDark) 0.22f else 0.14f),
-                            cornerRadius = 0.dp,
-                            isPlaying = playbackInfo.isPlaying,
-                            artworkRole = ArtworkDisplayRole.NOW_PLAYING
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            rootBackground.copy(alpha = 0.72f),
-                                            rootBackground.copy(alpha = 0.56f),
-                                            rootBackground.copy(alpha = 0.88f)
+                        val backdropRuntime = ui.backdrop.LocalDynamicBackdropState.current
+                        val playerBackdropCfg = backdropRuntime.settings.resolveForScreen(domain.backdrop.BackdropScreenId.MUSIC_PLAYER)
+                        val handledByActualBackdrop = playerBackdropCfg.enabled &&
+                            playerBackdropCfg.useActualAlbumArtImage &&
+                            backdropRuntime.hasActualArtwork
+                        if (!handledByActualBackdrop) {
+                            ArtworkAlbumView(
+                                song = currentSong,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(if (colors.isDark) 0.22f else 0.14f),
+                                cornerRadius = 0.dp,
+                                isPlaying = playbackInfo.isPlaying,
+                                artworkRole = ArtworkDisplayRole.NOW_PLAYING
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                rootBackground.copy(alpha = 0.72f),
+                                                rootBackground.copy(alpha = 0.56f),
+                                                rootBackground.copy(alpha = 0.88f)
+                                            )
                                         )
                                     )
-                                )
-                        )
+                            )
+                        }
                     }
                 }
 

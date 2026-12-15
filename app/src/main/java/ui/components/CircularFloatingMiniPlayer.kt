@@ -69,9 +69,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.PlaybackInfo
 import com.example.model.Song
 import com.example.ui.theme.PlusJakartaFontFamily
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import ui.motion.GestureAxisLock
 import ui.motion.LocalEffectiveMotionState
@@ -102,6 +104,7 @@ fun CircularFloatingMiniPlayer(
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     bottomInsetClearance: Dp = 92.dp,
+    playbackInfoFlow: StateFlow<PlaybackInfo>? = null,
     modifier: Modifier = Modifier
 ) {
     if (song == null) return
@@ -117,7 +120,7 @@ fun CircularFloatingMiniPlayer(
     val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val latestMotionState by rememberUpdatedState(motionState)
 
-    val progress = if (playbackInfo.durationMs > 0L) {
+    val fallbackProgress = if (playbackInfo.durationMs > 0L) {
         (playbackInfo.currentPositionMs.toFloat() / playbackInfo.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
@@ -428,30 +431,15 @@ fun CircularFloatingMiniPlayer(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Radial playback progress ring
-                    Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
-                        val strokePx = 3.dp.toPx()
-                        val inset = strokePx / 2f
-                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                        drawArc(
-                            color = colors.cardBorder.copy(alpha = 0.45f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = colors.accentStrong,
-                            startAngle = -90f,
-                            sweepAngle = 360f * progress,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                    }
+                    // Radial playback progress ring (isolated scope so 4Hz position ticks never
+                    // recompose the draggable medallion container or artwork)
+                    CircularMiniPlayerProgressRing(
+                        fallbackProgress = fallbackProgress,
+                        playbackInfoFlow = playbackInfoFlow,
+                        trackColor = colors.cardBorder.copy(alpha = 0.45f),
+                        accentColor = colors.accentStrong,
+                        modifier = Modifier.fillMaxSize().padding(2.dp)
+                    )
 
                     CircularArtwork(
                         song = song,
@@ -488,6 +476,49 @@ fun CircularFloatingMiniPlayer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CircularMiniPlayerProgressRing(
+    fallbackProgress: Float,
+    playbackInfoFlow: StateFlow<PlaybackInfo>?,
+    trackColor: Color,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val liveProgress = if (playbackInfoFlow != null) {
+        val liveInfo by playbackInfoFlow.collectAsStateWithLifecycle()
+        if (liveInfo.durationMs > 0L) {
+            (liveInfo.currentPositionMs.toFloat() / liveInfo.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            fallbackProgress
+        }
+    } else {
+        fallbackProgress
+    }
+    Canvas(modifier = modifier) {
+        val strokePx = 3.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+        drawArc(
+            color = trackColor,
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = accentColor,
+            startAngle = -90f,
+            sweepAngle = 360f * liveProgress,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
     }
 }
 

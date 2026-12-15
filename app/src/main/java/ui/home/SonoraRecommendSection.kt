@@ -401,9 +401,11 @@ private fun SonoraRecommendSongCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val motionEnabled = rememberShouldAnimateHomeMotion(level = animationLevel, screenVisible = screenVisible)
-    val playPulseScale = if (motionEnabled && isCurrent && isPlaying) {
+    val sharedClock = ui.home.animations.LocalHomeAmbientClock.current
+    val pulseActive = motionEnabled && isCurrent && isPlaying
+    val fallbackPulseState = if (pulseActive && sharedClock == null) {
         val transition = rememberInfiniteTransition(label = "rec_play_pulse_${track.stableId}")
-        val pulse by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 1.0f,
             targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
@@ -412,9 +414,8 @@ private fun SonoraRecommendSongCard(
             ),
             label = "rec_play_pulse_scale"
         )
-        pulse
     } else {
-        1.0f
+        null
     }
 
     val cardWidth = 166.dp
@@ -540,8 +541,14 @@ private fun SonoraRecommendSongCard(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .graphicsLayer {
-                                        scaleX = playPulseScale
-                                        scaleY = playPulseScale
+                                        val s = when {
+                                            !pulseActive -> 1f
+                                            sharedClock != null -> sharedClock.computePulseScale(pulseDelta = 0.08f, durationMillis = 950)
+                                            fallbackPulseState != null -> fallbackPulseState.value
+                                            else -> 1f
+                                        }
+                                        scaleX = s
+                                        scaleY = s
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {

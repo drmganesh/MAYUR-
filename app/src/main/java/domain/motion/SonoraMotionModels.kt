@@ -177,8 +177,33 @@ data class GlobalMotionConfig(
 }
 
 /**
+ * Normalized Android thermal pressure tier (PowerManager API 29+, NOMINAL on API 26-28).
+ * Used to proactively shed GPU blur and decorative ambient loops before OS thermal throttling
+ * drops frame rate or stutters audio playback.
+ */
+enum class ThermalThrottleTier {
+    NOMINAL,
+    MODERATE,
+    SEVERE;
+
+    companion object {
+        /**
+         * Maps Android PowerManager.THERMAL_STATUS_* integer constants safely without requiring
+         * API 29 runtime symbols on API 26-28 devices.
+         * (0=NONE, 1=LIGHT, 2=MODERATE, 3=SEVERE, 4=CRITICAL, 5=EMERGENCY, 6=SHUTDOWN)
+         */
+        fun fromAndroidThermalStatus(status: Int): ThermalThrottleTier = when {
+            status >= 3 -> SEVERE
+            status == 2 -> MODERATE
+            else -> NOMINAL
+        }
+    }
+}
+
+/**
  * Resolved runtime motion parameters honoring app preferences, Android system
- * ANIMATOR_DURATION_SCALE, Battery Saver, low-RAM devices, and accessibility settings.
+ * ANIMATOR_DURATION_SCALE, Battery Saver, low-RAM devices, thermal status, display refresh rate,
+ * and accessibility settings.
  */
 @Immutable
 data class EffectiveMotionState(
@@ -202,7 +227,11 @@ data class EffectiveMotionState(
     val parallaxAndScaleEnabled: Boolean,
     val animatedAlbumColorsEnabled: Boolean,
     val swipeThresholdDp: Int,
-    val velocityThresholdDpPerSec: Float
+    val velocityThresholdDpPerSec: Float,
+    val thermalTier: ThermalThrottleTier = ThermalThrottleTier.NOMINAL,
+    val displayRefreshRateHz: Float = 60f,
+    val targetFrameBudgetMs: Float = 1000f / 60f,
+    val allowRealTimeBlur: Boolean = true
 ) {
     /**
      * Resolves a duration in milliseconds honoring the active motion level & system animator scale.
@@ -232,17 +261,22 @@ fun resolveEffectiveMotionState(
     systemAnimatorScale: Float = 1f,
     isPowerSaveMode: Boolean = false,
     isLowRamDevice: Boolean = false,
-    isTouchExplorationEnabled: Boolean = false
+    isTouchExplorationEnabled: Boolean = false,
+    thermalTier: ThermalThrottleTier = ThermalThrottleTier.NOMINAL,
+    displayRefreshRateHz: Float = 60f,
+    supportsRenderEffectBlur: Boolean = true
 ): EffectiveMotionState {
     val sanitizedSystemScale = systemAnimatorScale.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 1f
+    val sanitizedRefreshHz = displayRefreshRateHz.takeIf { it.isFinite() }?.coerceIn(30f, 240f) ?: 60f
+    val targetFrameBudgetMs = 1000f / sanitizedRefreshHz
     val systemAnimatorsOff = sanitizedSystemScale <= 0.01f
 
-    // Downgrade effective level automatically under system Reduce Motion, Battery Saver, Low-RAM, or Intensity.OFF
+    // Downgrade effective level automatically under system Reduce Motion, Battery Saver, Low-RAM, Thermal Pressure, or Intensity.OFF
     val effectiveLevel = when {
-        systemAnimatorsOff || config.intensity == MotionIntensity.OFF -> MotionEffectsLevel.MINIMAL_MOTION
+        systemAnimatorsOff || config.intensity == MotionIntensity.OFF || thermalTier == ThermalThrottleTier.SEVERE -> MotionEffectsLevel.MINIMAL_MOTION
         config.motionEffectsLevel == MotionEffectsLevel.MINIMAL_MOTION -> MotionEffectsLevel.MINIMAL_MOTION
         config.motionEffectsLevel == MotionEffectsLevel.REDUCED_MOTION -> MotionEffectsLevel.REDUCED_MOTION
-        isPowerSaveMode || isLowRamDevice || isTouchExplorationEnabled -> MotionEffectsLevel.REDUCED_MOTION
+        isPowerSaveMode || isLowRamDevice || isTouchExplorationEnabled || thermalTier == ThermalThrottleTier.MODERATE -> MotionEffectsLevel.REDUCED_MOTION
         else -> MotionEffectsLevel.FULL_MOTION
     }
 
@@ -254,13 +288,20 @@ fun resolveEffectiveMotionState(
 
     val allowLargeScaleMovement = animationsEnabled &&
         effectiveLevel == MotionEffectsLevel.FULL_MOTION &&
-        !isPowerSaveMode
+        !isPowerSaveMode &&
+        thermalTier == ThermalThrottleTier.NOMINAL
 
     val decorativeMotionEnabled = allowLargeScaleMovement && !isLowRamDevice
 
     val ambientEffectsEnabled = !systemAnimatorsOff &&
         effectiveLevel != MotionEffectsLevel.MINIMAL_MOTION &&
         config.intensity != MotionIntensity.OFF
+
+    val allowRealTimeBlur = supportsRenderEffectBlur &&
+        !isLowRamDevice &&
+        !isPowerSaveMode &&
+        thermalTier == ThermalThrottleTier.NOMINAL &&
+        ambientEffectsEnabled
 
     val rawDurationScale = config.intensity.durationMultiplier *
         effectiveLevel.durationScale *
@@ -305,8 +346,15 @@ fun resolveEffectiveMotionState(
         parallaxAndScaleEnabled = allowLargeScaleMovement &&
             !isLowRamDevice &&
             config.parallaxEffectsEnabled,
-        animatedAlbumColorsEnabled = animationsEnabled && config.animatedAlbumColorsEnabled && !isPowerSaveMode,
+        animatedAlbumColorsEnabled = animationsEnabled &&
+            config.animatedAlbumColorsEnabled &&
+            !isPowerSaveMode &&
+            thermalTier == ThermalThrottleTier.NOMINAL,
         swipeThresholdDp = config.gestureSensitivity.thresholdDp,
-        velocityThresholdDpPerSec = config.gestureSensitivity.velocityThresholdDpPerSec
+        velocityThresholdDpPerSec = config.gestureSensitivity.velocityThresholdDpPerSec,
+        thermalTier = thermalTier,
+        displayRefreshRateHz = sanitizedRefreshHz,
+        targetFrameBudgetMs = targetFrameBudgetMs,
+        allowRealTimeBlur = allowRealTimeBlur
     )
 }

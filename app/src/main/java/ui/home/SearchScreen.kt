@@ -39,7 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,46 +96,46 @@ fun SearchScreen(
     onSearchOnline: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val homeMusicMode by viewModel.homeMusicMode.collectAsState()
-    val allSongs by viewModel.allSongs.collectAsState()
-    val albums by viewModel.albums.collectAsState()
-    val artists by viewModel.artists.collectAsState()
-    val genres by viewModel.genres.collectAsState()
-    val folders by viewModel.folders.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val recentSearches by viewModel.recentSearches.collectAsState()
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackStatusSummary.collectAsState()
+    val homeMusicMode by viewModel.homeMusicMode.collectAsStateWithLifecycle()
+    val allSongs by viewModel.allSongs.collectAsStateWithLifecycle()
+    val albums by viewModel.albums.collectAsStateWithLifecycle()
+    val artists by viewModel.artists.collectAsStateWithLifecycle()
+    val genres by viewModel.genres.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
 
-    val onlineProviders by viewModel.onlineProviders.collectAsState()
-    val selectedOnlineProvider by viewModel.selectedOnlineProvider.collectAsState()
-    val selectedOnlineFilter by viewModel.selectedOnlineFilter.collectAsState()
-    val onlineQuery by viewModel.onlineSearchQuery.collectAsState()
-    val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsState()
-    val onlineSearchState by viewModel.onlineSearchState.collectAsState()
-    val onlineSearchHistory by viewModel.onlineSearchHistory.collectAsState()
-    val isNetworkOnline by viewModel.isNetworkOnline.collectAsState()
-    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsState()
-    val onlineQualityPreference by viewModel.onlineQualityPreference.collectAsState()
-    val currentResolvedStream by viewModel.currentResolvedStream.collectAsState()
-    val savedOnlineTracks by viewModel.onlineSavedTracks.collectAsState()
-    val allOnlineTracks by viewModel.allOnlineTracks.collectAsState()
-    val onlineCollectionState by viewModel.onlineCollectionState.collectAsState()
-    val downloadedSourceKeys by viewModel.downloadedSourceKeys.collectAsState()
-    val onlinePlaylists by viewModel.onlinePlaylists.collectAsState()
-    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsState()
-    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsState()
-    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsState()
+    val onlineProviders by viewModel.onlineProviders.collectAsStateWithLifecycle()
+    val selectedOnlineProvider by viewModel.selectedOnlineProvider.collectAsStateWithLifecycle()
+    val selectedOnlineFilter by viewModel.selectedOnlineFilter.collectAsStateWithLifecycle()
+    val onlineQuery by viewModel.onlineSearchQuery.collectAsStateWithLifecycle()
+    val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
+    val onlineSearchState by viewModel.onlineSearchState.collectAsStateWithLifecycle()
+    val onlineSearchHistory by viewModel.onlineSearchHistory.collectAsStateWithLifecycle()
+    val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
+    val isMeteredNetwork by viewModel.isMeteredNetwork.collectAsStateWithLifecycle()
+    val onlineQualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
+    val currentResolvedStream by viewModel.currentResolvedStream.collectAsStateWithLifecycle()
+    val savedOnlineTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
+    val allOnlineTracks by viewModel.allOnlineTracks.collectAsStateWithLifecycle()
+    val onlineCollectionState by viewModel.onlineCollectionState.collectAsStateWithLifecycle()
+    val downloadedSourceKeys by viewModel.downloadedSourceKeys.collectAsStateWithLifecycle()
+    val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsStateWithLifecycle()
+    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsStateWithLifecycle()
+    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsStateWithLifecycle()
 
     val videoController = viewModel.videoController
-    val videoSearchFilter by videoController.searchFilter.collectAsState()
-    val videoSearchSuggestions by videoController.searchSuggestions.collectAsState()
-    val videoSearchState by videoController.searchState.collectAsState()
-    val videoSearchHistory by videoController.videoSearchHistory.collectAsState()
-    val videoPlayerState by videoController.playerState.collectAsState()
-    val watchLaterVideos by videoController.watchLaterVideos.collectAsState()
-    val savedVideos by videoController.savedVideos.collectAsState()
-    val videoPlaylists by videoController.videoPlaylists.collectAsState()
+    val videoSearchFilter by videoController.searchFilter.collectAsStateWithLifecycle()
+    val videoSearchSuggestions by videoController.searchSuggestions.collectAsStateWithLifecycle()
+    val videoSearchState by videoController.searchState.collectAsStateWithLifecycle()
+    val videoSearchHistory by videoController.videoSearchHistory.collectAsStateWithLifecycle()
+    val videoChromeState by videoController.playerChromeState.collectAsStateWithLifecycle()
+    val watchLaterVideos by videoController.watchLaterVideos.collectAsStateWithLifecycle()
+    val savedVideos by videoController.savedVideos.collectAsStateWithLifecycle()
+    val videoPlaylists by videoController.videoPlaylists.collectAsStateWithLifecycle()
     val watchLaterIds = remember(watchLaterVideos) { watchLaterVideos.map { it.videoId }.toSet() }
     val savedVideoIds = remember(savedVideos) { savedVideos.map { it.videoId }.toSet() }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -251,14 +251,18 @@ fun SearchScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
             .testTag("search_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.SEARCH,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
+                .statusBarsPadding()
         ) {
             // Editorial Title Row + Quality/Settings controls
             Row(
@@ -509,7 +513,9 @@ fun SearchScreen(
                 }
             }
 
+            val searchListState = androidx.compose.foundation.lazy.rememberLazyListState()
             LazyColumn(
+                state = searchListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("search_results_list"),
@@ -520,7 +526,7 @@ fun SearchScreen(
                         searchState = videoSearchState,
                         searchHistory = videoSearchHistory,
                         query = query,
-                        activeVideoId = videoPlayerState.activeVideo?.videoId,
+                        activeVideoId = videoChromeState.activeVideoId,
                         colors = colors,
                         onExecuteSearch = { term -> executeSearchForCurrentScope(term, false) },
                         onRemoveHistory = { videoController.removeSearchHistory(it) },

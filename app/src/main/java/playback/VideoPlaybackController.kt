@@ -104,6 +104,9 @@ class VideoPlaybackController(
     private val perStreamHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
     @Volatile
+    private var activeStreamHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
     private var hasReachedReadyForCurrentVideo: Boolean = false
 
     @Volatile
@@ -199,8 +202,8 @@ class VideoPlaybackController(
                 }
 
                 override fun open(dataSpec: DataSpec): Long {
-                    val custom = perStreamHeaders[dataSpec.uri.toString()]
-                    val finalSpec = if (!custom.isNullOrEmpty()) {
+                    val custom = perStreamHeaders[dataSpec.uri.toString()] ?: activeStreamHeaders
+                    val finalSpec = if (custom.isNotEmpty()) {
                         dataSpec.withAdditionalHeaders(custom)
                     } else {
                         dataSpec
@@ -590,11 +593,21 @@ class VideoPlaybackController(
                 chosenVideo != null && chosenVideo.isVideoOnly && audioStream != null -> {
                     registerHeaders(chosenVideo.url, chosenVideo.headers)
                     registerHeaders(audioStream.url, audioStream.headers)
-                    val videoKey = if (cacheManager.isCachePermitted(chosenVideo.url, isLive = isLiveStream)) {
+                    activeStreamHeaders = perStreamHeaders[chosenVideo.url] ?: emptyMap()
+                    val videoAdaptiveMime = OnlineMediaItemHelper.resolveMedia3MimeType(
+                        url = chosenVideo.url,
+                        deliveryType = chosenVideo.deliveryType,
+                        mimeType = chosenVideo.mimeType
+                    )
+                    val audioAdaptiveMime = OnlineMediaItemHelper.resolveMedia3MimeType(
+                        url = audioStream.url,
+                        mimeType = audioStream.mimeType
+                    )
+                    val videoKey = if (videoAdaptiveMime == null && cacheManager.isCachePermitted(chosenVideo.url, isLive = isLiveStream)) {
                         cacheManager.buildVideoCacheKey(details.video.videoId, "v_${chosenVideo.id}", isShort)
                             .also { activeKeys.add(it) }
                     } else null
-                    val audioKey = if (cacheManager.isCachePermitted(audioStream.url, isLive = isLiveStream)) {
+                    val audioKey = if (audioAdaptiveMime == null && cacheManager.isCachePermitted(audioStream.url, isLive = isLiveStream)) {
                         cacheManager.buildVideoCacheKey(details.video.videoId, "a_${audioStream.id}", isShort)
                             .also { activeKeys.add(it) }
                     } else null
@@ -602,11 +615,17 @@ class VideoPlaybackController(
                         .setMediaId(details.video.videoId)
                         .setUri(chosenVideo.url)
                         .setSubtitleConfigurations(subtitleConfigs)
-                        .apply { if (videoKey != null) setCustomCacheKey(videoKey) }
+                        .apply {
+                            if (videoAdaptiveMime != null) setMimeType(videoAdaptiveMime)
+                            if (videoKey != null) setCustomCacheKey(videoKey)
+                        }
                         .build()
                     val audioItem = MediaItem.Builder()
                         .setUri(audioStream.url)
-                        .apply { if (audioKey != null) setCustomCacheKey(audioKey) }
+                        .apply {
+                            if (audioAdaptiveMime != null) setMimeType(audioAdaptiveMime)
+                            if (audioKey != null) setCustomCacheKey(audioKey)
+                        }
                         .build()
                     val videoSource = mediaSourceFactory.createMediaSource(videoItem)
                     val audioSource = mediaSourceFactory.createMediaSource(audioItem)
@@ -614,7 +633,13 @@ class VideoPlaybackController(
                 }
                 chosenVideo != null -> {
                     registerHeaders(chosenVideo.url, chosenVideo.headers)
-                    val videoKey = if (cacheManager.isCachePermitted(chosenVideo.url, isLive = isLiveStream)) {
+                    activeStreamHeaders = perStreamHeaders[chosenVideo.url] ?: emptyMap()
+                    val videoAdaptiveMime = OnlineMediaItemHelper.resolveMedia3MimeType(
+                        url = chosenVideo.url,
+                        deliveryType = chosenVideo.deliveryType,
+                        mimeType = chosenVideo.mimeType
+                    )
+                    val videoKey = if (videoAdaptiveMime == null && cacheManager.isCachePermitted(chosenVideo.url, isLive = isLiveStream)) {
                         cacheManager.buildVideoCacheKey(details.video.videoId, "m_${chosenVideo.id}", isShort)
                             .also { activeKeys.add(it) }
                     } else null
@@ -622,7 +647,10 @@ class VideoPlaybackController(
                         .setMediaId(details.video.videoId)
                         .setUri(chosenVideo.url)
                         .setSubtitleConfigurations(subtitleConfigs)
-                        .apply { if (videoKey != null) setCustomCacheKey(videoKey) }
+                        .apply {
+                            if (videoAdaptiveMime != null) setMimeType(videoAdaptiveMime)
+                            if (videoKey != null) setCustomCacheKey(videoKey)
+                        }
                         .build()
                     player.setMediaSource(mediaSourceFactory.createMediaSource(videoItem), startPositionMs.coerceAtLeast(0L))
                 }
@@ -670,6 +698,7 @@ class VideoPlaybackController(
         isShort: Boolean,
         isLive: Boolean = false
     ) {
+        if (OnlineMediaItemHelper.isAdaptiveManifestStream(streamUrl)) return
         if (!cacheManager.isCachePermitted(streamUrl, isLive = isLive)) return
         registerHeaders(streamUrl, headers)
         val cacheKey = cacheManager.buildVideoCacheKey(videoId, streamTag, isShort)

@@ -25,6 +25,36 @@ data class SystemPipParamsSnapshot(
 }
 
 /**
+ * Low-frequency structural chrome summary for Online Video playback.
+ * Observed by app root and browsing tabs so high-frequency video state updates
+ * (subtitle cues, buffering toggles, bandwidth estimates, comments, related items)
+ * never trigger unnecessary recompositions outside active video player surfaces.
+ */
+@Immutable
+data class VideoChromeSummary(
+    val hasActiveVideo: Boolean = false,
+    val isPlayerExpanded: Boolean = false,
+    val isFullScreenLandscape: Boolean = false,
+    val shouldRenderSystemPipOnly: Boolean = false,
+    val activeVideoId: String? = null,
+    val supportsNotificationApi: Boolean = false
+) {
+    val isVideoMiniPlayerVisible: Boolean
+        get() = hasActiveVideo && !isPlayerExpanded
+
+    companion object {
+        fun from(state: VideoPlayerUiState): VideoChromeSummary = VideoChromeSummary(
+            hasActiveVideo = state.hasActiveVideo,
+            isPlayerExpanded = state.isPlayerExpanded,
+            isFullScreenLandscape = state.isFullScreenLandscape,
+            shouldRenderSystemPipOnly = SystemPipPolicy.shouldRenderVideoOnlyPipUi(state),
+            activeVideoId = state.activeVideo?.videoId,
+            supportsNotificationApi = state.supportsNotificationApi
+        )
+    }
+}
+
+/**
  * Pure policy and aspect-ratio calculator for Android System Picture-in-Picture (API 26+).
  * Ensures PiP is only entered for valid active videos (never music-only mode), renders ONLY
  * the video surface while in system PiP, and respects Android's strict aspect ratio bounds.

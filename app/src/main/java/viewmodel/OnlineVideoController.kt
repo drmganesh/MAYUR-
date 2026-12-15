@@ -33,6 +33,7 @@ import domain.video.VideoAccountActionResult
 import domain.video.VideoAspectRatioMode
 import domain.video.VideoAudioOption
 import domain.video.VideoChannelUiState
+import domain.video.VideoChromeSummary
 import domain.video.VideoHomeSectionType
 import domain.video.VideoNotificationItem
 import domain.video.VideoPlaybackProgress
@@ -52,6 +53,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -220,6 +222,21 @@ class OnlineVideoController(
         )
     )
     val playerState: StateFlow<VideoPlayerUiState> = _playerState.asStateFlow()
+
+    /**
+     * Low-frequency structural chrome summary derived from [playerState].
+     * App root and browsing screens (Home, Library, Search) collect this instead of full
+     * [playerState] so subtitle cues, bandwidth updates, buffering changes, comments, and
+     * chapter/stream refreshes never trigger full-app recompositions.
+     */
+    val playerChromeState: StateFlow<VideoChromeSummary> = _playerState
+        .map { state -> VideoChromeSummary.from(state) }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = VideoChromeSummary.from(_playerState.value)
+        )
 
     /**
      * High-frequency playback progress stream separated from [playerState] so 500ms position

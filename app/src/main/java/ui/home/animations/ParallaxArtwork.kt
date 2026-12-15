@@ -1,27 +1,32 @@
 package ui.home.animations
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
  * Provides subtle touch-responsive depth parallax without registering hardware sensors
  * or interfering with LazyColumn / LazyRow scrolling or clickable modifiers.
+ *
+ * Uses a single on-demand [Animatable] read strictly in `graphicsLayer` so untouched cards
+ * incur zero idle animation coroutines or recompositions during fast scrolling.
  */
 @Composable
 fun ParallaxArtwork(
@@ -47,30 +52,29 @@ fun ParallaxArtwork(
         return
     }
 
-    var targetNormX by remember { mutableFloatStateOf(0f) }
-    var targetNormY by remember { mutableFloatStateOf(0f) }
-
-    // Keep as State<Float> and read strictly inside graphicsLayer so child music cards
-    // never recompose during touch or scroll gestures.
-    val animXState = animateFloatAsState(
-        targetValue = targetNormX,
-        animationSpec = spring(
+    val scope = rememberCoroutineScope()
+    val parallaxOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val springSpec = remember {
+        spring<Offset>(
             dampingRatio = Spring.DampingRatioLowBouncy,
             stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "parallax_x"
-    )
-    val animYState = animateFloatAsState(
-        targetValue = targetNormY,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "parallax_y"
-    )
+        )
+    }
 
     val pointerModifier = Modifier.pointerInput(Unit) {
         val slopPx = viewConfiguration.touchSlop
+        var animJob: Job? = null
+        var lastTarget = Offset.Zero
+
+        fun animateToTarget(target: Offset) {
+            if (abs(lastTarget.x - target.x) <= 0.03f && abs(lastTarget.y - target.y) <= 0.03f) return
+            lastTarget = target
+            animJob?.cancel()
+            animJob = scope.launch {
+                parallaxOffset.animateTo(target, springSpec)
+            }
+        }
+
         awaitPointerEventScope {
             var downX = 0f
             var downY = 0f
@@ -93,21 +97,20 @@ fun ParallaxArtwork(
                         abs(active.position.y - downY) > slopPx
                     if (moved || active.isConsumed) {
                         cancelledByScroll = true
-                        if (targetNormX != 0f) targetNormX = 0f
-                        if (targetNormY != 0f) targetNormY = 0f
+                        animateToTarget(Offset.Zero)
                     } else if (!cancelledByScroll) {
                         val width = size.width.toFloat().coerceAtLeast(1f)
                         val height = size.height.toFloat().coerceAtLeast(1f)
                         val nx = (((active.position.x / width) - 0.5f) * 2f).coerceIn(-1f, 1f)
                         val ny = (((active.position.y / height) - 0.5f) * 2f).coerceIn(-1f, 1f)
-                        if (abs(targetNormX - nx) > 0.03f) targetNormX = nx
-                        if (abs(targetNormY - ny) > 0.03f) targetNormY = ny
+                        animateToTarget(Offset(nx, ny))
                     }
                 } else {
-                    trackingPress = false
-                    cancelledByScroll = false
-                    if (targetNormX != 0f) targetNormX = 0f
-                    if (targetNormY != 0f) targetNormY = 0f
+                    if (trackingPress) {
+                        trackingPress = false
+                        cancelledByScroll = false
+                        animateToTarget(Offset.Zero)
+                    }
                 }
             }
         }
@@ -117,8 +120,9 @@ fun ParallaxArtwork(
         modifier = modifier
             .then(pointerModifier)
             .graphicsLayer {
-                val ax = animXState.value
-                val ay = animYState.value
+                val value = parallaxOffset.value
+                val ax = value.x
+                val ay = value.y
                 if (ax != 0f || ay != 0f) {
                     translationX = ax * maxOffsetPx
                     translationY = ay * maxOffsetPx

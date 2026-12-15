@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -88,7 +89,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -197,60 +198,60 @@ fun LibraryScreen(
     val motionState = LocalEffectiveMotionState.current
 
     // Persisted Library Section Mode (Offline Library vs Online Library)
-    val librarySectionMode by viewModel.librarySectionMode.collectAsState()
+    val librarySectionMode by viewModel.librarySectionMode.collectAsStateWithLifecycle()
 
     // Offline Library state
-    val allLibrarySongs by viewModel.allSongs.collectAsState()
-    val downloadedTracks by viewModel.downloadedTracks.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-    val downloadSortOption by viewModel.downloadSortOption.collectAsState()
-    val downloadStorageSummary by viewModel.downloadStorageSummary.collectAsState()
-    val activeDownloadTasksCount by viewModel.activeDownloadTasksCount.collectAsState()
-    val filteredSongs by viewModel.filteredSongs.collectAsState()
-    val albums by viewModel.albums.collectAsState()
-    val artists by viewModel.artists.collectAsState()
-    val genres by viewModel.genres.collectAsState()
-    val folders by viewModel.folders.collectAsState()
-    val recentlyPlayedLocal by viewModel.recentlyPlayedSongs.collectAsState()
-    val recentlyAdded by viewModel.recentlyAddedSongs.collectAsState()
-    val mostPlayed by viewModel.mostPlayedSongs.collectAsState()
-    val favorites by viewModel.favoriteSongs.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val playlistSongsMap by viewModel.playlistSongsMap.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val sortOption by viewModel.sortOption.collectAsState()
+    val allLibrarySongs by viewModel.allSongs.collectAsStateWithLifecycle()
+    val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
+    val downloadedSongs by viewModel.downloadedSongs.collectAsStateWithLifecycle()
+    val downloadSortOption by viewModel.downloadSortOption.collectAsStateWithLifecycle()
+    val downloadStorageSummary by viewModel.downloadStorageSummary.collectAsStateWithLifecycle()
+    val activeDownloadTasksCount by viewModel.activeDownloadTasksCount.collectAsStateWithLifecycle()
+    val filteredSongs by viewModel.filteredSongs.collectAsStateWithLifecycle()
+    val albums by viewModel.albums.collectAsStateWithLifecycle()
+    val artists by viewModel.artists.collectAsStateWithLifecycle()
+    val genres by viewModel.genres.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val recentlyPlayedLocal by viewModel.recentlyPlayedSongs.collectAsStateWithLifecycle()
+    val recentlyAdded by viewModel.recentlyAddedSongs.collectAsStateWithLifecycle()
+    val mostPlayed by viewModel.mostPlayedSongs.collectAsStateWithLifecycle()
+    val favorites by viewModel.favoriteSongs.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistSongsMap by viewModel.playlistSongsMap.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
 
     // Online Library state
-    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsState()
-    val onlineFavoriteTracks by viewModel.onlineFavoriteTracks.collectAsState()
-    val recentlyPlayedOnlineTracks by viewModel.recentlyPlayedOnlineTracks.collectAsState()
-    val onlineListeningHistory by viewModel.onlineListeningHistory.collectAsState()
-    val savedOnlineAlbums by viewModel.savedOnlineAlbums.collectAsState()
-    val followedOnlineArtists by viewModel.followedOnlineArtists.collectAsState()
-    val onlinePlaylists by viewModel.onlinePlaylists.collectAsState()
-    val onlineLibrarySearchQuery by viewModel.onlineLibrarySearchQuery.collectAsState()
-    val onlineLibrarySortOption by viewModel.onlineLibrarySortOption.collectAsState()
-    val onlineLibraryProviderFilter by viewModel.onlineLibraryProviderFilter.collectAsState()
-    val onlineProviders by viewModel.onlineProviders.collectAsState()
-    val onlineCollectionState by viewModel.onlineCollectionState.collectAsState()
-    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsState()
-    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsState()
-    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsState()
+    val onlineSavedTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
+    val onlineFavoriteTracks by viewModel.onlineFavoriteTracks.collectAsStateWithLifecycle()
+    val recentlyPlayedOnlineTracks by viewModel.recentlyPlayedOnlineTracks.collectAsStateWithLifecycle()
+    val onlineListeningHistory by viewModel.onlineListeningHistory.collectAsStateWithLifecycle()
+    val savedOnlineAlbums by viewModel.savedOnlineAlbums.collectAsStateWithLifecycle()
+    val followedOnlineArtists by viewModel.followedOnlineArtists.collectAsStateWithLifecycle()
+    val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+    val onlineLibrarySearchQuery by viewModel.onlineLibrarySearchQuery.collectAsStateWithLifecycle()
+    val onlineLibrarySortOption by viewModel.onlineLibrarySortOption.collectAsStateWithLifecycle()
+    val onlineLibraryProviderFilter by viewModel.onlineLibraryProviderFilter.collectAsStateWithLifecycle()
+    val onlineProviders by viewModel.onlineProviders.collectAsStateWithLifecycle()
+    val onlineCollectionState by viewModel.onlineCollectionState.collectAsStateWithLifecycle()
+    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsStateWithLifecycle()
+    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsStateWithLifecycle()
+    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsStateWithLifecycle()
 
     // Online Video Library state
-    val likedVideos by viewModel.videoController.likedVideos.collectAsState()
-    val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsState()
-    val videoHistory by viewModel.videoController.videoHistory.collectAsState()
-    val savedVideos by viewModel.videoController.savedVideos.collectAsState()
-    val subscribedVideoChannels by viewModel.videoController.subscribedChannels.collectAsState()
-    val videoPlaylists by viewModel.videoController.videoPlaylists.collectAsState()
-    val videoPlayerState by viewModel.videoController.playerState.collectAsState()
+    val likedVideos by viewModel.videoController.likedVideos.collectAsStateWithLifecycle()
+    val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
+    val videoHistory by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
+    val savedVideos by viewModel.videoController.savedVideos.collectAsStateWithLifecycle()
+    val subscribedVideoChannels by viewModel.videoController.subscribedChannels.collectAsStateWithLifecycle()
+    val videoPlaylists by viewModel.videoController.videoPlaylists.collectAsStateWithLifecycle()
+    val videoChromeState by viewModel.videoController.playerChromeState.collectAsStateWithLifecycle()
     val watchLaterVideoIds = remember(watchLaterVideos) { watchLaterVideos.map { it.videoId }.toSet() }
     val savedVideoIds = remember(savedVideos) { savedVideos.map { it.videoId }.toSet() }
 
     // Shared single-engine playback state
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackStatusSummary.collectAsState()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
 
     var selectedCategory by remember { mutableStateOf(OfflineLibraryCategory.ALL_SONGS) }
     LaunchedEffect(openDownloadsTrigger) {
@@ -310,7 +311,7 @@ fun LibraryScreen(
 
     // Online Library modal / dialog states
     val scope = rememberCoroutineScope()
-    val pendingOpenOnlinePlaylistId by viewModel.pendingOpenOnlinePlaylistId.collectAsState()
+    val pendingOpenOnlinePlaylistId by viewModel.pendingOpenOnlinePlaylistId.collectAsStateWithLifecycle()
     var showOnlineSortSheet by remember { mutableStateOf(false) }
     var showCreateOnlinePlaylistDialog by remember { mutableStateOf(false) }
     var activeOnlinePlaylistId by remember { mutableStateOf<Long?>(null) }
@@ -511,18 +512,37 @@ fun LibraryScreen(
         emptyList()
     }
 
+    val activeLibraryBackdropScreenId = remember(librarySectionMode, selectedCategory) {
+        when {
+            librarySectionMode == LibrarySectionMode.OFFLINE &&
+                (selectedCategory == OfflineLibraryCategory.ALBUMS || selectedCategory == OfflineLibraryCategory.ARTISTS) ->
+                domain.backdrop.BackdropScreenId.ARTISTS_ALBUMS
+            librarySectionMode == LibrarySectionMode.OFFLINE &&
+                selectedCategory == OfflineLibraryCategory.PLAYLISTS ->
+                domain.backdrop.BackdropScreenId.PLAYLISTS
+            librarySectionMode == LibrarySectionMode.OFFLINE ->
+                domain.backdrop.BackdropScreenId.OFFLINE_LIBRARY
+            else ->
+                domain.backdrop.BackdropScreenId.LIBRARY
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
             .testTag("library_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = activeLibraryBackdropScreenId,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .statusBarsPadding()
         ) {
             // Editorial Library Top Header
             Row(
@@ -570,6 +590,15 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val openBackdropStudio = ui.backdrop.LocalBackdropStudioLauncher.current
+                    HeaderCircleAction(
+                        icon = Icons.Rounded.Palette,
+                        contentDescription = "Customize Backdrop",
+                        isActive = false,
+                        colors = colors,
+                        testTag = "library_customize_backdrop_button",
+                        onClick = { openBackdropStudio(activeLibraryBackdropScreenId) }
+                    )
                     if (librarySectionMode == LibrarySectionMode.OFFLINE) {
                         HeaderCircleAction(
                             icon = if (isMultiSelectMode) Icons.Rounded.Close else Icons.Rounded.Checklist,
@@ -778,7 +807,7 @@ fun LibraryScreen(
                             savedVideos = savedVideos,
                             subscribedChannels = subscribedVideoChannels,
                             videoPlaylists = videoPlaylists,
-                            activeVideoId = videoPlayerState.activeVideo?.videoId,
+                            activeVideoId = videoChromeState.activeVideoId,
                             colors = colors,
                             onPlayVideo = { video, pool ->
                                 viewModel.videoController.playVideo(video, pool, expandPlayer = true)
@@ -1046,7 +1075,7 @@ fun LibraryScreen(
                                 )
 
                                 OfflineLibraryCategory.DOWNLOADS -> {
-                                    val downloadedVideos by viewModel.downloadedVideos.collectAsState()
+                                    val downloadedVideos by viewModel.downloadedVideos.collectAsStateWithLifecycle()
                                     val playableDownloadSongs = displayedDownloadItems.filter { !it.isMissingFile }.map { it.song }
                                     LibraryDownloadsSection(
                                         items = displayedDownloadItems,

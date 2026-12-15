@@ -127,6 +127,11 @@ fun UserProfileSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("user_profile_sheet")
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ui.backdrop.DynamicBackdropLayer(
+                screenId = domain.backdrop.BackdropScreenId.PROFILE,
+                modifier = Modifier.matchParentSize()
+            )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -836,6 +841,7 @@ fun UserProfileSheet(
                     )
                 }
             }
+        }
         }
     }
 }

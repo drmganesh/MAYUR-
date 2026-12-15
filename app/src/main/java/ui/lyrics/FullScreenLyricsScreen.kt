@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -151,16 +152,16 @@ fun FullScreenLyricsScreen(
     onRequestImportLrc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val song by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackInfo.collectAsState()
-    val lyricsPositionMs by viewModel.lyricsPositionMs.collectAsState()
-    val loadState by viewModel.lyricsLoadState.collectAsState()
-    val appearance by viewModel.lyricsAppearance.collectAsState()
-    val timingState by viewModel.lyricsTimingState.collectAsState()
-    val availableSources by viewModel.lyricsAvailableSources.collectAsState()
-    val searchResults by viewModel.lyricsSearchResults.collectAsState()
-    val isSearching by viewModel.isSearchingLyrics.collectAsState()
-    val feedbackMessage by viewModel.lyricsFeedbackMessage.collectAsState()
+    val song by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackInfo.collectAsStateWithLifecycle()
+    val lyricsPositionMs by viewModel.lyricsPositionMs.collectAsStateWithLifecycle()
+    val loadState by viewModel.lyricsLoadState.collectAsStateWithLifecycle()
+    val appearance by viewModel.lyricsAppearance.collectAsStateWithLifecycle()
+    val timingState by viewModel.lyricsTimingState.collectAsStateWithLifecycle()
+    val availableSources by viewModel.lyricsAvailableSources.collectAsStateWithLifecycle()
+    val searchResults by viewModel.lyricsSearchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
+    val feedbackMessage by viewModel.lyricsFeedbackMessage.collectAsStateWithLifecycle()
 
     val colors = LocalEditorialColors.current
     val palette = LocalDynamicColorPalette.current
@@ -386,12 +387,15 @@ fun FullScreenLyricsContent(
             .background(stageBaseColor)
             .testTag("full_screen_lyrics_screen")
     ) {
-        // 1. Immersive Blurred Album-Art Background (API 31+ RenderEffect blur gated for Low-RAM/Battery Saver)
-        val allowFullScreenBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            appearance.backgroundBlurDp > 0.5f &&
-            !motionState.isLowRamDevice &&
-            !motionState.isPowerSaveMode &&
-            motionState.ambientEffectsEnabled
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.LYRICS,
+            isDarkThemeOverride = isDarkStage,
+            modifier = Modifier.fillMaxSize()
+        )
+        // 1. Immersive Blurred Album-Art Background (API 31+ RenderEffect blur gated for Low-RAM, Battery Saver, and Thermal status)
+        val allowFullScreenBlur = motionState.allowRealTimeBlur &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            appearance.backgroundBlurDp > 0.5f
         if (!appearance.amoledDarkBackground) {
             if (song != null) {
                 val blurModifier = if (allowFullScreenBlur) {

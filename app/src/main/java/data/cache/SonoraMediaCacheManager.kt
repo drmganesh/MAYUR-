@@ -340,6 +340,30 @@ class SonoraMediaCacheManager internal constructor(
         musicEvictor?.setProtectedKeys(if (cacheKey.isNullOrBlank()) emptySet() else setOf(cacheKey))
     }
 
+    /**
+     * Evicts a single music cache entry (e.g. if a cached response turned out to be corrupted,
+     * truncated, or an upstream HTML error page rather than valid audio).
+     */
+    fun evictMusicCacheKey(cacheKey: String?) {
+        val key = cacheKey?.trim().orEmpty()
+        if (key.isEmpty()) return
+        scope.launch {
+            evictMusicCacheKeySync(key)
+        }
+    }
+
+    internal suspend fun evictMusicCacheKeySync(cacheKey: String?) = withContext(Dispatchers.IO) {
+        val key = cacheKey?.trim().orEmpty()
+        if (key.isEmpty()) return@withContext
+        activePreloadJobs.remove(key)?.cancel()
+        val openedCache = synchronized(cacheLock) { musicSimpleCache }
+        val targetCache = openedCache ?: runCatching { getMusicCache() }.getOrNull()
+        if (targetCache != null) {
+            runCatching { targetCache.removeResource(key) }
+            refreshStorageSnapshotInternal()
+        }
+    }
+
     fun setActiveVideoCacheKeys(cacheKeys: Set<String>) {
         val cleaned = cacheKeys.filter { it.isNotBlank() }.toSet()
         activeVideoCacheKeys = cleaned

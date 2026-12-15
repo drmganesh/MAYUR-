@@ -284,6 +284,8 @@ fun SettingsScreen(
         }
     }
     var showDynamicThemeSettings by remember { mutableStateOf(false) }
+    var showDynamicBackdropSettings by remember { mutableStateOf(false) }
+    val dynamicBackdropSettings by viewModel.dynamicBackdropSettings.collectAsState()
     var showInternalFolderManagement by remember { mutableStateOf(false) }
     var showInternalDownloadManager by remember { mutableStateOf(false) }
     var showCacheManagement by remember { mutableStateOf(false) }
@@ -310,14 +312,18 @@ fun SettingsScreen(
             modifier = modifier
                 .fillMaxSize()
                 .background(colors.backgroundBrush)
-                .statusBarsPadding()
                 .testTag("settings_screen"),
             contentAlignment = Alignment.TopCenter
         ) {
+            ui.backdrop.DynamicBackdropLayer(
+                screenId = domain.backdrop.BackdropScreenId.SETTINGS,
+                modifier = Modifier.fillMaxSize()
+            )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .statusBarsPadding()
         ) {
             // Editorial Top Header
             Row(
@@ -1141,6 +1147,146 @@ fun SettingsScreen(
                                 }
                             }
                         )
+                    }
+                }
+
+                // 1b. DYNAMIC BACKDROP (Actual Playing Album Art + Per-Screen Customization)
+                item(key = "settings_section_dynamic_backdrop") {
+                    val bdGlobal = dynamicBackdropSettings.globalConfig
+                    val customScreenCount = dynamicBackdropSettings.customizedScreenCount()
+                    val backdropSubtitle = when {
+                        !bdGlobal.enabled -> "Off • Original MAYUR backgrounds"
+                        else -> buildString {
+                            append(bdGlobal.activeStyleDisplayName)
+                            if (bdGlobal.musicSyncEnabled) append(" • Music Sync")
+                            if (customScreenCount > 0) append(" • $customScreenCount custom")
+                        }
+                    }
+                    ExpandableSettingsSection(
+                        sectionKey = "dynamic_backdrop",
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "DYNAMIC BACKDROP",
+                        subtitle = backdropSubtitle,
+                        expanded = "dynamic_backdrop" in expandedSections,
+                        onToggle = { viewModel.toggleSettingsSection("dynamic_backdrop") },
+                        colors = colors,
+                        reduceAnimations = reduceAnimations
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Dynamic Backdrop",
+                            subtitle = if (bdGlobal.enabled) {
+                                "Active • Artistic album-art styles & playing cover backgrounds across MAYUR"
+                            } else {
+                                "Off by default • Uses MAYUR's original backgrounds with zero backdrop processing"
+                            },
+                            checked = bdGlobal.enabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.updateGlobalBackdropConfig { it.copy(enabled = enabled) }
+                            },
+                            colors = colors,
+                            switchModifier = Modifier.testTag("settings_dynamic_backdrop_enabled_switch")
+                        )
+
+                        if (bdGlobal.enabled) {
+                            SettingsSwitchRow(
+                                title = "Music-Synchronized Movement",
+                                subtitle = "OFF by default • Smoothly animate backdrops with live music energy (no microphone needed)",
+                                checked = bdGlobal.musicSyncEnabled,
+                                onCheckedChange = { syncEnabled ->
+                                    viewModel.updateGlobalBackdropConfig {
+                                        it.copy(
+                                            musicSyncEnabled = syncEnabled,
+                                            animationEnabled = if (syncEnabled) true else it.animationEnabled
+                                        )
+                                    }
+                                },
+                                colors = colors,
+                                switchModifier = Modifier.testTag("settings_dynamic_backdrop_music_sync_switch")
+                            )
+
+                            SettingsSwitchRow(
+                                title = "Actual Playing Album Art",
+                                subtitle = "Use the currently playing song's cover image alone or blended with artistic styles",
+                                checked = bdGlobal.useActualAlbumArtImage,
+                                onCheckedChange = { actualArt ->
+                                    viewModel.updateGlobalBackdropConfig {
+                                        val nextMode = when {
+                                            actualArt && !it.combinationMode.showsAlbumArt -> domain.backdrop.BackdropCombinationMode.ALBUM_ART_FLUID
+                                            !actualArt && it.combinationMode.showsAlbumArt -> domain.backdrop.BackdropCombinationMode.ARTISTIC_COLORS_ONLY
+                                            else -> it.combinationMode
+                                        }
+                                        it.copy(
+                                            useActualAlbumArtImage = actualArt,
+                                            combinationMode = nextMode
+                                        )
+                                    }
+                                },
+                                colors = colors,
+                                switchModifier = Modifier.testTag("settings_dynamic_backdrop_actual_art_switch")
+                            )
+
+                            SettingsSwitchRow(
+                                title = "Automatic Album-Art Colors",
+                                subtitle = "Extract palette colors from the playing song for artistic styles and tints",
+                                checked = bdGlobal.useAlbumArtColors,
+                                onCheckedChange = { auto ->
+                                    viewModel.updateGlobalBackdropConfig {
+                                        it.copy(
+                                            useAlbumArtColors = auto,
+                                            presetId = if (auto) domain.backdrop.BackdropPresetIds.DYNAMIC_ALBUM_ART
+                                            else domain.backdrop.BackdropPresetIds.CUSTOM
+                                        )
+                                    }
+                                },
+                                colors = colors,
+                                switchModifier = Modifier.testTag("settings_dynamic_backdrop_auto_switch")
+                            )
+
+                            SettingsSwitchRow(
+                                title = "Automatic Music-Style Selection",
+                                subtitle = "Adapt artistic style to music character • Turn OFF to keep your chosen style fixed",
+                                checked = bdGlobal.autoMusicStyleSelection,
+                                onCheckedChange = { autoStyle ->
+                                    viewModel.updateGlobalBackdropConfig {
+                                        it.copy(autoMusicStyleSelection = autoStyle)
+                                    }
+                                },
+                                colors = colors,
+                                switchModifier = Modifier.testTag("settings_dynamic_backdrop_auto_music_style_switch")
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            val openBackdropStudio = ui.backdrop.LocalBackdropStudioLauncher.current
+                            SettingsLinkRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "Customize Backdrop",
+                                subtitle = "Live Preview Studio: 16 artistic styles, music sync, performance presets, crop & blur",
+                                colors = colors,
+                                modifier = Modifier.testTag("settings_dynamic_backdrop_customize_row"),
+                                onClick = { openBackdropStudio(null) }
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            SettingsLinkRow(
+                                icon = Icons.Rounded.Palette,
+                                title = "Screens, Profiles & Presets Hub",
+                                subtitle = "Per-screen overrides, 16 artistic presets, album-art presets & custom profiles",
+                                colors = colors,
+                                modifier = Modifier.testTag("settings_dynamic_backdrop_studio_row"),
+                                onClick = { showDynamicBackdropSettings = true }
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Enable Dynamic Backdrop above to access 16 artistic album-art styles, actual album-art backgrounds, and music-synchronized movement. All saved customization is preserved while disabled.",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
@@ -2259,6 +2405,17 @@ fun SettingsScreen(
                     showSeekbarStyleScreen = false
                     onOpenNowPlaying()
                 }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showDynamicBackdropSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.backdrop.DynamicBackdropSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showDynamicBackdropSettings = false }
             )
         }
     }

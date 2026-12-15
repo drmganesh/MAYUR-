@@ -1,5 +1,6 @@
 package domain.video
 
+import androidx.compose.runtime.Immutable
 import domain.online.OnlineErrorKind
 import domain.online.StreamDeliveryType
 import java.util.Locale
@@ -79,6 +80,7 @@ enum class ChannelNotificationPreference(val id: String, val label: String, val 
     }
 }
 
+@Immutable
 data class OnlineVideoItem(
     val videoId: String,
     val stableId: Long = videoId.hashCode().toLong(),
@@ -207,6 +209,7 @@ enum class LikedVideoSortOption(val id: String, val label: String) {
     }
 }
 
+@Immutable
 data class OnlineVideoChannel(
     val channelId: String,
     val stableId: Long = channelId.hashCode().toLong(),
@@ -774,6 +777,7 @@ data class VideoPlayerUiState(
  * Isolated high-frequency playback timeline state so periodic progress ticks
  * only recompose the player timeline & mini-player progress strip.
  */
+@Immutable
 data class VideoPlaybackProgress(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -792,6 +796,7 @@ enum class VideoNotificationType(val id: String, val badgeLabel: String) {
     }
 }
 
+@Immutable
 data class VideoNotificationItem(
     val notificationId: String,
     val type: VideoNotificationType,

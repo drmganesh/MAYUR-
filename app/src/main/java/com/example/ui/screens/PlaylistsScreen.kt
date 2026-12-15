@@ -145,14 +145,18 @@ fun PlaylistsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .let { if (onBack != null) it.statusBarsPadding() else it }
             .testTag("playlists_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.PLAYLISTS,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .let { if (onBack != null) it.statusBarsPadding() else it }
         ) {
             val motionState = LocalEffectiveMotionState.current
             val isDetailOpen = selectedCustomPlaylist != null || selectedSmartTarget != null

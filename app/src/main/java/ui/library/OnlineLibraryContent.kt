@@ -71,8 +71,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1580,18 +1580,23 @@ private fun OnlineLibraryEmptyState(
 
 @Composable
 fun OnlineLibraryLoadingSkeleton(colors: EditorialColors) {
-    val transition = rememberInfiniteTransition(label = "online_skeleton")
-    val pulse by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-        label = "online_skeleton_alpha"
-    )
+    val reduceAnimations = ui.theme.LocalReduceAnimations.current
+    val pulseState = if (reduceAnimations) {
+        null
+    } else {
+        val transition = rememberInfiniteTransition(label = "online_skeleton")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.85f,
+            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+            label = "online_skeleton_alpha"
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 8.dp)
-            .alpha(pulse),
+            .graphicsLayer { alpha = pulseState?.value ?: 0.55f },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(

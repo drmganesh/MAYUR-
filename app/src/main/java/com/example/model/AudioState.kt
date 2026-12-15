@@ -86,6 +86,7 @@ enum class ThemeMode {
     DYNAMIC_YOU
 }
 
+@androidx.compose.runtime.Immutable
 data class SpatialPreset(
     val name: String,
     val description: String,
@@ -99,6 +100,7 @@ data class SpatialPreset(
     val profile: SpatialProfile = SpatialProfile.DYNAMIC_360
 )
 
+@androidx.compose.runtime.Immutable
 data class SpatialAudioConfig(
     val isEnabled: Boolean = true,
     val mode: SpatialMode = SpatialMode.HEADPHONES,

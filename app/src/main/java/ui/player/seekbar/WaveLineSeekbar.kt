@@ -13,19 +13,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.SonoraCharcoalBorder
 import com.example.ui.theme.SonoraDustyRose
 import kotlin.math.PI
 import kotlin.math.sin
+import ui.theme.LocalReduceAnimations
 
 /**
  * Style 2: Wave Line Seekbar
@@ -44,16 +45,23 @@ fun WaveLineSeekbar(
     inactiveColor: Color = SonoraCharcoalBorder,
     onSeekCancelled: () -> Unit = {}
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "waveLineTransition")
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = if (isPlaying) (2 * PI).toFloat() else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
-    )
+    val reduceAnimations = LocalReduceAnimations.current
+    val wavePhaseState: State<Float>? = if (isPlaying && !reduceAnimations) {
+        val infiniteTransition = rememberInfiniteTransition(label = "waveLineTransition")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavePhase"
+        )
+    } else null
+
+    val playedPath = remember { Path() }
+    val remainingPath = remember { Path() }
+    val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
 
     Box(
         modifier = modifier
@@ -61,7 +69,7 @@ fun WaveLineSeekbar(
             .height(36.dp)
             .scrubSeekGestures(
                 enabled = enabled,
-                progress = progress,
+                progress = safeProgress,
                 onScrubStart = onSeekProgress,
                 onScrubUpdate = onSeekProgress,
                 onScrubEnd = onSeekConfirmed,
@@ -71,22 +79,26 @@ fun WaveLineSeekbar(
         Canvas(modifier = Modifier.matchParentSize()) {
             val width = size.width
             val height = size.height
+            if (width <= 0f || height <= 0f) return@Canvas
+
+            val wavePhase = wavePhaseState?.value ?: 0f
             val midY = height / 2f
             val amplitude = 5.dp.toPx()
             val wavelength = 40.dp.toPx()
-            val splitX = width * progress
+            val omega = (2f * PI.toFloat()) / wavelength
+            val splitX = width * safeProgress
 
-            val playedPath = Path()
-            val remainingPath = Path()
+            playedPath.reset()
+            remainingPath.reset()
 
-            val step = 3f
+            val step = 2.dp.toPx().coerceAtLeast(3f)
             var x = 0f
 
             var isFirstPlayed = true
             var isFirstRemaining = true
 
             while (x <= width) {
-                val y = midY + amplitude * sin(((x / wavelength) * 2 * PI.toFloat()) + wavePhase)
+                val y = midY + amplitude * sin(x * omega + wavePhase)
                 if (x <= splitX) {
                     if (isFirstPlayed) {
                         playedPath.moveTo(x, y)
@@ -120,7 +132,7 @@ fun WaveLineSeekbar(
             )
 
             // Draw luminous wave crest thumb at current progress point
-            val thumbY = midY + amplitude * sin(((splitX / wavelength) * 2 * PI.toFloat()) + wavePhase)
+            val thumbY = midY + amplitude * sin(splitX * omega + wavePhase)
             drawCircle(
                 color = accentColor.copy(alpha = 0.35f),
                 radius = 8.dp.toPx(),

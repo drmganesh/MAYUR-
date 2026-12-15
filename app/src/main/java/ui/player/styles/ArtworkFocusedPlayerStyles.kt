@@ -39,7 +39,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -106,9 +108,9 @@ fun FloatingArtworkPlayer(
     val shouldAnimate = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
 
-    val floatOffsetDp = if (shouldAnimate) {
+    val floatOffsetState: State<Float>? = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "floatingArtworkLevitation")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = -5f,
             targetValue = 5f,
             animationSpec = infiniteRepeatable(
@@ -117,8 +119,7 @@ fun FloatingArtworkPlayer(
             ),
             label = "floatY"
         )
-        value
-    } else 0f
+    } else null
 
     Box(
         modifier = modifier
@@ -192,7 +193,7 @@ fun FloatingArtworkPlayer(
                     defaultCornerRadius = 26.dp,
                     modifier = Modifier
                         .fillMaxSize(0.92f)
-                        .graphicsLayer { translationY = floatOffsetDp.dp.toPx() }
+                        .graphicsLayer { translationY = (floatOffsetState?.value ?: 0f).dp.toPx() }
                         .shadow(
                             elevation = 24.dp,
                             shape = RoundedCornerShape(PlayerStyleManager.resolveCornerRadius(state.appearance, 26.dp)),
@@ -262,9 +263,9 @@ fun CassettePlayer(
     val isSpinning = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
 
-    val reelAngle = if (isSpinning) {
+    val reelAngleState: State<Float>? = if (isSpinning) {
         val transition = rememberInfiniteTransition(label = "cassetteReelSpin")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -273,8 +274,7 @@ fun CassettePlayer(
             ),
             label = "reelRotation"
         )
-        value
-    } else 0f
+    } else null
 
     val progress = if (duration > 0L) {
         (state.playbackInfo.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
@@ -435,11 +435,13 @@ fun CassettePlayer(
                                 drawCircle(color = Color(0xFF2C1E18), radius = leftTapeR, center = Offset(leftCx, cy))
                                 drawCircle(color = Color(0xFF2C1E18), radius = rightTapeR, center = Offset(rightCx, cy))
 
-                                // Draw spinning spokes on both reels
-                                listOf(Offset(leftCx, cy), Offset(rightCx, cy)).forEach { center ->
+                                // Draw spinning spokes on both reels (draw-phase state read, zero list allocation)
+                                val currentReelAngle = reelAngleState?.value ?: 0f
+                                for (reelIdx in 0..1) {
+                                    val center = if (reelIdx == 0) Offset(leftCx, cy) else Offset(rightCx, cy)
                                     drawCircle(color = Color(0xFFEBEFF5), radius = hubR, center = center)
                                     drawCircle(color = Color(0xFF15161B), radius = hubR * 0.56f, center = center)
-                                    rotate(degrees = reelAngle, pivot = center) {
+                                    rotate(degrees = currentReelAngle, pivot = center) {
                                         for (spoke in 0 until 6) {
                                             val rad = Math.toRadians(spoke * 60.0)
                                             val start = Offset(
@@ -559,9 +561,9 @@ fun CdPlayer(
     val isSpinning = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
 
-    val sheenRotation = if (isSpinning) {
+    val sheenRotationState: State<Float>? = if (isSpinning) {
         val transition = rememberInfiniteTransition(label = "cdOpticalSpin")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -570,8 +572,21 @@ fun CdPlayer(
             ),
             label = "cdRotation"
         )
-        value
-    } else 25f
+    } else null
+    val cdSheenBrush = remember {
+        Brush.sweepGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color(0x55FFFFFF),
+                Color(0x4480E8FF),
+                Color(0x44F48BFF),
+                Color(0x44FFE27A),
+                Color.Transparent,
+                Color(0x55FFFFFF),
+                Color.Transparent
+            )
+        )
+    }
 
     Box(
         modifier = modifier
@@ -633,21 +648,9 @@ fun CdPlayer(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val center = Offset(size.width / 2f, size.height / 2f)
                             val r = size.minDimension / 2f
-                            rotate(degrees = sheenRotation, pivot = center) {
+                            rotate(degrees = sheenRotationState?.value ?: 25f, pivot = center) {
                                 drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color(0x55FFFFFF),
-                                            Color(0x4480E8FF),
-                                            Color(0x44F48BFF),
-                                            Color(0x44FFE27A),
-                                            Color.Transparent,
-                                            Color(0x55FFFFFF),
-                                            Color.Transparent
-                                        ),
-                                        center = center
-                                    ),
+                                    brush = cdSheenBrush,
                                     radius = r,
                                     center = center
                                 )
@@ -738,9 +741,9 @@ fun RetroWalkmanPlayer(
     val isSpinning = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
 
-    val reelAngle = if (isSpinning) {
+    val reelAngleState: State<Float>? = if (isSpinning) {
         val transition = rememberInfiniteTransition(label = "walkmanReelSpin")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -749,23 +752,31 @@ fun RetroWalkmanPlayer(
             ),
             label = "walkmanReel"
         )
-        value
-    } else 0f
+    } else null
 
-    val chassisBg = Brush.verticalGradient(
-        colors = listOf(Color(0xFF333945), Color(0xFF232730), Color(0xFF1A1D24))
-    )
+    val chassisBg = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFF333945), Color(0xFF232730), Color(0xFF1A1D24))
+        )
+    }
     val amberLcdBg = Color(0xFF2B2412)
     val amberLcdInk = Color(0xFFFFC145)
     val orangeAccent = Color(0xFFFF6D2D)
 
     val posSec = (state.playbackInfo.currentPositionMs / 1000L).coerceAtLeast(0L)
     val durSec = (duration / 1000L).coerceAtLeast(0L)
-    val lcdCounter = String.format(
-        java.util.Locale.US,
-        "%02d:%02d / %02d:%02d",
-        posSec / 60, posSec % 60, durSec / 60, durSec % 60
-    )
+    val lcdCounter = remember(posSec, durSec) {
+        val pm = posSec / 60
+        val ps = posSec % 60
+        val dm = durSec / 60
+        val ds = durSec % 60
+        buildString(13) {
+            if (pm < 10) append('0'); append(pm); append(':')
+            if (ps < 10) append('0'); append(ps); append(" / ")
+            if (dm < 10) append('0'); append(dm); append(':')
+            if (ds < 10) append('0'); append(ds)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -924,10 +935,12 @@ fun RetroWalkmanPlayer(
                                 end = Offset(right.x, cy + r),
                                 strokeWidth = 2.5.dp.toPx()
                             )
-                            listOf(left, right).forEach { c ->
+                            val currentReelAngle = reelAngleState?.value ?: 0f
+                            for (reelIdx in 0..1) {
+                                val c = if (reelIdx == 0) left else right
                                 drawCircle(color = Color(0xFF333944), radius = r * 1.25f, center = c)
                                 drawCircle(color = Color(0xFFE7ECF4), radius = r * 0.62f, center = c)
-                                rotate(reelAngle, c) {
+                                rotate(currentReelAngle, c) {
                                     for (i in 0..2) {
                                         val rad = Math.toRadians(i * 120.0)
                                         drawLine(

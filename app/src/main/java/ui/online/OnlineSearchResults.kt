@@ -40,11 +40,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import domain.online.OnlineItemKind
@@ -98,11 +101,20 @@ fun OnlineTrackThumbnail(
         )
 
         if (!artworkUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val density = LocalDensity.current
+            val targetPx = remember(size, density) {
+                with(density) { size.roundToPx().coerceIn(96, 512) }
+            }
+            val imageRequest = remember(artworkUrl, targetPx) {
+                ImageRequest.Builder(context)
                     .data(artworkUrl)
-                    .crossfade(true)
-                    .build(),
+                    .size(targetPx, targetPx)
+                    .precision(Precision.INEXACT)
+                    .crossfade(160)
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

@@ -276,8 +276,6 @@ fun QueueScreen(
                 alpha = (1f - dismissProgress * 0.14f).coerceIn(0.84f, 1f)
             }
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .semantics {
                 customActions = listOf(
                     CustomAccessibilityAction("Return to music player") {
@@ -289,10 +287,16 @@ fun QueueScreen(
             .testTag("queue_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.QUEUE,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .nestedScroll(queueDismissNestedScroll)
         ) {
             // Swipe-down drag handle + Header zone (always returns cleanly to full music player)

@@ -82,22 +82,25 @@ fun ArtworkAlbumView(
         }
     }
 
-    // Cache ImageBitmap wrapper so animations never re-allocate it on draw/recompose
-    val imageBitmap = remember(artworkBitmap) { artworkBitmap?.asImageBitmap() }
+    // Reuse cached ImageBitmap wrapper so recycled LazyColumn/LazyRow items never re-wrap bitmaps
+    val imageBitmap = remember(artworkBitmap, song?.id, song?.albumId, song?.artworkUrl, artworkRole) {
+        if (artworkBitmap == null) null else AlbumArtHelper.getCachedImageBitmap(song, artworkRole, artworkBitmap)
+    }
 
-    // Smooth fade-in only when an uncached bitmap finishes decoding asynchronously
-    val artworkAlpha = animateFloatAsState(
-        targetValue = if (imageBitmap != null) 1f else 0f,
-        animationSpec = if (initialCached != null || !motionState.essentialFeedbackEnabled) {
-            snap()
-        } else {
-            tween(
+    // Smooth fade-in only when an uncached bitmap finishes decoding asynchronously;
+    // avoid allocating an animateFloatAsState coroutine for every synchronously cached list item.
+    val artworkAlphaState: State<Float>? = if (initialCached == null && motionState.essentialFeedbackEnabled) {
+        animateFloatAsState(
+            targetValue = if (imageBitmap != null) 1f else 0f,
+            animationSpec = tween(
                 durationMillis = motionState.durationMillis(SonoraMotionSpecs.ARTWORK_CROSSFADE_MS, essential = true),
                 easing = SonoraMotionSpecs.EmphasizedDecelerate
-            )
-        },
-        label = "artwork_fade_in"
-    )
+            ),
+            label = "artwork_fade_in"
+        )
+    } else {
+        null
+    }
 
     val palette = ui.theme.LocalDynamicColorPalette.current
     val shouldSpin = isVinylRotating && isPlaying && motionState.decorativeMotionEnabled
@@ -140,23 +143,31 @@ fun ArtworkAlbumView(
     }
     val glowAlpha = if (isPlaying) 0.48f else 0.22f
     val shadowElevation = when {
-        artworkRole == ArtworkDisplayRole.THUMBNAIL -> if (isPlaying) 6.dp else 3.dp
+        artworkRole == ArtworkDisplayRole.THUMBNAIL -> if (isPlaying) 6.dp else 0.dp
         isPlaying -> 14.dp
         else -> 8.dp
     }
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                val s = breathingScaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .shadow(
-                elevation = shadowElevation,
-                shape = shape,
-                ambientColor = palette.glowColor.copy(alpha = glowAlpha),
-                spotColor = palette.glowColor.copy(alpha = glowAlpha)
+            .then(
+                if (shouldBreathe) {
+                    Modifier.graphicsLayer {
+                        val s = breathingScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                } else Modifier
+            )
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        ambientColor = palette.glowColor.copy(alpha = glowAlpha),
+                        spotColor = palette.glowColor.copy(alpha = glowAlpha)
+                    )
+                } else Modifier
             )
             .clip(shape)
             .background(
@@ -174,10 +185,14 @@ fun ArtworkAlbumView(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = artworkAlpha.value
-                        rotationZ = rotationState.value
-                    }
+                    .then(
+                        if (artworkAlphaState != null || shouldSpin) {
+                            Modifier.graphicsLayer {
+                                alpha = artworkAlphaState?.value ?: 1f
+                                rotationZ = if (shouldSpin) rotationState.value else 0f
+                            }
+                        } else Modifier
+                    )
             )
         } else {
             // Elegant Stylized Vinyl Disc Fallback

@@ -71,9 +71,14 @@ fun ArtworkTransition(
     artworkRole: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD,
     enableSongCrossfade: Boolean = true
 ) {
-    // Slow Zoom scale stays strictly inside parent clipping boundary and is read only in graphicsLayer
-    val zoomState: State<Float> = if (motionEnabled && enableSlowZoom && level.amplitudeScale > 0f) {
-        val zoomDelta = (zoomRange * level.amplitudeScale).coerceIn(0f, 0.075f)
+    val sharedClock = LocalHomeAmbientClock.current
+    val slowZoomActive = motionEnabled && enableSlowZoom && level.amplitudeScale > 0f
+    val zoomDelta = if (slowZoomActive) (zoomRange * level.amplitudeScale).coerceIn(0f, 0.075f) else 0f
+    val rotationActive = motionEnabled && decorativeRotationActive
+
+    // Use the single shared Home VSync clock when available (0 per-card InfiniteTransitions);
+    // fall back to local rememberInfiniteTransition only in standalone previews/tests.
+    val zoomState: State<Float>? = if (slowZoomActive && sharedClock == null) {
         val transition = rememberInfiniteTransition(label = "slow_zoom_${song?.id ?: 0L}")
         transition.animateFloat(
             initialValue = 1.0f,
@@ -85,11 +90,10 @@ fun ArtworkTransition(
             label = "slow_zoom_scale"
         )
     } else {
-        remember { mutableFloatStateOf(1.0f) }
+        null
     }
 
-    // Optional gentle decorative rotation for active selected circular artwork (read only in graphicsLayer)
-    val rotationState: State<Float> = if (motionEnabled && decorativeRotationActive) {
+    val rotationState: State<Float>? = if (rotationActive && sharedClock == null) {
         val rotTransition = rememberInfiniteTransition(label = "decor_rot")
         rotTransition.animateFloat(
             initialValue = 0f,
@@ -101,7 +105,7 @@ fun ArtworkTransition(
             label = "decor_rot_deg"
         )
     } else {
-        remember { mutableFloatStateOf(0f) }
+        null
     }
 
     if (!enableSongCrossfade) {
@@ -113,6 +117,10 @@ fun ArtworkTransition(
             fallbackLabel = fallbackLabel,
             fallbackIconSize = fallbackIconSize,
             artworkRole = artworkRole,
+            sharedClock = sharedClock,
+            zoomDelta = zoomDelta,
+            zoomDurationMs = zoomDurationMs,
+            rotationActive = rotationActive,
             zoomState = zoomState,
             rotationState = rotationState,
             modifier = modifier
@@ -144,6 +152,10 @@ fun ArtworkTransition(
             fallbackLabel = fallbackLabel,
             fallbackIconSize = fallbackIconSize,
             artworkRole = artworkRole,
+            sharedClock = sharedClock,
+            zoomDelta = zoomDelta,
+            zoomDurationMs = zoomDurationMs,
+            rotationActive = rotationActive,
             zoomState = zoomState,
             rotationState = rotationState,
             modifier = Modifier.fillMaxSize()
@@ -160,8 +172,12 @@ private fun ArtworkTransitionContent(
     fallbackLabel: String?,
     fallbackIconSize: Dp,
     artworkRole: data.artwork.ArtworkDisplayRole,
-    zoomState: State<Float>,
-    rotationState: State<Float>,
+    sharedClock: HomeAmbientMotionClock?,
+    zoomDelta: Float,
+    zoomDurationMs: Int,
+    rotationActive: Boolean,
+    zoomState: State<Float>?,
+    rotationState: State<Float>?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -180,22 +196,37 @@ private fun ArtworkTransitionContent(
             value = AlbumArtHelper.loadAlbumArt(context, targetSong, artworkRole)
         }
     }
-    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    val imageBitmap = remember(bitmap, targetSong?.id, targetSong?.albumId, targetSong?.artworkUrl, artworkRole) {
+        if (bitmap == null) null else AlbumArtHelper.getCachedImageBitmap(targetSong, artworkRole, bitmap)
+    }
     val fallbackBrush = remember(fallbackTint) {
         Brush.linearGradient(
             colors = listOf(fallbackTint, fallbackTint.copy(alpha = 0.62f))
         )
     }
+    val songPhaseMs = ((targetSong?.id ?: 0L).toInt() and 0x7FFF) % 2400
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(fallbackBrush)
             .graphicsLayer {
-                val z = zoomState.value
+                val z = when {
+                    sharedClock != null && zoomDelta > 0f -> sharedClock.computeSlowZoomScale(
+                        zoomDelta = zoomDelta,
+                        durationMillis = zoomDurationMs,
+                        phaseOffsetMillis = songPhaseMs
+                    )
+                    zoomState != null -> zoomState.value
+                    else -> 1f
+                }
                 scaleX = z
                 scaleY = z
-                rotationZ = rotationState.value
+                rotationZ = when {
+                    sharedClock != null && rotationActive -> sharedClock.computeRotationDegrees()
+                    rotationState != null -> rotationState.value
+                    else -> 0f
+                }
             },
         contentAlignment = Alignment.Center
     ) {

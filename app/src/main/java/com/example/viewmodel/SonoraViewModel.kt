@@ -1789,6 +1789,111 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     // Dynamic Album Art-Based Theme Engine
     private val themePrefs = ThemePreferences(application)
+
+    // Dynamic Album Art Backdrop System (Global + Per-Screen Customization + Music-Reactive Visual Engine)
+    private val backdropPreferences = data.preferences.BackdropPreferences(application)
+    private val dynamicBackdropManager = domain.backdrop.DynamicBackdropManager(
+        appContext = application.applicationContext,
+        scope = viewModelScope
+    )
+    private val musicReactiveVisualEngine = domain.backdrop.MusicReactiveVisualEngine()
+    private val _studioMusicSyncPreviewActive = MutableStateFlow(false)
+    val backdropMusicReactiveState: StateFlow<domain.backdrop.MusicReactiveModulation> =
+        musicReactiveVisualEngine.state
+    val dynamicBackdropSettings: StateFlow<domain.backdrop.DynamicBackdropSettingsState> =
+        backdropPreferences.settingsState
+
+    fun setBackdropStudioMusicSyncPreview(active: Boolean) {
+        _studioMusicSyncPreviewActive.value = active
+    }
+
+    val dynamicBackdropRuntimeState: StateFlow<domain.backdrop.DynamicBackdropRuntimeState> =
+        combine(
+            backdropPreferences.settingsState,
+            dynamicBackdropManager.paletteState,
+            dynamicBackdropManager.artworkSnapshot,
+            dynamicBackdropManager.isLoadingArtwork,
+            _currentSong
+        ) { settings, palette, artSnapshot, isLoading, song ->
+            domain.backdrop.DynamicBackdropRuntimeState(
+                settings = settings,
+                albumArtPalette = palette,
+                displayArtwork = artSnapshot.displayArtwork,
+                blurredArtwork = artSnapshot.blurredArtwork,
+                activeArtworkKey = artSnapshot.artworkKey,
+                activeTrackTitle = song?.title,
+                activeTrackArtist = song?.artist,
+                isLoadingArtwork = isLoading
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = domain.backdrop.DynamicBackdropRuntimeState()
+        )
+
+    fun updateGlobalBackdropConfig(transform: (domain.backdrop.BackdropConfiguration) -> domain.backdrop.BackdropConfiguration) {
+        backdropPreferences.updateGlobalConfig(transform)
+    }
+
+    fun setScreenBackdropOverride(
+        screenId: domain.backdrop.BackdropScreenId,
+        config: domain.backdrop.BackdropConfiguration
+    ) {
+        backdropPreferences.setScreenOverride(screenId, config)
+    }
+
+    fun resetScreenBackdropToGlobal(screenId: domain.backdrop.BackdropScreenId) {
+        backdropPreferences.resetScreenToGlobal(screenId)
+    }
+
+    fun applyBackdropPresetToGlobal(preset: domain.backdrop.BackdropPreset) {
+        backdropPreferences.updateGlobalConfig {
+            preset.config.sanitized().copy(presetId = preset.id)
+        }
+    }
+
+    fun applyBackdropPresetToScreens(
+        preset: domain.backdrop.BackdropPreset,
+        screenIds: Set<domain.backdrop.BackdropScreenId>
+    ) {
+        backdropPreferences.applyPresetToScreens(preset, screenIds)
+    }
+
+    fun saveCustomBackdropPreset(
+        name: String,
+        config: domain.backdrop.BackdropConfiguration,
+        onSaved: ((domain.backdrop.BackdropPreset?) -> Unit)? = null
+    ) {
+        backdropPreferences.saveCustomPreset(name, config, onSaved)
+    }
+
+    fun renameCustomBackdropPreset(presetId: String, newName: String) {
+        backdropPreferences.renameCustomPreset(presetId, newName)
+    }
+
+    fun duplicateBackdropPreset(
+        source: domain.backdrop.BackdropPreset,
+        customName: String? = null,
+        onSaved: ((domain.backdrop.BackdropPreset?) -> Unit)? = null
+    ) {
+        backdropPreferences.duplicatePreset(source, customName, onSaved)
+    }
+
+    fun copyBackdropScreenSettings(
+        sourceScreenId: domain.backdrop.BackdropScreenId,
+        targetScreenId: domain.backdrop.BackdropScreenId
+    ) {
+        backdropPreferences.copyScreenSettings(sourceScreenId, targetScreenId)
+    }
+
+    fun deleteCustomBackdropPreset(presetId: String) {
+        backdropPreferences.deleteCustomPreset(presetId)
+    }
+
+    fun resetAllBackdropCustomization(clearCustomPresets: Boolean = false) {
+        backdropPreferences.resetAll(clearCustomPresets)
+    }
+
     private val _dynamicColorsEnabled = MutableStateFlow(preferences.dynamicColorsEnabled)
     val dynamicColorsEnabled: StateFlow<Boolean> = _dynamicColorsEnabled.asStateFlow()
 
@@ -3675,6 +3780,51 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     _studioDynamicColorState.value = _studioDynamicColorState.value.copy(isLoading = true)
                     val resolved = StudioDynamicColorRepository.resolveForSong(getApplication(), song)
                     _studioDynamicColorState.value = resolved
+                }
+        }
+        viewModelScope.launch {
+            combine(
+                backdropPreferences.settingsState.map { it.isMasterEnabled }.distinctUntilChanged(),
+                _currentSong.distinctUntilChangedBy { domain.backdrop.DynamicBackdropManager.buildArtworkKey(it) }
+            ) { masterEnabled, song ->
+                masterEnabled to song
+            }.collectLatest { (masterEnabled, song) ->
+                if (!masterEnabled) {
+                    dynamicBackdropManager.setBackdropEnabled(false, song)
+                } else {
+                    dynamicBackdropManager.setBackdropEnabled(true, song)
+                    dynamicBackdropManager.onCurrentSongChanged(song)
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                backdropPreferences.settingsState.map { it.isAnyMusicSyncEnabled }.distinctUntilChanged(),
+                _studioMusicSyncPreviewActive
+            ) { savedSyncEnabled, studioPreviewActive ->
+                savedSyncEnabled || studioPreviewActive
+            }
+                .distinctUntilChanged()
+                .collectLatest { syncEnabled ->
+                    if (!syncEnabled) {
+                        musicReactiveVisualEngine.setActive(false)
+                    } else {
+                        musicReactiveVisualEngine.setActive(true)
+                        combine(
+                            _visualizerFrequencies,
+                            _waveformSamples,
+                            _playbackInfo.map { it.isPlaying }.distinctUntilChanged()
+                        ) { fft, wave, playing ->
+                            Triple(fft, wave, playing)
+                        }.collect { (fft, wave, playing) ->
+                            musicReactiveVisualEngine.onAudioFrame(
+                                fftBands = fft,
+                                waveform = wave,
+                                isPlaying = playing,
+                                song = _currentSong.value
+                            )
+                        }
+                    }
                 }
         }
         viewModelScope.launch {
@@ -8227,6 +8377,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        dynamicBackdropManager.release()
+        musicReactiveVisualEngine.release()
         mayurAuthRepository.dispose()
         lyricsLoadJob?.cancel()
         lyricsSearchJob?.cancel()

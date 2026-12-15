@@ -132,6 +132,7 @@ fun SonoraApp(
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val dynamicPalette by viewModel.dynamicPalette.collectAsStateWithLifecycle()
+    val dynamicBackdropRuntimeState by viewModel.dynamicBackdropRuntimeState.collectAsStateWithLifecycle()
     val homeThemeMode by viewModel.homeThemeMode.collectAsStateWithLifecycle()
     val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsStateWithLifecycle()
     val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
@@ -173,6 +174,8 @@ fun SonoraApp(
     var authInitialMode by remember { mutableStateOf(domain.auth.AuthScreenMode.SIGN_IN) }
     var musicTasteEditMode by remember { mutableStateOf<domain.onboarding.MusicTasteEditLaunchMode?>(null) }
     var openLibraryDownloadsTrigger by remember { mutableIntStateOf(0) }
+    var showBackdropStudioScreen by remember { mutableStateOf(false) }
+    var backdropStudioTargetScreen by remember { mutableStateOf<domain.backdrop.BackdropScreenId?>(null) }
 
     // Two-stage mini-player visual state (Stage 1: circular, Stage 2: dismissed while playback stays active)
     var isMiniPlayerCircular by rememberSaveable { mutableStateOf(false) }
@@ -222,26 +225,12 @@ fun SonoraApp(
         }
     }
 
-    val videoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
+    val videoChromeState by viewModel.videoController.playerChromeState.collectAsStateWithLifecycle()
     val videoChannelState by viewModel.videoController.channelState.collectAsStateWithLifecycle()
     val videoChannelPlaylistState by viewModel.videoController.channelPlaylistState.collectAsStateWithLifecycle()
     val videoAuthState by viewModel.videoController.authState.collectAsStateWithLifecycle()
     val videoAccountActionPrompt by viewModel.videoController.pendingAccountActionPrompt.collectAsStateWithLifecycle()
     val videoFeedbackMessage by viewModel.videoController.feedbackMessage.collectAsStateWithLifecycle()
-    val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
-    val savedVideos by viewModel.videoController.savedVideos.collectAsStateWithLifecycle()
-    val videoHistory by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
-    val videoPlaylists by viewModel.videoController.videoPlaylists.collectAsStateWithLifecycle()
-    val videoRecommendationFeedback by viewModel.videoController.recommendationFeedback.collectAsStateWithLifecycle()
-    val watchLaterVideoIds = remember(watchLaterVideos) { watchLaterVideos.map { it.videoId }.toSet() }
-    val savedVideoIds = remember(savedVideos) { savedVideos.map { it.videoId }.toSet() }
-    val watchProgressByVideoId = remember(videoHistory) {
-        videoHistory.mapNotNull { item ->
-            ChannelDetailUtils.computeWatchProgress(item.lastPositionMs, item.durationSeconds)?.let {
-                item.videoId to it
-            }
-        }.toMap()
-    }
     var videoOptionsTarget by remember { mutableStateOf<OnlineVideoItem?>(null) }
     var videoPlaylistPickerTarget by remember { mutableStateOf<OnlineVideoItem?>(null) }
 
@@ -345,9 +334,18 @@ fun SonoraApp(
         colorDurationMs = motionState.durationMillis(SonoraMotionSpecs.COLOR_TRANSITION_MS, essential = true)
     )
 
+    val sharedBackdropClock = remember { ui.backdrop.BackdropSharedClock() }
+
     CompositionLocalProvider(
         LocalSonoraMotionConfig provides motionConfig,
-        LocalEffectiveMotionState provides motionState
+        LocalEffectiveMotionState provides motionState,
+        ui.backdrop.LocalDynamicBackdropState provides dynamicBackdropRuntimeState,
+        ui.backdrop.LocalBackdropMusicReactiveState provides viewModel.backdropMusicReactiveState,
+        ui.backdrop.LocalBackdropSharedClock provides sharedBackdropClock,
+        ui.backdrop.LocalBackdropStudioLauncher provides { targetScreen ->
+            backdropStudioTargetScreen = targetScreen
+            showBackdropStudioScreen = true
+        }
     ) {
         SonoraTheme(
             themeMode = themeMode,
@@ -358,9 +356,10 @@ fun SonoraApp(
             // Dedicated Android System PiP mode: render ONLY the active Media3 video surface
             // edge-to-edge, completely excluding Home, Bottom Navigation, Music Mini-Player,
             // recommendations, banners, sheets, and dialogs from the PiP window.
-            if (domain.video.SystemPipPolicy.shouldRenderVideoOnlyPipUi(videoPlayerState)) {
+            if (videoChromeState.shouldRenderSystemPipOnly) {
+                val pipVideoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
                 ui.video.SystemPipVideoScreen(
-                    playerState = videoPlayerState,
+                    playerState = pipVideoPlayerState,
                     colors = editorialColors,
                     onAttachSurfaceView = { viewModel.videoController.attachVideoSurfaceView(it) },
                     onDetachSurfaceView = { viewModel.videoController.detachVideoSurfaceView(it) },
@@ -442,12 +441,12 @@ fun SonoraApp(
             val modalEnter = SonoraTransitions.modalEnter(motionState)
             val modalExit = SonoraTransitions.modalExit(motionState)
 
-            val isVideoPlayerExpanded = videoPlayerState.hasActiveVideo && videoPlayerState.isPlayerExpanded
+            val isVideoPlayerExpanded = videoChromeState.hasActiveVideo && videoChromeState.isPlayerExpanded
             val isChannelDetailOpen = videoChannelState !is VideoChannelUiState.Idle
 
             // Ordered back-stack dismissal matching exact visual Z-order (topmost overlay first)
             BackHandler(enabled = isVideoPlayerExpanded) {
-                if (videoPlayerState.isFullScreenLandscape) {
+                if (videoChromeState.isFullScreenLandscape) {
                     viewModel.videoController.setFullScreenLandscape(false)
                 } else {
                     viewModel.videoController.minimizeVideoPlayer()
@@ -531,7 +530,7 @@ fun SonoraApp(
                 !showAuthScreen
 
             // Shared bottom mini-player visibility (single source of truth)
-            val showVideoMiniPlayer = videoPlayerState.hasActiveVideo && !isVideoPlayerExpanded
+            val showVideoMiniPlayer = videoChromeState.isVideoMiniPlayerVisible
             val isInOnlineVideoExperience = domain.player.MusicMiniPlayerVisibilityPolicy.isInOnlineVideoExperience(
                 currentTab = currentTab,
                 homeMusicMode = homeMusicMode,
@@ -761,10 +760,21 @@ fun SonoraApp(
                     miniPlayerVisualState == domain.player.MiniPlayerVisualState.CIRCULAR_FLOATING &&
                     currentSong != null
                 ) {
-                    val circularPlaybackInfo by viewModel.playbackInfo.collectAsStateWithLifecycle()
+                    val circularPlaybackSummary by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+                    val circularShellPlaybackInfo = remember(circularPlaybackSummary, currentSong?.durationMs) {
+                        com.example.model.PlaybackInfo(
+                            isPlaying = circularPlaybackSummary.isPlaying,
+                            isBuffering = circularPlaybackSummary.isBuffering,
+                            durationMs = currentSong?.durationMs ?: 0L,
+                            playbackStage = circularPlaybackSummary.playbackStage,
+                            statusMessage = circularPlaybackSummary.statusMessage,
+                            playbackError = circularPlaybackSummary.playbackError,
+                            playbackErrorKind = circularPlaybackSummary.playbackErrorKind
+                        )
+                    }
                     CircularFloatingMiniPlayer(
                         song = currentSong,
-                        playbackInfo = circularPlaybackInfo,
+                        playbackInfo = circularShellPlaybackInfo,
                         colors = editorialColors,
                         onTapExpand = {
                             navDebounce.tryNavigate { isNowPlayingExpanded = true }
@@ -779,6 +789,7 @@ fun SonoraApp(
                         },
                         onTogglePlayPause = { viewModel.togglePlayPause() },
                         bottomInsetClearance = 92.dp,
+                        playbackInfoFlow = viewModel.playbackInfo,
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
@@ -1127,14 +1138,22 @@ fun SonoraApp(
                     enter = pushEnter,
                     exit = pushExit
                 ) {
-                    val showChannelVideoMiniPlayer = videoPlayerState.hasActiveVideo && !isVideoPlayerExpanded
+                    val channelVideoHistory by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
+                    val channelWatchProgress = remember(channelVideoHistory) {
+                        channelVideoHistory.mapNotNull { item ->
+                            ChannelDetailUtils.computeWatchProgress(item.lastPositionMs, item.durationSeconds)?.let {
+                                item.videoId to it
+                            }
+                        }.toMap()
+                    }
+                    val showChannelVideoMiniPlayer = videoChromeState.isVideoMiniPlayerVisible
                     Box(modifier = Modifier.fillMaxSize()) {
                         ChannelDetailScreen(
                             state = videoChannelState,
                             authState = videoAuthState,
-                            supportsNotificationApi = videoPlayerState.supportsNotificationApi,
-                            activeVideoId = videoPlayerState.activeVideo?.videoId,
-                            watchProgressByVideoId = watchProgressByVideoId,
+                            supportsNotificationApi = videoChromeState.supportsNotificationApi,
+                            activeVideoId = videoChromeState.activeVideoId,
+                            watchProgressByVideoId = channelWatchProgress,
                             hasBottomMiniPlayer = showChannelVideoMiniPlayer,
                             colors = editorialColors,
                             onBack = { viewModel.videoController.dismissChannelProfile() },
@@ -1180,8 +1199,9 @@ fun SonoraApp(
                 // across navigation without recreating ExoPlayer or video surfaces.
                 val showFloatingVideoPip = showVideoMiniPlayer && (showBottomChrome || isChannelDetailOpen)
                 if (showFloatingVideoPip) {
+                    val pipOverlayPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
                     FloatingVideoMiniPlayer(
-                        playerState = videoPlayerState,
+                        playerState = pipOverlayPlayerState,
                         colors = editorialColors,
                         onExpand = { viewModel.videoController.expandVideoPlayer() },
                         onTogglePlayPause = { viewModel.videoController.toggleVideoPlayPause() },
@@ -1218,8 +1238,15 @@ fun SonoraApp(
                     enter = modalEnter,
                     exit = modalExit
                 ) {
+                    val expandedVideoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
+                    val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
+                    val savedVideos by viewModel.videoController.savedVideos.collectAsStateWithLifecycle()
+                    val videoPlaylists by viewModel.videoController.videoPlaylists.collectAsStateWithLifecycle()
+                    val videoRecommendationFeedback by viewModel.videoController.recommendationFeedback.collectAsStateWithLifecycle()
+                    val watchLaterVideoIds = remember(watchLaterVideos) { watchLaterVideos.map { it.videoId }.toSet() }
+                    val savedVideoIds = remember(savedVideos) { savedVideos.map { it.videoId }.toSet() }
                     VideoPlayerScreen(
-                        playerState = videoPlayerState,
+                        playerState = expandedVideoPlayerState,
                         watchLaterIds = watchLaterVideoIds,
                         savedVideoIds = savedVideoIds,
                         videoPlaylists = videoPlaylists,
@@ -1429,7 +1456,7 @@ fun SonoraApp(
                         .padding(
                             start = 18.dp,
                             end = 18.dp,
-                            bottom = if (showBottomChrome) (if (currentSong != null || videoPlayerState.hasActiveVideo) 144.dp else 84.dp) else 20.dp
+                            bottom = if (showBottomChrome) (if (currentSong != null || videoChromeState.hasActiveVideo) 144.dp else 84.dp) else 20.dp
                         )
                 ) {
                     val vidMsg = videoFeedbackMessage ?: ""
@@ -1540,32 +1567,55 @@ fun SonoraApp(
                         }
                     }
                 }
+
+                // 17. Advanced Album Art Backdrop Adjustment Studio Overlay (accessible from Settings & any supported screen)
+                AnimatedVisibility(
+                    visible = showBackdropStudioScreen,
+                    enter = modalEnter,
+                    exit = modalExit
+                ) {
+                    ui.backdrop.BackdropAdjustmentStudioScreen(
+                        viewModel = viewModel,
+                        initialScreenId = backdropStudioTargetScreen,
+                        onClose = { showBackdropStudioScreen = false }
+                    )
+                }
             }
 
             // Channel Playlist Detail Sheet (opened when tapping a playlist on ChannelDetailScreen)
-            ChannelPlaylistDetailSheet(
-                state = videoChannelPlaylistState,
-                activeVideoId = videoPlayerState.activeVideo?.videoId,
-                watchProgressByVideoId = watchProgressByVideoId,
-                colors = editorialColors,
-                onPlayVideo = { item, pool ->
-                    viewModel.videoController.playVideo(item, pool, expandPlayer = true)
-                },
-                onPlayAll = { videos ->
-                    viewModel.videoController.playAllChannelVideos(videos)
-                },
-                onPlayBackground = { videos, name ->
-                    viewModel.videoController.playChannelVideosInBackground(videos, name)
-                },
-                onLoadMore = { viewModel.videoController.loadMoreChannelPlaylist() },
-                onRetry = { pl -> viewModel.videoController.openChannelPlaylistDetail(pl) },
-                onVideoMoreClick = { videoOptionsTarget = it },
-                onDismiss = { viewModel.videoController.dismissChannelPlaylistDetail() }
-            )
+            if (videoChannelPlaylistState !is domain.video.ChannelPlaylistDetailState.Idle) {
+                val sheetHistory by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
+                val sheetWatchProgress = remember(sheetHistory) {
+                    sheetHistory.mapNotNull { item ->
+                        ChannelDetailUtils.computeWatchProgress(item.lastPositionMs, item.durationSeconds)?.let {
+                            item.videoId to it
+                        }
+                    }.toMap()
+                }
+                ChannelPlaylistDetailSheet(
+                    state = videoChannelPlaylistState,
+                    activeVideoId = videoChromeState.activeVideoId,
+                    watchProgressByVideoId = sheetWatchProgress,
+                    colors = editorialColors,
+                    onPlayVideo = { item, pool ->
+                        viewModel.videoController.playVideo(item, pool, expandPlayer = true)
+                    },
+                    onPlayAll = { videos ->
+                        viewModel.videoController.playAllChannelVideos(videos)
+                    },
+                    onPlayBackground = { videos, name ->
+                        viewModel.videoController.playChannelVideosInBackground(videos, name)
+                    },
+                    onLoadMore = { viewModel.videoController.loadMoreChannelPlaylist() },
+                    onRetry = { pl -> viewModel.videoController.openChannelPlaylistDetail(pl) },
+                    onVideoMoreClick = { videoOptionsTarget = it },
+                    onDismiss = { viewModel.videoController.dismissChannelPlaylistDetail() }
+                )
+            }
 
             // Official YouTube Account Action Authorization / Policy Dialog
             videoAccountActionPrompt?.let { prompt ->
-                val activeChannel = videoPlayerState.activeVideo?.let { v ->
+                val activeChannel = viewModel.videoController.playerState.value.activeVideo?.let { v ->
                     OnlineVideoChannel(
                         channelId = data.video.OnlineVideoDataSource.extractChannelIdFromUrl(v.channelUrl)
                             .ifBlank { v.channelName },
@@ -1585,10 +1635,14 @@ fun SonoraApp(
 
             // Video Overflow & Playlist Picker Modals triggered from VideoPlayerScreen / VideoChannelSheet
             videoOptionsTarget?.let { target ->
+                val sheetWatchLater by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
+                val sheetSaved by viewModel.videoController.savedVideos.collectAsStateWithLifecycle()
+                val sheetWatchLaterIds = remember(sheetWatchLater) { sheetWatchLater.map { it.videoId }.toSet() }
+                val sheetSavedIds = remember(sheetSaved) { sheetSaved.map { it.videoId }.toSet() }
                 VideoOptionsBottomSheet(
                     video = target,
-                    isWatchLater = target.videoId in watchLaterVideoIds,
-                    isSaved = target.videoId in savedVideoIds,
+                    isWatchLater = target.videoId in sheetWatchLaterIds,
+                    isSaved = target.videoId in sheetSavedIds,
                     colors = editorialColors,
                     onPlayNow = { viewModel.videoController.playVideo(target, expandPlayer = true) },
                     onPlayNext = { viewModel.videoController.enqueueVideoNext(target) },
@@ -1619,9 +1673,10 @@ fun SonoraApp(
             }
 
             videoPlaylistPickerTarget?.let { target ->
+                val pickerVideoPlaylists by viewModel.videoController.videoPlaylists.collectAsStateWithLifecycle()
                 VideoPlaylistPickerDialog(
                     video = target,
-                    playlists = videoPlaylists,
+                    playlists = pickerVideoPlaylists,
                     colors = editorialColors,
                     onSelectPlaylist = { playlist ->
                         viewModel.videoController.addVideoToPlaylist(playlist.id, playlist.name, target)

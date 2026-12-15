@@ -478,4 +478,16 @@ class MainActivity : ComponentActivity() {
             setTaskDescription(taskDescription)
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching {
+            com.example.util.AlbumArtHelper.trimMemory(level)
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+            ) {
+                coil.Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level)
+            }
+        }
+    }
 }

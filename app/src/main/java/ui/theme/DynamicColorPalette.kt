@@ -56,9 +56,10 @@ data class DynamicColorPalette(
 ) {
     /**
      * Vertical tonal background gradient (or flat solid fill when Dynamic Gradient is OFF).
+     * Cached per palette instance to avoid repeated Brush allocations during recomposition.
      */
-    val backgroundGradientBrush: Brush
-        get() = if (gradientEnabled) {
+    val backgroundGradientBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        if (gradientEnabled) {
             Brush.verticalGradient(
                 colors = listOf(
                     gradientTop,
@@ -69,6 +70,7 @@ data class DynamicColorPalette(
         } else {
             SolidColor(background)
         }
+    }
 
     /**
      * Radial glow brush for ambient lighting behind album artwork.

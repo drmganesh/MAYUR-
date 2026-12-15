@@ -240,7 +240,7 @@ fun HomeScreen(
     val videoHomeSections by viewModel.videoController.homeSections.collectAsStateWithLifecycle()
     val videoRecentlyWatched by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
     val videoRegionalLanguage by viewModel.videoController.regionalLanguage.collectAsStateWithLifecycle()
-    val videoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
+    val videoChromeState by viewModel.videoController.playerChromeState.collectAsStateWithLifecycle()
     val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
     val savedVideos by viewModel.videoController.savedVideos.collectAsStateWithLifecycle()
     val videoPlaylists by viewModel.videoController.videoPlaylists.collectAsStateWithLifecycle()
@@ -421,6 +421,26 @@ fun HomeScreen(
     }
     val moviePosterBackdropHeightDp = statusBarTopDp + pinnedHeaderDp + heroPosterExtensionDp
 
+    val activeHomeBackdropScreenId = remember(homeMusicMode) {
+        if (homeMusicMode == HomeMusicMode.ONLINE_VIDEO) {
+            domain.backdrop.BackdropScreenId.ONLINE_VIDEO
+        } else {
+            domain.backdrop.BackdropScreenId.HOME
+        }
+    }
+
+    val shouldRunHomeAmbientClock = ui.home.animations.rememberShouldAnimateHomeMotion(
+        level = homeAnimationLevel,
+        screenVisible = screenVisible
+    ) && !isLowRamDevice
+    val homeAmbientClock = ui.home.animations.rememberHomeAmbientMotionClock(
+        active = shouldRunHomeAmbientClock,
+        isScrollingProvider = isHomeScrollingProvider
+    )
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        ui.home.animations.LocalHomeAmbientClock provides homeAmbientClock
+    ) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -428,6 +448,11 @@ fun HomeScreen(
             .testTag("home_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = activeHomeBackdropScreenId,
+            screenVisible = screenVisible,
+            modifier = Modifier.fillMaxSize()
+        )
                 // Original movie poster cinematic backdrop across highlighted top Home header (IST release day only; non-interactive)
                 ui.components.MoviePosterHeaderBackdrop(
                     backdropState = moviePosterBackdropState,
@@ -592,8 +617,8 @@ fun HomeScreen(
                                         top = 4.dp,
                                         bottom = domain.player.MusicMiniPlayerVisibilityPolicy.listBottomContentPadding(
                                             isMusicMiniPlayerVisible = currentSong != null &&
-                                                !videoPlayerState.hasActiveVideo,
-                                            isVideoMiniPlayerVisible = videoPlayerState.hasActiveVideo && !videoPlayerState.isPlayerExpanded
+                                                !videoChromeState.hasActiveVideo,
+                                            isVideoMiniPlayerVisible = videoChromeState.isVideoMiniPlayerVisible
                                         )
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(26.dp)
@@ -992,7 +1017,7 @@ fun HomeScreen(
                                 selectedRegionalLanguage = videoRegionalLanguage,
                                 countryCode = onlineCountryCode,
                                 isNetworkOnline = isNetworkOnline,
-                                activeVideoId = videoPlayerState.activeVideo?.videoId,
+                                activeVideoId = videoChromeState.activeVideoId,
                                 colors = colors,
                                 onOpenVideoSearch = onNavigateToSearch,
                                 onOpenRegionSheet = { showOnlineRegionSheet = true },
@@ -1010,13 +1035,14 @@ fun HomeScreen(
                                 personalizedShelves = personalizedVideoShelves,
                                 selectedInterestTopics = videoInterestTopics,
                                 onToggleInterestTopic = { viewModel.videoController.toggleUserInterestTopic(it) },
-                                hasVideoMiniPlayer = videoPlayerState.hasActiveVideo && !videoPlayerState.isPlayerExpanded
+                                hasVideoMiniPlayer = videoChromeState.isVideoMiniPlayerVisible
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 
     // Long-press Music Context Menu Bottom Sheet

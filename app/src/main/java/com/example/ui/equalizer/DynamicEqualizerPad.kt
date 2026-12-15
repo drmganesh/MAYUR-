@@ -27,8 +27,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,9 @@ fun DynamicEqualizerPad(
 
     val accentColor = if (isEnabled) dynColors.primaryAccent else EqConsolePalette.TextMuted
     val pillAccent = if (isEnabled) dynColors.secondaryAccent else EqConsolePalette.TextMuted
+    val latestOnPositionChanged = rememberUpdatedState(onPositionChanged)
+    val latestOnReset = rememberUpdatedState(onReset)
+    val latestPerformHaptic = rememberUpdatedState(performHaptic)
 
     val animatedTilt = remember { Animatable(tilt) }
     val animatedContour = remember { Animatable(contour) }
@@ -87,9 +91,11 @@ fun DynamicEqualizerPad(
         }
     }
 
-    val pulseScale = if (!reduceAnimations && isEnabled) {
+    // Keep pulse animation as State<Float> and read it strictly inside Canvas draw phase
+    // to prevent 60-120Hz recomposition of the surrounding pad layout and text labels.
+    val pulseScaleState: State<Float>? = if (!reduceAnimations && isEnabled) {
         val infiniteTransition = rememberInfiniteTransition(label = "pad_pulse")
-        val animated by infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0.95f,
             targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
@@ -98,8 +104,15 @@ fun DynamicEqualizerPad(
             ),
             label = "pulseScale"
         )
-        animated
-    } else 1f
+    } else null
+
+    val glowColors = remember(accentColor, pillAccent) {
+        listOf(
+            accentColor.copy(alpha = 0.42f),
+            pillAccent.copy(alpha = 0.18f),
+            Color.Transparent
+        )
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -153,8 +166,8 @@ fun DynamicEqualizerPad(
                             if (!isEnabled) return@pointerInput
                             detectTapGestures(
                                 onDoubleTap = {
-                                    performHaptic(HapticFeedbackType.LongPress)
-                                    onReset()
+                                    latestPerformHaptic.value(HapticFeedbackType.LongPress)
+                                    latestOnReset.value()
                                 }
                             )
                         }
@@ -162,26 +175,28 @@ fun DynamicEqualizerPad(
                             if (!isEnabled) return@pointerInput
                             detectDragGestures(
                                 onDragStart = { offset ->
-                                    performHaptic(HapticFeedbackType.TextHandleMove)
+                                    latestPerformHaptic.value(HapticFeedbackType.TextHandleMove)
                                     val newTilt = ((offset.x / size.width.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
                                     val newContour = -((offset.y / size.height.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
-                                    onPositionChanged(newTilt, newContour)
+                                    latestOnPositionChanged.value(newTilt, newContour)
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
                                     val offset = change.position
                                     val newTilt = ((offset.x / size.width.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
                                     val newContour = -((offset.y / size.height.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
-                                    onPositionChanged(newTilt, newContour)
+                                    latestOnPositionChanged.value(newTilt, newContour)
                                 }
                             )
                         }
                 ) {
-                    val currentTilt = animatedTilt.value
-                    val currentContour = animatedContour.value
                     val dotBase = colors.textMuted
 
                     Canvas(modifier = Modifier.fillMaxSize()) {
+                        val currentTilt = animatedTilt.value
+                        val currentContour = animatedContour.value
+                        val pulseScale = pulseScaleState?.value ?: 1f
+
                         val widthPx = size.width
                         val heightPx = size.height
 
@@ -247,17 +262,14 @@ fun DynamicEqualizerPad(
                         }
 
                         if (isEnabled) {
+                            val glowRadius = 34.dp.toPx() * pulseScale
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        accentColor.copy(alpha = 0.42f),
-                                        pillAccent.copy(alpha = 0.18f),
-                                        Color.Transparent
-                                    ),
+                                    colors = glowColors,
                                     center = Offset(thumbX, thumbY),
-                                    radius = 34.dp.toPx() * pulseScale
+                                    radius = glowRadius
                                 ),
-                                radius = 34.dp.toPx() * pulseScale,
+                                radius = glowRadius,
                                 center = Offset(thumbX, thumbY)
                             )
 

@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -23,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
@@ -48,22 +48,26 @@ fun M3ExpressiveSeekbar(
     onSeekCancelled: () -> Unit = {}
 ) {
     val reduceAnimations = LocalReduceAnimations.current
-    val infiniteTransition = rememberInfiniteTransition(label = "expressiveSquiggle")
-    val animatedPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = if (isPlaying && !reduceAnimations) (2 * PI).toFloat() else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
-    )
-    val phase = if (reduceAnimations) 0f else animatedPhase
+    val shouldAnimate = isPlaying && !reduceAnimations
 
-    val waveAmplitude by animateFloatAsState(
-        targetValue = if (isPlaying && !reduceAnimations) 4f else 0.5f,
+    val phaseState: State<Float>? = if (shouldAnimate) {
+        val infiniteTransition = rememberInfiniteTransition(label = "expressiveSquiggle")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "phase"
+        )
+    } else null
+
+    val waveAmplitudeState = animateFloatAsState(
+        targetValue = if (shouldAnimate) 4f else 0.5f,
         label = "amplitude"
     )
+    val wavePath = remember { Path() }
 
     val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
 
@@ -85,10 +89,11 @@ fun M3ExpressiveSeekbar(
             val height = size.height
             if (width <= 0f || height <= 0f) return@Canvas
 
+            val phase = phaseState?.value ?: 0f
             val centerY = height / 2f
             val activeX = width * safeProgress
             val wavelength = 28.dp.toPx()
-            val amp = waveAmplitude.dp.toPx()
+            val amp = waveAmplitudeState.value.dp.toPx()
 
             if (activeX < width) {
                 drawLine(
@@ -101,19 +106,21 @@ fun M3ExpressiveSeekbar(
             }
 
             if (activeX > 0f) {
-                val path = Path()
-                path.moveTo(0f, centerY)
-                var x = 0f
-                val step = 2f
+                wavePath.reset()
+                val omega = (2f * PI.toFloat()) / wavelength
+                wavePath.moveTo(0f, centerY + amp * sin(-phase))
+                val step = 2.dp.toPx().coerceAtLeast(2f)
+                var x = step
 
-                while (x <= activeX) {
-                    val y = centerY + amp * sin(((x / wavelength) * 2 * PI.toFloat()) - phase)
-                    path.lineTo(x, y)
+                while (x < activeX) {
+                    val y = centerY + amp * sin(x * omega - phase)
+                    wavePath.lineTo(x, y)
                     x += step
                 }
+                wavePath.lineTo(activeX, centerY + amp * sin(activeX * omega - phase))
 
                 drawPath(
-                    path = path,
+                    path = wavePath,
                     color = accentColor,
                     style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
                 )

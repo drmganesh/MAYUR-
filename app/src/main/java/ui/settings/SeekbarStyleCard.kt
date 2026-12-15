@@ -61,22 +61,6 @@ fun SeekbarStyleCard(
     val colors = LocalEditorialColors.current
     val reduceAnimations = LocalReduceAnimations.current
 
-    val sampleProgress: Float = if (reduceAnimations) {
-        0.58f
-    } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "sampleProgress_${style.id}")
-        val animated by infiniteTransition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.75f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "sampleProgress"
-        )
-        animated
-    }
-
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = if (isSelected) colors.accentPill.copy(alpha = 0.35f) else colors.surface,
@@ -187,26 +171,54 @@ fun SeekbarStyleCard(
                     .fillMaxWidth()
                     .border(0.5.dp, colors.cardBorder, RoundedCornerShape(14.dp))
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    val accent = colors.accentStrong
-                    when (style) {
-                        SeekbarStyle.BLOCKS -> BlocksSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.WAVEFORM -> WaveformSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.WAVE_LINE -> WaveLineSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.CLASSIC -> ClassicSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.DOTS -> DotsSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.GRADIENT -> GradientSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false)
-                        SeekbarStyle.NEON_GLOW -> NeonGlowSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.MATERIAL3 -> Material3Seekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.M3_EXPRESSIVE -> M3ExpressiveSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                        SeekbarStyle.CIRCULAR_PROGRESS -> CircularProgressSeekbar(sampleProgress, {}, {}, isPlaying = true, enabled = false, accentColor = accent)
-                    }
-                }
+                LiveSeekbarStylePreview(
+                    style = style,
+                    accent = colors.accentStrong,
+                    animateProgress = isSelected && !reduceAnimations
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveSeekbarStylePreview(
+    style: SeekbarStyle,
+    accent: androidx.compose.ui.graphics.Color,
+    animateProgress: Boolean
+) {
+    val sampleProgress: Float = if (!animateProgress) {
+        0.58f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "sampleProgress_${style.id}")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sampleProgress"
+        )
+        animated
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        when (style) {
+            SeekbarStyle.BLOCKS -> BlocksSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.WAVEFORM -> WaveformSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.WAVE_LINE -> WaveLineSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.CLASSIC -> ClassicSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.DOTS -> DotsSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.GRADIENT -> GradientSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false)
+            SeekbarStyle.NEON_GLOW -> NeonGlowSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.MATERIAL3 -> Material3Seekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.M3_EXPRESSIVE -> M3ExpressiveSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
+            SeekbarStyle.CIRCULAR_PROGRESS -> CircularProgressSeekbar(sampleProgress, {}, {}, isPlaying = animateProgress, enabled = false, accentColor = accent)
         }
     }
 }

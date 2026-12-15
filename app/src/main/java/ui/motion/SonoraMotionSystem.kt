@@ -6,11 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
+import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -68,6 +71,7 @@ import domain.motion.EffectiveMotionState
 import domain.motion.GlobalMotionConfig
 import domain.motion.MotionEffectsLevel
 import domain.motion.ScreenTransitionStyle
+import domain.motion.ThermalThrottleTier
 import domain.motion.resolveEffectiveMotionState
 import kotlin.math.abs
 
@@ -295,6 +299,26 @@ private fun readIsLowRamDevice(context: Context): Boolean = try {
     false
 }
 
+private fun readThermalThrottleTier(context: Context): ThermalThrottleTier = try {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null) ThermalThrottleTier.fromAndroidThermalStatus(pm.currentThermalStatus)
+        else ThermalThrottleTier.NOMINAL
+    } else {
+        ThermalThrottleTier.NOMINAL
+    }
+} catch (_: Throwable) {
+    ThermalThrottleTier.NOMINAL
+}
+
+private fun readDisplayRefreshRateHz(context: Context): Float = try {
+    val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    val rate = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
+    rate.takeIf { it.isFinite() }?.coerceIn(30f, 240f) ?: 60f
+} catch (_: Throwable) {
+    60f
+}
+
 /**
  * Live-observes Android's ANIMATOR_DURATION_SCALE so toggling "Remove animations" in System Settings
  * updates SONORA immediately upon resume or live change.
@@ -392,6 +416,78 @@ fun rememberTouchExplorationEnabled(): Boolean {
     return enabled
 }
 
+/**
+ * Live-observes Android thermal pressure on API 29+ (`PowerManager.OnThermalStatusChangedListener`)
+ * so GPU blur and heavy ambient shaders automatically ease off under sustained heat.
+ */
+@Composable
+fun rememberThermalThrottleTier(): ThermalThrottleTier {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var tier by remember(context) { mutableStateOf(readThermalThrottleTier(context)) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        var thermalListener: Any? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                tier = ThermalThrottleTier.fromAndroidThermalStatus(status)
+            }
+            thermalListener = listener
+            runCatching { pm.addThermalStatusListener(listener) }
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                tier = readThermalThrottleTier(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null && thermalListener is PowerManager.OnThermalStatusChangedListener) {
+                runCatching { pm.removeThermalStatusListener(thermalListener) }
+            }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
+    return tier
+}
+
+/**
+ * Live-observes display refresh rate (60 / 90 / 120 Hz) via [DisplayManager.DisplayListener]
+ * for adaptive frame-budget pacing across LTPO and standard displays (API 26+).
+ */
+@Composable
+fun rememberDisplayRefreshRateHz(): Float {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshHz by remember(context) { mutableFloatStateOf(readDisplayRefreshRateHz(context)) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    refreshHz = readDisplayRefreshRateHz(context)
+                }
+            }
+        }
+        runCatching { dm?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper())) }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshHz = readDisplayRefreshRateHz(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            runCatching { dm?.unregisterDisplayListener(displayListener) }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
+    return refreshHz
+}
+
 @Composable
 fun rememberEffectiveMotionState(
     config: GlobalMotionConfig = LocalSonoraMotionConfig.current
@@ -400,15 +496,21 @@ fun rememberEffectiveMotionState(
     val systemScale = rememberSystemAnimatorScale()
     val powerSave = rememberSystemPowerSaveMode()
     val touchExploration = rememberTouchExplorationEnabled()
+    val thermalTier = rememberThermalThrottleTier()
+    val refreshRateHz = rememberDisplayRefreshRateHz()
     val lowRam = remember(context) { readIsLowRamDevice(context) }
+    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    return remember(config, systemScale, powerSave, lowRam, touchExploration) {
+    return remember(config, systemScale, powerSave, lowRam, touchExploration, thermalTier, refreshRateHz, supportsBlur) {
         resolveEffectiveMotionState(
             config = config,
             systemAnimatorScale = systemScale,
             isPowerSaveMode = powerSave,
             isLowRamDevice = lowRam,
-            isTouchExplorationEnabled = touchExploration
+            isTouchExplorationEnabled = touchExploration,
+            thermalTier = thermalTier,
+            displayRefreshRateHz = refreshRateHz,
+            supportsRenderEffectBlur = supportsBlur
         )
     }
 }

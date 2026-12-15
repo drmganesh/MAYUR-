@@ -84,17 +84,27 @@ fun AlbumArtworkAnimator(
         ignoreVisibilityForPreview = ignoreVisibilityForPreview
     )
     val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
+    val isPressed = if (interactionSource != null) {
+        val pressed by interactionSource.collectIsPressedAsState()
+        pressed
+    } else {
+        false
+    }
 
-    val pressScale = animateFloatAsState(
-        targetValue = if (isPressed && motionState.essentialFeedbackEnabled) 0.965f else 1f,
-        animationSpec = ui.motion.SonoraMotionSpecs.buttonScaleSpec(motionState),
-        label = "artwork_press_scale"
-    )
+    val pressScale = if (isInteractive) {
+        animateFloatAsState(
+            targetValue = if (isPressed && motionState.essentialFeedbackEnabled) 0.965f else 1f,
+            animationSpec = ui.motion.SonoraMotionSpecs.buttonScaleSpec(motionState),
+            label = "artwork_press_scale"
+        )
+    } else {
+        null
+    }
 
     // Tactile press-only corner morphing (avoids continuous 60-120fps shadow/clip outline rebuilds while idle)
-    val effectiveShape = if (cornerMorphBaseDp != null) {
+    val effectiveShape = if (isInteractive && cornerMorphBaseDp != null) {
         val delta = cornerMorphDeltaDp * level.amplitudeScale.coerceIn(0f, 1.35f)
         val targetCorner = if (isPressed && motionEnabled && delta > 0.5.dp) {
             (cornerMorphBaseDp + delta * 1.4f).coerceAtLeast(4.dp)
@@ -111,6 +121,8 @@ fun AlbumArtworkAnimator(
             label = "morph_dp"
         )
         remember(animDp) { RoundedCornerShape(animDp) }
+    } else if (cornerMorphBaseDp != null) {
+        remember(cornerMorphBaseDp) { RoundedCornerShape(cornerMorphBaseDp) }
     } else {
         shape
     }
@@ -130,7 +142,7 @@ fun AlbumArtworkAnimator(
             modifier = Modifier.fillMaxSize()
         ) {
             val clickModifier = when {
-                onClick != null && onLongClick != null -> Modifier.combinedClickable(
+                onClick != null && onLongClick != null && interactionSource != null -> Modifier.combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
                     onClick = onClick,
@@ -139,7 +151,7 @@ fun AlbumArtworkAnimator(
                         onLongClick()
                     }
                 )
-                onClick != null -> Modifier.combinedClickable(
+                onClick != null && interactionSource != null -> Modifier.combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
                     onClick = onClick,
@@ -151,11 +163,15 @@ fun AlbumArtworkAnimator(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val s = pressScale.value
-                        scaleX = s
-                        scaleY = s
-                    }
+                    .then(
+                        if (pressScale != null) {
+                            Modifier.graphicsLayer {
+                                val s = pressScale.value
+                                scaleX = s
+                                scaleY = s
+                            }
+                        } else Modifier
+                    )
                     .then(
                         if (shadowElevation > 0.dp) {
                             Modifier.shadow(

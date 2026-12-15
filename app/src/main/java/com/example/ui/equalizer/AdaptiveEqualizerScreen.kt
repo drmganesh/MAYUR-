@@ -54,7 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,20 +106,20 @@ fun AdaptiveEqualizerScreen(
 ) {
     BackHandler { onBack() }
 
-    val settings by viewModel.equalizerSettings.collectAsState()
-    val responseCurve by viewModel.equalizerResponseCurve.collectAsState()
-    val autoEqResponseCurve by viewModel.equalizerAutoEqResponseCurve.collectAsState()
-    val autoEqState by viewModel.autoEqState.collectAsState()
+    val settings by viewModel.equalizerSettings.collectAsStateWithLifecycle()
+    val responseCurve by viewModel.equalizerResponseCurve.collectAsStateWithLifecycle()
+    val autoEqResponseCurve by viewModel.equalizerAutoEqResponseCurve.collectAsStateWithLifecycle()
+    val autoEqState by viewModel.autoEqState.collectAsStateWithLifecycle()
     val autoEqCatalog = remember(viewModel) { viewModel.getAutoEqCatalog() }
-    val autoHeadroomDb by viewModel.equalizerAutoHeadroomDb.collectAsState()
-    val dynamicOffsets by viewModel.equalizerDynamicOffsets.collectAsState()
-    val compressorGrDb by viewModel.equalizerCompressorGrDb.collectAsState()
-    val limiterGrDb by viewModel.equalizerLimiterGrDb.collectAsState()
-    val customPresets by viewModel.customEqPresets.collectAsState()
-    val playbackSpeed by viewModel.playbackSpeed.collectAsState()
-    val connectedDevice by viewModel.connectedAudioDeviceName.collectAsState()
-    val globalBypass by viewModel.globalEffectsBypass.collectAsState()
-    val studioColorState by viewModel.studioDynamicColorState.collectAsState()
+    val autoHeadroomDb by viewModel.equalizerAutoHeadroomDb.collectAsStateWithLifecycle()
+    val dynamicOffsets by viewModel.equalizerDynamicOffsets.collectAsStateWithLifecycle()
+    val compressorGrDb by viewModel.equalizerCompressorGrDb.collectAsStateWithLifecycle()
+    val limiterGrDb by viewModel.equalizerLimiterGrDb.collectAsStateWithLifecycle()
+    val customPresets by viewModel.customEqPresets.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val connectedDevice by viewModel.connectedAudioDeviceName.collectAsStateWithLifecycle()
+    val globalBypass by viewModel.globalEffectsBypass.collectAsStateWithLifecycle()
+    val studioColorState by viewModel.studioDynamicColorState.collectAsStateWithLifecycle()
 
     ProvideStudioDynamicColors(palette = studioColorState.palette) {
         EqualizerConsoleScaffold(
@@ -511,6 +511,11 @@ private fun EqualizerConsoleScaffoldContent(
             )
             .testTag("eq_console_root")
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.EQUALIZER,
+            isDarkThemeOverride = true,
+            modifier = Modifier.fillMaxSize()
+        )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -601,6 +606,14 @@ private fun EqualizerConsoleScaffoldContent(
                             onClick = {
                                 showOverflowMenu = false
                                 showSavePresetDialog = true
+                            }
+                        )
+                        val openBackdropStudio = ui.backdrop.LocalBackdropStudioLauncher.current
+                        DropdownMenuItem(
+                            text = { Text("Customize Backdrop", color = EqConsolePalette.TextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                openBackdropStudio(domain.backdrop.BackdropScreenId.EQUALIZER)
                             }
                         )
                         DropdownMenuItem(

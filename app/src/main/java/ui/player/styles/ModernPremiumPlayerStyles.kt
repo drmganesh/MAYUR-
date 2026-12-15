@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,6 +60,7 @@ import ui.components.AdaptiveSeekbar
 import ui.components.ArtworkContainer
 import ui.components.PlaybackControls
 import ui.components.TrackMetadataBar
+import ui.motion.LocalEffectiveMotionState
 import ui.player.NowPlayingTopHeader
 import ui.player.PlayerGestureController
 import ui.player.PlayerRenderState
@@ -254,9 +256,9 @@ fun PremiumGradientPlayer(
         PlayerStyleManager.shouldRunAmbientAnimation(state, reduceAnim)
     val gradientStrength = state.appearance.gradientIntensity.coerceIn(0.15f, 1f)
 
-    val phase = if (shouldAnimate) {
+    val phaseState = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "premiumGradientPhase")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 6.2831855f,
             animationSpec = infiniteRepeatable(
@@ -265,13 +267,27 @@ fun PremiumGradientPlayer(
             ),
             label = "gradientAngle"
         )
-        value
-    } else 0.7f
+    } else null
 
     val deepBase = lerp(Color(0xFF0E1018), palette.background, 0.45f)
     val accent = PlayerStyleManager.resolveAccentColor(state.appearance, colors, palette)
     val textPrimary = Color(0xFFFDFDFF)
     val textMuted = Color(0xFFD6DAE6)
+    val baseGradientBrush = remember(palette.primary, palette.secondary, deepBase, gradientStrength) {
+        Brush.verticalGradient(
+            colors = listOf(
+                palette.primary.copy(alpha = 0.72f * gradientStrength),
+                palette.secondary.copy(alpha = 0.48f * gradientStrength),
+                deepBase
+            )
+        )
+    }
+    val orb1Colors = remember(palette.accent, gradientStrength) {
+        listOf(palette.accent.copy(alpha = 0.42f * gradientStrength), Color.Transparent)
+    }
+    val orb2Colors = remember(palette.tertiary, gradientStrength) {
+        listOf(palette.tertiary.copy(alpha = 0.34f * gradientStrength), Color.Transparent)
+    }
 
     Box(
         modifier = modifier
@@ -282,40 +298,31 @@ fun PremiumGradientPlayer(
         contentAlignment = Alignment.TopCenter
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val phase = phaseState?.value ?: 0.7f
             val driftX = cos(phase) * size.width * 0.14f
             val driftY = sin(phase) * size.height * 0.10f
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        palette.primary.copy(alpha = 0.72f * gradientStrength),
-                        palette.secondary.copy(alpha = 0.48f * gradientStrength),
-                        deepBase
-                    )
-                )
-            )
+            drawRect(brush = baseGradientBrush)
+            val orb1Center = Offset(size.width * 0.25f + driftX, size.height * 0.24f + driftY)
+            val orb1Radius = size.maxDimension * 0.58f
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.42f * gradientStrength),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.25f + driftX, size.height * 0.24f + driftY),
-                    radius = size.maxDimension * 0.58f
+                    colors = orb1Colors,
+                    center = orb1Center,
+                    radius = orb1Radius
                 ),
-                radius = size.maxDimension * 0.58f,
-                center = Offset(size.width * 0.25f + driftX, size.height * 0.24f + driftY)
+                radius = orb1Radius,
+                center = orb1Center
             )
+            val orb2Center = Offset(size.width * 0.80f - driftX, size.height * 0.65f - driftY)
+            val orb2Radius = size.maxDimension * 0.52f
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.tertiary.copy(alpha = 0.34f * gradientStrength),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.80f - driftX, size.height * 0.65f - driftY),
-                    radius = size.maxDimension * 0.52f
+                    colors = orb2Colors,
+                    center = orb2Center,
+                    radius = orb2Radius
                 ),
-                radius = size.maxDimension * 0.52f,
-                center = Offset(size.width * 0.80f - driftX, size.height * 0.65f - driftY)
+                radius = orb2Radius,
+                center = orb2Center
             )
         }
 
@@ -423,18 +430,21 @@ fun LiquidGlassPlayer(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalEditorialColors.current
+    val motionState = LocalEffectiveMotionState.current
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
     val accent = PlayerStyleManager.resolveAccentColor(state.appearance, colors, palette)
     val blurStrength = state.appearance.blurIntensity.coerceIn(0f, 1f)
-    val specularBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.45f),
-            Color.White.copy(alpha = 0.08f),
-            palette.accent.copy(alpha = 0.22f)
+    val specularBrush = remember(palette.accent) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.08f),
+                palette.accent.copy(alpha = 0.22f)
+            )
         )
-    )
+    }
     val inkPrimary = Color(0xFFF9FAFE)
     val inkMuted = Color(0xFFD2D8E6)
 
@@ -451,7 +461,7 @@ fun LiquidGlassPlayer(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurStrength > 0.05f) {
+                    if (motionState.allowRealTimeBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurStrength > 0.05f) {
                         Modifier.blur((16f + blurStrength * 28f).dp)
                     } else {
                         Modifier

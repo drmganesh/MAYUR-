@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,7 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,36 +96,36 @@ fun OnlineMusicScreen(
     onOpenNowPlaying: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val providers by viewModel.onlineProviders.collectAsState()
-    val selectedProvider by viewModel.selectedOnlineProvider.collectAsState()
-    val discoverSections by viewModel.discoverSectionsState.collectAsState()
-    val savedTracks by viewModel.onlineSavedTracks.collectAsState()
-    val recentOnlineTracks by viewModel.recentlyPlayedOnlineTracks.collectAsState()
-    val allOnlineTracks by viewModel.allOnlineTracks.collectAsState()
-    val isOnline by viewModel.isNetworkOnline.collectAsState()
-    val isMetered by viewModel.isMeteredNetwork.collectAsState()
-    val qualityPreference by viewModel.onlineQualityPreference.collectAsState()
-    val currentResolvedStream by viewModel.currentResolvedStream.collectAsState()
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackStatusSummary.collectAsState()
-    val collectionState by viewModel.onlineCollectionState.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val onlinePlaylists by viewModel.onlinePlaylists.collectAsState()
-    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsState()
-    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsState()
-    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsState()
-    val onlineCountryCode by viewModel.onlineContentCountry.collectAsState()
-    val onlineLanguageCode by viewModel.onlineContentLanguage.collectAsState()
-    val discoverLanguage by viewModel.discoverMusicLanguage.collectAsState()
-    val musicExperienceSettings by viewModel.musicExperienceSettings.collectAsState()
-    val madeForYouCards by viewModel.madeForYouCards.collectAsState()
-    val basedOnListeningCards by viewModel.basedOnListeningCards.collectAsState()
-    val selectedMoodActivity by viewModel.selectedMoodActivity.collectAsState()
-    val moodDiscoveryTracks by viewModel.moodDiscoveryTracks.collectAsState()
-    val isLoadingMoodDiscovery by viewModel.isLoadingMoodDiscovery.collectAsState()
-    val selectedIndiaCategory by viewModel.selectedIndiaCategory.collectAsState()
-    val indiaDiscoveryTracks by viewModel.indiaDiscoveryTracks.collectAsState()
-    val isLoadingIndiaDiscovery by viewModel.isLoadingIndiaDiscovery.collectAsState()
+    val providers by viewModel.onlineProviders.collectAsStateWithLifecycle()
+    val selectedProvider by viewModel.selectedOnlineProvider.collectAsStateWithLifecycle()
+    val discoverSections by viewModel.discoverSectionsState.collectAsStateWithLifecycle()
+    val savedTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
+    val recentOnlineTracks by viewModel.recentlyPlayedOnlineTracks.collectAsStateWithLifecycle()
+    val allOnlineTracks by viewModel.allOnlineTracks.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
+    val isMetered by viewModel.isMeteredNetwork.collectAsStateWithLifecycle()
+    val qualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
+    val currentResolvedStream by viewModel.currentResolvedStream.collectAsStateWithLifecycle()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+    val collectionState by viewModel.onlineCollectionState.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+    val savedOnlineAlbumIds by viewModel.savedOnlineAlbumIds.collectAsStateWithLifecycle()
+    val followedOnlineArtistIds by viewModel.followedOnlineArtistIds.collectAsStateWithLifecycle()
+    val savedOnlinePlaylistUrls by viewModel.savedOnlinePlaylistUrls.collectAsStateWithLifecycle()
+    val onlineCountryCode by viewModel.onlineContentCountry.collectAsStateWithLifecycle()
+    val onlineLanguageCode by viewModel.onlineContentLanguage.collectAsStateWithLifecycle()
+    val discoverLanguage by viewModel.discoverMusicLanguage.collectAsStateWithLifecycle()
+    val musicExperienceSettings by viewModel.musicExperienceSettings.collectAsStateWithLifecycle()
+    val madeForYouCards by viewModel.madeForYouCards.collectAsStateWithLifecycle()
+    val basedOnListeningCards by viewModel.basedOnListeningCards.collectAsStateWithLifecycle()
+    val selectedMoodActivity by viewModel.selectedMoodActivity.collectAsStateWithLifecycle()
+    val moodDiscoveryTracks by viewModel.moodDiscoveryTracks.collectAsStateWithLifecycle()
+    val isLoadingMoodDiscovery by viewModel.isLoadingMoodDiscovery.collectAsStateWithLifecycle()
+    val selectedIndiaCategory by viewModel.selectedIndiaCategory.collectAsStateWithLifecycle()
+    val indiaDiscoveryTracks by viewModel.indiaDiscoveryTracks.collectAsStateWithLifecycle()
+    val isLoadingIndiaDiscovery by viewModel.isLoadingIndiaDiscovery.collectAsStateWithLifecycle()
 
     LaunchedEffect(selectedProvider?.key, musicExperienceSettings.musicRecommendationsEnabled) {
         if (musicExperienceSettings.musicRecommendationsEnabled) {
@@ -155,14 +156,20 @@ fun OnlineMusicScreen(
             modifier = modifier
                 .fillMaxSize()
                 .background(colors.backgroundBrush)
-                .statusBarsPadding()
                 .testTag("online_music_screen"),
             contentAlignment = Alignment.TopCenter
         ) {
+            ui.backdrop.DynamicBackdropLayer(
+                screenId = domain.backdrop.BackdropScreenId.ONLINE_MUSIC,
+                modifier = Modifier.fillMaxSize()
+            )
+        val onlineMusicListState = rememberLazyListState()
         LazyColumn(
+            state = onlineMusicListState,
             modifier = Modifier
                 .widthIn(max = 760.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .statusBarsPadding(),
             contentPadding = PaddingValues(
                 top = 8.dp,
                 bottom = domain.player.MusicMiniPlayerVisibilityPolicy.listBottomContentPadding(

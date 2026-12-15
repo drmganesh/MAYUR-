@@ -34,6 +34,7 @@ import ui.player.PlayerGestureController
 import ui.player.PlayerRenderState
 import ui.player.PlayerStyleCallbacks
 import ui.player.PlayerStyleManager
+import ui.motion.LocalEffectiveMotionState
 import ui.theme.LocalEditorialColors
 
 /**
@@ -49,6 +50,7 @@ fun GlassPlayer(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalEditorialColors.current
+    val motionState = LocalEffectiveMotionState.current
     val palette = state.dynamicPalette
     val song = state.song
     val duration = state.playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
@@ -79,7 +81,7 @@ fun GlassPlayer(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurStrength > 0.05f) {
+                    if (motionState.allowRealTimeBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurStrength > 0.05f) {
                         Modifier.blur((10f + blurStrength * 26f).dp)
                     } else {
                         Modifier

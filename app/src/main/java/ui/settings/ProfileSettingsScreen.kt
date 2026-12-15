@@ -152,16 +152,20 @@ fun ProfileSettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
             .testTag("profile_settings_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.PROFILE,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             // Header
             Row(

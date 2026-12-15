@@ -38,6 +38,21 @@ fun FloatingArtwork(
     val maxPx = with(density) { (baseAmplitudeDp * amplitudeScale.coerceIn(0f, 1.6f)).toPx() }
     val active = enabled && maxPx > 0.25f
 
+    val sharedClock = LocalHomeAmbientClock.current
+    if (active && sharedClock != null) {
+        Box(
+            modifier = modifier.graphicsLayer {
+                translationY = sharedClock.computeFloatOffsetPx(
+                    maxPx = maxPx,
+                    durationMillis = durationMillis,
+                    phaseOffsetMillis = phaseOffsetMillis
+                )
+            },
+            content = content
+        )
+        return
+    }
+
     val offsetPxState: State<Float> = if (active) {
         val transition = rememberInfiniteTransition(label = "floating_art_$phaseOffsetMillis")
         transition.animateFloat(

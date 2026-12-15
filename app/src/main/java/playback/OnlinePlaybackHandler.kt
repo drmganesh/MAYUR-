@@ -90,6 +90,12 @@ class OnlinePlaybackHandler(
     private val perStreamHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
     @Volatile
+    private var activeStreamHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var activeMusicCacheKeyForStream: String? = null
+
+    @Volatile
     var isPrepared: Boolean = false
         private set
 
@@ -179,9 +185,9 @@ class OnlinePlaybackHandler(
 
                 override fun open(dataSpec: DataSpec): Long {
                     val key = dataSpec.uri.toString()
-                    val customHeaders = perStreamHeaders[key]
-                    val mergedHeaders = HashMap<String, String>((customHeaders?.size ?: 0) + 1)
-                    if (!customHeaders.isNullOrEmpty()) {
+                    val customHeaders = perStreamHeaders[key] ?: activeStreamHeaders
+                    val mergedHeaders = HashMap<String, String>(customHeaders.size + 1)
+                    if (customHeaders.isNotEmpty()) {
                         mergedHeaders.putAll(customHeaders)
                     }
                     if (mergedHeaders.keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
@@ -385,7 +391,13 @@ class OnlinePlaybackHandler(
                 stagedNextStreamUrl = null
                 activeContentUrl = expectedStagedId
                 activeStreamToken = streamTokenGenerator.incrementAndGet()
-                cacheManager.setActiveMusicCacheKey(mediaItem.localConfiguration?.customCacheKey)
+                val nextUriKey = mediaItem.localConfiguration?.uri?.toString()
+                if (!nextUriKey.isNullOrBlank()) {
+                    perStreamHeaders[nextUriKey]?.let { activeStreamHeaders = it }
+                }
+                val promotedCacheKey = mediaItem.localConfiguration?.customCacheKey
+                activeMusicCacheKeyForStream = promotedCacheKey
+                cacheManager.setActiveMusicCacheKey(promotedCacheKey)
                 preparedNotifiedForCurrentItem = true
                 dspProcessor.notifyStreamDiscontinuity()
 
@@ -457,6 +469,14 @@ class OnlinePlaybackHandler(
                 val errorCb = onErrorCallback ?: return
                 val errorKind = OnlineAudioLoadErrorHandlingPolicy.classifyPlaybackError(error)
                 lastErrorKind = errorKind
+                if (errorKind == OnlinePlaybackErrorKind.UNSUPPORTED_FORMAT ||
+                    errorKind == OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN
+                ) {
+                    val staleKey = activeMusicCacheKeyForStream
+                    if (!staleKey.isNullOrBlank()) {
+                        cacheManager.evictMusicCacheKey(staleKey)
+                    }
+                }
                 val expired = errorKind == OnlinePlaybackErrorKind.EXPIRED_OR_FORBIDDEN
                 val userMessage = buildFriendlyPlaybackErrorMessage(error, errorKind)
                 Log.w(tag, "ExoPlayer playback error (kind=$errorKind): ${error.errorCodeName}", error)
@@ -487,11 +507,16 @@ class OnlinePlaybackHandler(
         }
     }
 
-    private fun registerHeaders(streamUrl: String, rawHeaders: Map<String, String>) {
+    private fun normalizeHeaders(rawHeaders: Map<String, String>): Map<String, String> {
         val headers = HashMap(rawHeaders)
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             headers["User-Agent"] = NewPipeDownloader.DEFAULT_USER_AGENT
         }
+        return headers
+    }
+
+    private fun registerHeaders(streamUrl: String, rawHeaders: Map<String, String>): Map<String, String> {
+        val headers = normalizeHeaders(rawHeaders)
         perStreamHeaders[streamUrl] = headers
         if (perStreamHeaders.size > 24) {
             val activeUrl = stagedNextStreamUrl
@@ -503,25 +528,36 @@ class OnlinePlaybackHandler(
                 }
             }
         }
+        return headers
     }
 
-    private fun buildMediaItem(resolved: ResolvedOnlineStreamResult): MediaItem {
-        registerHeaders(resolved.selectedStream.url, resolved.selectedStream.headers)
+    internal fun buildMediaItem(resolved: ResolvedOnlineStreamResult): MediaItem {
+        val stream = resolved.selectedStream
+        registerHeaders(stream.url, stream.headers)
+        val adaptiveMime = OnlineMediaItemHelper.resolveMedia3MimeType(
+            url = stream.url,
+            deliveryType = stream.deliveryType,
+            mimeType = stream.mimeType
+        )
         val builder = MediaItem.Builder()
             .setMediaId(resolved.contentUrl)
-            .setUri(resolved.selectedStream.url)
-        val mime = resolved.selectedStream.mimeType
-        if (mime.isNotBlank() && mime != "audio/*") {
-            builder.setMimeType(mime)
+            .setUri(stream.url)
+        // Only declare MIME type for adaptive manifests (HLS/DASH). Passing a container MIME
+        // such as "audio/mpeg" or "audio/ogg" on an HLS URL forces ProgressiveMediaSource and
+        // causes UnrecognizedInputFormatException, while leaving progressive streams unset lets
+        // Media3 sniff the actual container header accurately.
+        if (adaptiveMime != null) {
+            builder.setMimeType(adaptiveMime)
         }
-        val isCacheable = cacheManager.isCachePermitted(
-            url = resolved.selectedStream.url,
-            isLive = resolved.durationMs <= 0L,
+        val isAdaptiveManifest = adaptiveMime != null
+        val isCacheable = !isAdaptiveManifest && cacheManager.isCachePermitted(
+            url = stream.url,
+            isLive = resolved.isLive || resolved.durationMs <= 0L,
             hasDrm = false
         )
         if (isCacheable) {
             builder.setCustomCacheKey(
-                cacheManager.buildMusicCacheKey(resolved.contentUrl, resolved.selectedStream.id)
+                cacheManager.buildMusicCacheKey(resolved.contentUrl, stream.id)
             )
         }
         return builder.build()
@@ -584,7 +620,9 @@ class OnlinePlaybackHandler(
             if (canSeekToStagedNext) {
                 stagedNextContentUrl = null
                 stagedNextStreamUrl = null
+                activeStreamHeaders = registerHeaders(resolved.selectedStream.url, resolved.selectedStream.headers)
                 val nextKey = runCatching { player.getMediaItemAt(nextIdx).localConfiguration?.customCacheKey }.getOrNull()
+                activeMusicCacheKeyForStream = nextKey
                 cacheManager.setActiveMusicCacheKey(nextKey)
                 dspProcessor.notifyStreamDiscontinuity()
                 player.seekToNextMediaItem()
@@ -610,8 +648,10 @@ class OnlinePlaybackHandler(
 
             stagedNextContentUrl = null
             stagedNextStreamUrl = null
+            activeStreamHeaders = registerHeaders(resolved.selectedStream.url, resolved.selectedStream.headers)
             val mediaItem = buildMediaItem(resolved)
             val cacheKey = mediaItem.localConfiguration?.customCacheKey
+            activeMusicCacheKeyForStream = cacheKey
             cacheManager.setActiveMusicCacheKey(cacheKey)
 
             // Evaluate Cache Music policy freshly on every new track load so toggling OFF stops new writes immediately
@@ -671,15 +711,19 @@ class OnlinePlaybackHandler(
      * honoring network conditions, Data Saver, low storage, and the Preload Upcoming Media toggle.
      */
     fun preloadNextTrackWindow(resolvedNext: ResolvedOnlineStreamResult) {
-        if (!cacheManager.isCachePermitted(resolvedNext.selectedStream.url, isLive = resolvedNext.durationMs <= 0L)) {
+        val stream = resolvedNext.selectedStream
+        if (OnlineMediaItemHelper.isAdaptiveManifestStream(stream.url, stream.deliveryType, stream.mimeType)) {
             return
         }
-        registerHeaders(resolvedNext.selectedStream.url, resolvedNext.selectedStream.headers)
-        val key = cacheManager.buildMusicCacheKey(resolvedNext.contentUrl, resolvedNext.selectedStream.id)
+        if (!cacheManager.isCachePermitted(stream.url, isLive = resolvedNext.isLive || resolvedNext.durationMs <= 0L)) {
+            return
+        }
+        registerHeaders(stream.url, stream.headers)
+        val key = cacheManager.buildMusicCacheKey(resolvedNext.contentUrl, stream.id)
         cacheManager.preloadMusicWindow(
             cacheKey = key,
-            streamUrl = resolvedNext.selectedStream.url,
-            headers = resolvedNext.selectedStream.headers,
+            streamUrl = stream.url,
+            headers = stream.headers,
             upstreamFactory = perStreamDataSourceFactory
         )
     }
@@ -778,6 +822,8 @@ class OnlinePlaybackHandler(
         activeContentUrl = null
         stagedNextContentUrl = null
         stagedNextStreamUrl = null
+        activeStreamHeaders = emptyMap()
+        activeMusicCacheKeyForStream = null
         isPlaying = false
         isPrepared = false
         preparedNotifiedForCurrentItem = false

@@ -616,7 +616,8 @@ class UnifiedPlaybackController(
                 val shouldTryAlternateCachedFormat = !isExpired &&
                     (hasAlternateFormat && (isUnsupportedFormat || manualStreamId == null)) &&
                     retriesRemaining > 0
-                val shouldReExtract = isExpired && retriesRemaining > 0
+                val shouldReExtract = (isExpired || (isUnsupportedFormat && !hasAlternateFormat)) &&
+                    retriesRemaining > 0
 
                 if (shouldTryAlternateCachedFormat || shouldReExtract) {
                     if (shouldReExtract) {
@@ -631,6 +632,7 @@ class UnifiedPlaybackController(
                             OnlinePlaybackStage.PREPARING_PLAYER.defaultMessage
                         )
                     }
+                    val nextExcludedStreamIds = if (shouldReExtract) mutableSetOf() else failedStreamIds
                     resolveAndStartOnlineStream(
                         generation = generation,
                         song = enrichedSong,
@@ -639,7 +641,7 @@ class UnifiedPlaybackController(
                         resumePositionMs = lastPos,
                         retriesRemaining = retriesRemaining - 1,
                         forceRefresh = shouldReExtract,
-                        failedStreamIds = failedStreamIds,
+                        failedStreamIds = nextExcludedStreamIds,
                         onStageChanged = onStageChanged,
                         onPrepared = onPrepared,
                         onCompletion = onCompletion,

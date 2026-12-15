@@ -198,6 +198,11 @@ fun ChannelDetailScreen(
             .fillMaxSize()
             .testTag("channel_detail_screen")
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ui.backdrop.DynamicBackdropLayer(
+                screenId = domain.backdrop.BackdropScreenId.CHANNEL_DETAIL,
+                modifier = Modifier.fillMaxSize()
+            )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -375,6 +380,7 @@ fun ChannelDetailScreen(
                 }
                 VideoChannelUiState.Idle -> Unit
             }
+        }
         }
     }
 

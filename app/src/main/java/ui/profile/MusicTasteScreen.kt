@@ -97,15 +97,19 @@ fun MusicTasteScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("profile_music_taste_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.PROFILE,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             // Top bar
             Row(

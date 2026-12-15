@@ -10,10 +10,14 @@ import android.os.Build
 import android.util.Log
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.model.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -33,6 +37,10 @@ object AlbumArtHelper {
             return bitmap.byteCount / 1024
         }
     }
+
+    // Companion cache for Compose ImageBitmap wrappers so recycled LazyColumn/LazyRow items
+    // avoid repeated asImageBitmap() allocations on every composition.
+    private val imageBitmapCache = object : LruCache<String, ImageBitmap>(256) {}
 
     // Negative cache to prevent repeated disk I/O and JNI calls for tracks without artwork
     private val noArtCache = object : LruCache<String, Boolean>(1000) {}
@@ -70,16 +78,74 @@ object AlbumArtHelper {
                     rawUrl = song.artworkUrl,
                     role = role
                 )
-                "online_${resolved.tier.cachePrefix}_${resolved.cacheKey}_${song.id}"
+                if (!song.artworkUrl.isNullOrBlank() && resolved.cacheKey.isNotBlank()) {
+                    // Share cached artwork across tracks sharing the exact same artwork URL
+                    "online_${resolved.tier.cachePrefix}_${resolved.cacheKey}"
+                } else {
+                    "online_${resolved.tier.cachePrefix}_${resolved.cacheKey}_${song.id}"
+                }
             }
-            song.sourceType == "DOWNLOADED" -> "dl_${song.id}_${song.uri}"
-            else -> "art_${song.albumId}_${song.id}"
+            song.sourceType == "DOWNLOADED" -> {
+                val artPath = song.artworkUrl?.takeIf { it.isNotBlank() }
+                if (artPath != null) "dl_art_${artPath.hashCode()}_${role.name}"
+                else "dl_${song.id}_${song.uri}_${role.name}"
+            }
+            song.albumId > 0L -> {
+                // Share MediaStore album artwork across all tracks in the same album to prevent
+                // 5-15x duplicate decodes and cache thrashing during library/album scrolling.
+                "album_${song.albumId}_${role.name}"
+            }
+            else -> "art_0_${song.id}_${role.name}"
         }
     }
 
+    internal fun cacheKeyForTesting(
+        song: Song,
+        role: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD
+    ): String = buildCacheKey(song, role)
+
+    internal fun putCachedBitmapForTesting(
+        song: Song,
+        bitmap: Bitmap,
+        role: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD
+    ) {
+        val key = buildCacheKey(song, role)
+        memoryCache.put(key, bitmap)
+        imageBitmapCache.put(key, bitmap.asImageBitmap())
+    }
+
+    internal fun cacheEntryCountForTesting(): Int = memoryCache.putCount()
+
     fun clearOnlineArtworkCache() {
         memoryCache.evictAll()
+        imageBitmapCache.evictAll()
         noArtCache.evictAll()
+    }
+
+    /**
+     * Releases cached artwork proportionally when Android signals memory pressure or UI backgrounding,
+     * keeping long listening sessions free of OOM/GC stutters without affecting audio playback.
+     */
+    fun trimMemory(level: Int) {
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                memoryCache.evictAll()
+                imageBitmapCache.evictAll()
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                imageBitmapCache.trimToSize(32)
+                memoryCache.trimToSize(memoryCache.maxSize() / 2)
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                imageBitmapCache.trimToSize(64)
+                memoryCache.trimToSize(memoryCache.maxSize() / 2)
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                imageBitmapCache.trimToSize(96)
+                memoryCache.trimToSize((memoryCache.maxSize() * 3) / 4)
+            }
+        }
     }
 
     internal fun targetDimensionForRole(role: data.artwork.ArtworkDisplayRole): Int = when (role) {
@@ -126,6 +192,28 @@ object AlbumArtHelper {
         return null
     }
 
+    /**
+     * Returns a cached Compose [ImageBitmap] for [song]/[role] or wraps [bitmap] once and caches it.
+     * Eliminates repeated `asImageBitmap()` wrapper creation while scrolling lists.
+     */
+    fun getCachedImageBitmap(
+        song: Song?,
+        role: data.artwork.ArtworkDisplayRole = data.artwork.ArtworkDisplayRole.CARD,
+        bitmap: Bitmap? = null
+    ): ImageBitmap? {
+        if (song == null || song.isDemoTrack) return bitmap?.asImageBitmap()
+        val key = buildCacheKey(song, role)
+        imageBitmapCache.get(key)?.let { return it }
+        if (role == data.artwork.ArtworkDisplayRole.THUMBNAIL) {
+            imageBitmapCache.get(buildCacheKey(song, data.artwork.ArtworkDisplayRole.CARD))?.let { return it }
+            imageBitmapCache.get(buildCacheKey(song, data.artwork.ArtworkDisplayRole.NOW_PLAYING))?.let { return it }
+        } else if (role == data.artwork.ArtworkDisplayRole.CARD) {
+            imageBitmapCache.get(buildCacheKey(song, data.artwork.ArtworkDisplayRole.NOW_PLAYING))?.let { return it }
+        }
+        val resolvedBitmap = bitmap ?: getCachedBitmap(song, role) ?: return null
+        return resolvedBitmap.asImageBitmap().also { imageBitmapCache.put(key, it) }
+    }
+
     suspend fun loadAlbumArt(
         context: Context,
         song: Song?,
@@ -152,9 +240,13 @@ object AlbumArtHelper {
 
         try {
             val result = decodeSemaphore.withPermit {
+                currentCoroutineContext().ensureActive()
                 getCachedBitmap(song, role)?.let { return@withPermit it }
                 if (noArtCache.get(cacheKey) == true) return@withPermit null
                 loadAlbumArtInternal(context, song, role, cacheKey)
+            }
+            if (result != null) {
+                imageBitmapCache.put(cacheKey, result.asImageBitmap())
             }
             deferred.complete(result)
             result

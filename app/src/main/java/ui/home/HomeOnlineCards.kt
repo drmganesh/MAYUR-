@@ -85,9 +85,11 @@ fun HomeOnlineTrendingCard(
     val haptic = LocalHapticFeedback.current
     val mappedSong = remember(track) { OnlineTrackMapper.toUnifiedSong(track) }
     val motionEnabled = rememberShouldAnimateHomeMotion(level = animationLevel, screenVisible = screenVisible)
-    val playPulseScale = if (motionEnabled && isCurrent && isPlaying) {
+    val sharedClock = ui.home.animations.LocalHomeAmbientClock.current
+    val pulseActive = motionEnabled && isCurrent && isPlaying
+    val fallbackPulseState = if (pulseActive && sharedClock == null) {
         val transition = rememberInfiniteTransition(label = "online_play_pulse_${track.stableId}")
-        val pulse by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 1.0f,
             targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
@@ -96,9 +98,8 @@ fun HomeOnlineTrendingCard(
             ),
             label = "online_play_pulse_scale"
         )
-        pulse
     } else {
-        1.0f
+        null
     }
 
     val cardShape = remember { RoundedCornerShape(20.dp) }
@@ -204,8 +205,14 @@ fun HomeOnlineTrendingCard(
                         .padding(8.dp)
                         .size(38.dp)
                         .graphicsLayer {
-                            scaleX = playPulseScale
-                            scaleY = playPulseScale
+                            val s = when {
+                                !pulseActive -> 1f
+                                sharedClock != null -> sharedClock.computePulseScale(pulseDelta = 0.08f, durationMillis = 950)
+                                fallbackPulseState != null -> fallbackPulseState.value
+                                else -> 1f
+                            }
+                            scaleX = s
+                            scaleY = s
                         }
                         .testTag("home_online_play_${track.stableId}")
                 ) {
@@ -412,11 +419,11 @@ fun HomeOnlineSkeletonRow(
     reduceMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val alpha = if (reduceMotion) {
-        0.55f
+    val alphaState: androidx.compose.runtime.State<Float>? = if (reduceMotion) {
+        null
     } else {
         val transition = rememberInfiniteTransition(label = "online_skeleton_${sectionType.name}")
-        val animatedAlpha by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0.35f,
             targetValue = 0.78f,
             animationSpec = infiniteRepeatable(
@@ -425,16 +432,17 @@ fun HomeOnlineSkeletonRow(
             ),
             label = "online_skeleton_alpha"
         )
-        animatedAlpha
     }
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         userScrollEnabled = false,
-        modifier = modifier.testTag("home_online_skeleton_${sectionType.name.lowercase()}")
+        modifier = modifier
+            .graphicsLayer { alpha = alphaState?.value ?: 0.55f }
+            .testTag("home_online_skeleton_${sectionType.name.lowercase()}")
     ) {
-        items(4) {
+        items(4, key = { "skel_${sectionType.name}_$it" }) {
             if (sectionType == DiscoverSectionType.POPULAR_ARTISTS) {
                 Column(
                     modifier = Modifier.width(94.dp),
@@ -444,7 +452,7 @@ fun HomeOnlineSkeletonRow(
                         modifier = Modifier
                             .size(84.dp)
                             .clip(CircleShape)
-                            .background(colors.surfaceTinted.copy(alpha = alpha))
+                            .background(colors.surfaceTinted)
                             .border(0.75.dp, colors.cardBorder, CircleShape)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -453,7 +461,7 @@ fun HomeOnlineSkeletonRow(
                             .width(68.dp)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(colors.surfaceTinted.copy(alpha = alpha))
+                            .background(colors.surfaceTinted)
                     )
                 }
             } else {
@@ -462,7 +470,7 @@ fun HomeOnlineSkeletonRow(
                         modifier = Modifier
                             .size(148.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(colors.surfaceTinted.copy(alpha = alpha))
+                            .background(colors.surfaceTinted)
                             .border(0.75.dp, colors.cardBorder, RoundedCornerShape(24.dp))
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -471,7 +479,7 @@ fun HomeOnlineSkeletonRow(
                             .fillMaxWidth(0.85f)
                             .height(13.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(colors.surfaceTinted.copy(alpha = alpha))
+                            .background(colors.surfaceTinted)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(
@@ -479,7 +487,7 @@ fun HomeOnlineSkeletonRow(
                             .fillMaxWidth(0.6f)
                             .height(11.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(colors.surfaceTinted.copy(alpha = alpha * 0.85f))
+                            .background(colors.surfaceTinted.copy(alpha = 0.85f))
                     )
                 }
             }

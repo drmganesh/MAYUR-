@@ -313,8 +313,13 @@ fun Modifier.playerArtworkGestures(
         }
     }
 
+    val doubleTapActive = config.gesturesEnabled &&
+        config.doubleTapEnabled &&
+        config.doubleTapAction != DoubleTapAction.NONE
+    val longPressActive = !config.gesturesEnabled || config.longPressStyleWheelEnabled
+
     this
-        .pointerInput(Unit) {
+        .pointerInput(doubleTapActive, longPressActive) {
             detectTapGestures(
                 onTap = {
                     val curConfig = latestConfig
@@ -347,51 +352,55 @@ fun Modifier.playerArtworkGestures(
                         SingleTapAction.NONE -> Unit
                     }
                 },
-                onLongPress = {
-                    val curConfig = latestConfig
-                    if (!curConfig.gesturesEnabled || curConfig.longPressStyleWheelEnabled) {
-                        triggerHaptic(HapticFeedbackType.LongPress)
-                        latestArtworkLongPress()
+                onLongPress = if (longPressActive) {
+                    {
+                        val curConfig = latestConfig
+                        if (!curConfig.gesturesEnabled || curConfig.longPressStyleWheelEnabled) {
+                            triggerHaptic(HapticFeedbackType.LongPress)
+                            latestArtworkLongPress()
+                        }
                     }
-                },
-                onDoubleTap = { offset ->
-                    val curConfig = latestConfig
-                    if (!curConfig.gesturesEnabled || !curConfig.doubleTapEnabled) return@detectTapGestures
-                    when (curConfig.doubleTapAction) {
-                        DoubleTapAction.SEEK_10S -> {
-                            triggerHaptic()
-                            val pos = latestPositionMs
-                            val dur = latestDurationMs
-                            if (offset.x < size.width / 2f) {
-                                val nextPos = (pos - 10_000L).coerceAtLeast(0L)
-                                latestSeekTo(nextPos)
-                                controller.showHud(GestureHudState(GestureHudType.SEEK_BACKWARD, "Rewind -10s"))
-                            } else {
-                                val nextPos = (pos + 10_000L).coerceAtMost(dur.coerceAtLeast(pos))
-                                latestSeekTo(nextPos)
-                                controller.showHud(GestureHudState(GestureHudType.SEEK_FORWARD, "Forward +10s"))
+                } else null,
+                onDoubleTap = if (doubleTapActive) {
+                    { offset ->
+                        val curConfig = latestConfig
+                        if (!curConfig.gesturesEnabled || !curConfig.doubleTapEnabled) return@detectTapGestures
+                        when (curConfig.doubleTapAction) {
+                            DoubleTapAction.SEEK_10S -> {
+                                triggerHaptic()
+                                val pos = latestPositionMs
+                                val dur = latestDurationMs
+                                if (offset.x < size.width / 2f) {
+                                    val nextPos = (pos - 10_000L).coerceAtLeast(0L)
+                                    latestSeekTo(nextPos)
+                                    controller.showHud(GestureHudState(GestureHudType.SEEK_BACKWARD, "Rewind -10s"))
+                                } else {
+                                    val nextPos = (pos + 10_000L).coerceAtMost(dur.coerceAtLeast(pos))
+                                    latestSeekTo(nextPos)
+                                    controller.showHud(GestureHudState(GestureHudType.SEEK_FORWARD, "Forward +10s"))
+                                }
                             }
-                        }
-                        DoubleTapAction.PLAY_PAUSE -> {
-                            triggerHaptic()
-                            val wasPlaying = latestIsPlaying
-                            latestTogglePlayPause()
-                            controller.showHud(
-                                GestureHudState(
-                                    GestureHudType.PLAY_PAUSE,
-                                    if (wasPlaying) "Paused" else "Playing",
-                                    isPlaying = !wasPlaying
+                            DoubleTapAction.PLAY_PAUSE -> {
+                                triggerHaptic()
+                                val wasPlaying = latestIsPlaying
+                                latestTogglePlayPause()
+                                controller.showHud(
+                                    GestureHudState(
+                                        GestureHudType.PLAY_PAUSE,
+                                        if (wasPlaying) "Paused" else "Playing",
+                                        isPlaying = !wasPlaying
+                                    )
                                 )
-                            )
+                            }
+                            DoubleTapAction.TOGGLE_FAVORITE -> {
+                                triggerHaptic()
+                                latestToggleFavorite?.invoke()
+                                controller.showHud(GestureHudState(GestureHudType.FAVORITE, "Favorite Updated"))
+                            }
+                            DoubleTapAction.NONE -> Unit
                         }
-                        DoubleTapAction.TOGGLE_FAVORITE -> {
-                            triggerHaptic()
-                            latestToggleFavorite?.invoke()
-                            controller.showHud(GestureHudState(GestureHudType.FAVORITE, "Favorite Updated"))
-                        }
-                        DoubleTapAction.NONE -> Unit
                     }
-                }
+                } else null
             )
         }
         .pointerInput(Unit) {
@@ -572,6 +581,8 @@ fun Modifier.playerScreenEdgeGestures(
         var dragY = 0f
         var inLeftEdge = false
         var inRightEdge = false
+        var lastEdgeUptimeMs = 0L
+        var lastActionUptimeMs = Long.MIN_VALUE
         val tracker = VelocityTracker()
 
         detectVerticalDragGestures(
@@ -593,19 +604,32 @@ fun Modifier.playerScreenEdgeGestures(
                 dragY = 0f
             },
             onDragEnd = {
-                if (!inLeftEdge && !inRightEdge) {
+                val cooldownElapsed = lastActionUptimeMs == Long.MIN_VALUE ||
+                    (lastEdgeUptimeMs - lastActionUptimeMs) >= 200L
+                if (!inLeftEdge && !inRightEdge && !controller.isMultiTouchPinchActive && cooldownElapsed) {
                     val curConfig = latestConfig
                     val velocityY = tracker.calculateVelocity().y
-                    if (curConfig.swipeDownToMinimizeEnabled &&
-                        (dragY > latestVerticalSwipeThreshold || velocityY > latestVelocityThresholdPx)
+                    when (
+                        PlayerEdgeGestureMath.resolveVerticalEdgeAction(
+                            dragYPx = dragY,
+                            velocityYPxPerSec = velocityY,
+                            thresholdPx = latestVerticalSwipeThreshold,
+                            velocityThresholdPxPerSec = latestVelocityThresholdPx,
+                            allowMinimizeDown = curConfig.swipeDownToMinimizeEnabled,
+                            allowOpenQueueUp = curConfig.swipeUpToOpenQueueEnabled
+                        )
                     ) {
-                        if (latestHapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnClose()
-                    } else if (curConfig.swipeUpToOpenQueueEnabled &&
-                        (dragY < -latestVerticalSwipeThreshold || velocityY < -latestVelocityThresholdPx)
-                    ) {
-                        if (latestHapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnOpenQueue()
+                        PlayerEdgeVerticalAction.MINIMIZE_PLAYER -> {
+                            lastActionUptimeMs = lastEdgeUptimeMs
+                            if (latestHapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnClose()
+                        }
+                        PlayerEdgeVerticalAction.OPEN_QUEUE -> {
+                            lastActionUptimeMs = lastEdgeUptimeMs
+                            if (latestHapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnOpenQueue()
+                        }
+                        PlayerEdgeVerticalAction.NONE -> Unit
                     }
                 }
                 inLeftEdge = false
@@ -615,6 +639,7 @@ fun Modifier.playerScreenEdgeGestures(
             onVerticalDrag = { change, amount ->
                 change.consume()
                 dragY += amount
+                lastEdgeUptimeMs = change.uptimeMillis
                 tracker.addPosition(change.uptimeMillis, Offset(0f, dragY))
                 val h = size.height.toFloat().coerceAtLeast(300f)
                 if (inRightEdge) {

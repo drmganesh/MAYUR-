@@ -275,8 +275,7 @@ private fun GlassBarMiniContent(
     onPlayPrevious: () -> Unit
 ) {
     val motionState = LocalEffectiveMotionState.current
-    val allowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        !motionState.isLowRamDevice && !motionState.isPowerSaveMode && motionState.ambientEffectsEnabled
+    val allowBlur = motionState.allowRealTimeBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Box(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_glass_bar")) {
         ArtworkAlbumView(
             song = song,
@@ -1143,8 +1142,7 @@ private fun BlurCardMiniContent(
     onPlayPrevious: () -> Unit
 ) {
     val motionState = LocalEffectiveMotionState.current
-    val allowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        !motionState.isLowRamDevice && !motionState.isPowerSaveMode && motionState.ambientEffectsEnabled
+    val allowBlur = motionState.allowRealTimeBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Box(modifier = Modifier.fillMaxWidth().testTag("mini_style_content_blur_card")) {
         ArtworkAlbumView(
             song = song,

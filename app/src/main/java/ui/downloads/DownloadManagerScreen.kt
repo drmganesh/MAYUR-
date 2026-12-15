@@ -110,15 +110,19 @@ fun DownloadManagerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("download_manager_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        ui.backdrop.DynamicBackdropLayer(
+            screenId = domain.backdrop.BackdropScreenId.DOWNLOADS,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             // Top Bar
             Row(

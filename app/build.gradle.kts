@@ -16,10 +16,12 @@ android {
     applicationId = "com.aistudio.sonora.musica"
     minSdk = 26
     targetSdk = 36
-    versionCode = 18
-    versionName = "1.5.1"
+    versionCode = 19
+    versionName = "1.5.2"
 
-    val trustedReleaseCert = (System.getenv("MAYUR_RELEASE_CERT_SHA256") ?: "")
+    val trustedReleaseCert = providers.environmentVariable("MAYUR_RELEASE_CERT_SHA256")
+      .orElse("")
+      .get()
       .trim()
       .replace(":", "")
       .replace(" ", "")
@@ -57,6 +59,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      isCrunchPngs = false
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -99,6 +102,18 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Parallelize JVM IR bytecode generation across all available CPU cores and skip Kotlin's
+// single-method quadratic peephole OptimizationMethodVisitor (D8/R8 handles DEX optimization).
+// Prevents 10m+ build timeouts on large Jetpack Compose screens.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+  compilerOptions {
+    freeCompilerArgs.addAll(
+      "-Xbackend-threads=0",
+      "-Xno-optimize"
+    )
+  }
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -115,7 +130,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  // implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.core.splashscreen)
   implementation(libs.androidx.palette)
@@ -172,7 +187,7 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
+  // debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }

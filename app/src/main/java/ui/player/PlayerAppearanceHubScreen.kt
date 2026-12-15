@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,8 +51,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +103,8 @@ enum class PlayerAppearanceSection(val id: String, val label: String) {
     CONTROLS("controls", "Control Customization")
 }
 
+private val MINI_PLAYER_STYLE_ROWS: List<List<MiniPlayerStyle>> = MiniPlayerStyle.entries.chunked(2)
+
 private val SAMPLE_PREVIEW_SONG = Song(
     id = -9001L,
     title = "Midnight Resonance",
@@ -150,25 +154,23 @@ fun PlayerAppearanceHubScreen(
     val colors = LocalEditorialColors.current
     val palette = LocalDynamicColorPalette.current
 
-    val currentStyle by viewModel.playerStyle.collectAsState()
-    val landscapeStyle by viewModel.landscapePlayerStyle.collectAsState()
-    val miniPlayerStyle by viewModel.miniPlayerStyle.collectAsState()
-    val lockScreenStyle by viewModel.lockScreenStyle.collectAsState()
-    val favoriteStyles by viewModel.favoritePlayerStyles.collectAsState()
-    val favoriteMiniStyles by viewModel.favoriteMiniPlayerStyles.collectAsState()
-    val appearance by viewModel.playerAppearance.collectAsState()
-    val gestureConfig by viewModel.playerGestureConfig.collectAsState()
-    val seekbarStyle by viewModel.seekbarStyle.collectAsState()
-    val authSessionState by viewModel.authSessionState.collectAsState()
-    val visualizerStyle by viewModel.visualizerStyle.collectAsState()
+    val currentStyle by viewModel.playerStyle.collectAsStateWithLifecycle()
+    val landscapeStyle by viewModel.landscapePlayerStyle.collectAsStateWithLifecycle()
+    val miniPlayerStyle by viewModel.miniPlayerStyle.collectAsStateWithLifecycle()
+    val lockScreenStyle by viewModel.lockScreenStyle.collectAsStateWithLifecycle()
+    val favoriteStyles by viewModel.favoritePlayerStyles.collectAsStateWithLifecycle()
+    val favoriteMiniStyles by viewModel.favoriteMiniPlayerStyles.collectAsStateWithLifecycle()
+    val appearance by viewModel.playerAppearance.collectAsStateWithLifecycle()
+    val gestureConfig by viewModel.playerGestureConfig.collectAsStateWithLifecycle()
+    val seekbarStyle by viewModel.seekbarStyle.collectAsStateWithLifecycle()
+    val authSessionState by viewModel.authSessionState.collectAsStateWithLifecycle()
+    val visualizerStyle by viewModel.visualizerStyle.collectAsStateWithLifecycle()
 
-    val currentSong by viewModel.currentSong.collectAsState()
-    val playbackInfo by viewModel.playbackInfo.collectAsState()
-    val queue by viewModel.queue.collectAsState()
-    val queueIndex by viewModel.queueIndex.collectAsState()
-    val currentTrackLyrics by viewModel.currentTrackLyrics.collectAsState()
-    val visualizerFrequencies by viewModel.visualizerFrequencies.collectAsState()
-    val waveformSamples by viewModel.waveformSamples.collectAsState()
+    val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
+    val playbackSummary by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val queueIndex by viewModel.queueIndex.collectAsStateWithLifecycle()
+    val currentTrackLyrics by viewModel.currentTrackLyrics.collectAsStateWithLifecycle()
 
     var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
     var selectedGroup by remember { mutableStateOf(PlayerStyleGroup.ALL) }
@@ -182,10 +184,20 @@ fun PlayerAppearanceHubScreen(
     }
 
     val effectiveMiniPreviewSong = currentSong ?: SAMPLE_PREVIEW_SONG
-    val effectiveMiniPreviewPlayback = if (currentSong != null) {
-        playbackInfo
-    } else {
-        PlaybackInfo(isPlaying = true, currentPositionMs = 74_000L, durationMs = SAMPLE_PREVIEW_SONG.durationMs)
+    val effectiveMiniPreviewPlayback = remember(currentSong?.id, currentSong?.durationMs, playbackSummary) {
+        if (currentSong != null) {
+            PlaybackInfo(
+                isPlaying = playbackSummary.isPlaying,
+                isBuffering = playbackSummary.isBuffering,
+                durationMs = currentSong?.durationMs ?: 0L,
+                playbackStage = playbackSummary.playbackStage,
+                statusMessage = playbackSummary.statusMessage,
+                playbackError = playbackSummary.playbackError,
+                playbackErrorKind = playbackSummary.playbackErrorKind
+            )
+        } else {
+            PlaybackInfo(isPlaying = true, currentPositionMs = 74_000L, durationMs = SAMPLE_PREVIEW_SONG.durationMs)
+        }
     }
 
     BackHandler(enabled = livePreviewFullStyle != null) {
@@ -527,7 +539,8 @@ fun PlayerAppearanceHubScreen(
                                         },
                                         onClick = { livePreviewFullStyle = currentStyle },
                                         miniPlayerStyle = activePreviewMini,
-                                        frequencies = visualizerFrequencies,
+                                        playbackInfoFlow = if (currentSong != null) viewModel.playbackInfo else null,
+                                        frequenciesFlow = if (currentSong != null) viewModel.visualizerFrequencies else null,
                                         queue = if (queue.isNotEmpty()) queue else SAMPLE_PREVIEW_QUEUE,
                                         queueIndex = if (queue.isNotEmpty()) queueIndex else 1
                                     )
@@ -536,9 +549,8 @@ fun PlayerAppearanceHubScreen(
                         }
 
                         // 20 Mini Player Style Cards with separate Preview & Favorite buttons
-                        val miniRows = MiniPlayerStyle.entries.chunked(2)
-                        items(miniRows.size, key = { idx -> "mini_row_$idx" }) { rowIdx ->
-                            val rowItems = miniRows[rowIdx]
+                        items(MINI_PLAYER_STYLE_ROWS.size, key = { idx -> "mini_row_$idx" }) { rowIdx ->
+                            val rowItems = MINI_PLAYER_STYLE_ROWS[rowIdx]
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -652,6 +664,33 @@ fun PlayerAppearanceHubScreen(
                                 selected = appearance.cornerRadius,
                                 onSelect = { opt -> viewModel.updatePlayerAppearance { it.copy(cornerRadius = opt) } }
                             )
+                        }
+                        item {
+                            val openBackdropStudio = ui.backdrop.LocalBackdropStudioLauncher.current
+                            androidx.compose.material3.Button(
+                                onClick = { openBackdropStudio(domain.backdrop.BackdropScreenId.MUSIC_PLAYER) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = colors.accentStrong,
+                                    contentColor = colors.onAccentStrong
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("player_open_backdrop_studio_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Customize Music Player Backdrop Studio",
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                         item {
                             HubChipGroupCard(
@@ -912,19 +951,29 @@ fun PlayerAppearanceHubScreen(
                 var sampleIsPlaying by remember(targetPreviewStyle) { mutableStateOf(true) }
                 var samplePosMs by remember(targetPreviewStyle) { mutableLongStateOf(48_000L) }
                 val previewGestureController = rememberPlayerGestureController()
+                val livePreviewPlaybackInfo by viewModel.playbackInfo.collectAsStateWithLifecycle()
+                val emptyArr = remember { FloatArray(0) }
+                val previewFrequencies = if (PlayerAudioStreamRequirement.requiresLiveFrequencies(targetPreviewStyle)) {
+                    val f by viewModel.visualizerFrequencies.collectAsStateWithLifecycle()
+                    f
+                } else emptyArr
+                val previewWaveform = if (PlayerAudioStreamRequirement.requiresLiveWaveform(targetPreviewStyle, seekbarStyle)) {
+                    val w by viewModel.waveformSamples.collectAsStateWithLifecycle()
+                    w
+                } else emptyArr
 
                 val previewState = remember(
                     targetPreviewStyle,
                     currentSong,
-                    playbackInfo,
+                    livePreviewPlaybackInfo,
                     sampleIsPlaying,
                     samplePosMs,
                     seekbarStyle,
                     appearance,
                     gestureConfig,
                     palette,
-                    visualizerFrequencies,
-                    waveformSamples,
+                    previewFrequencies,
+                    previewWaveform,
                     visualizerStyle,
                     queue,
                     queueIndex,
@@ -939,14 +988,14 @@ fun PlayerAppearanceHubScreen(
                                 durationMs = SAMPLE_PREVIEW_SONG.durationMs
                             )
                         } else {
-                            playbackInfo
+                            livePreviewPlaybackInfo
                         },
                         seekbarStyle = seekbarStyle,
                         appearance = appearance,
                         gestureConfig = gestureConfig,
                         dynamicPalette = palette,
-                        frequencies = visualizerFrequencies,
-                        waveformSamples = waveformSamples,
+                        frequencies = previewFrequencies,
+                        waveformSamples = previewWaveform,
                         isVisualizerActive = false,
                         visualizerStyle = visualizerStyle,
                         isNowPlayingActive = true,
