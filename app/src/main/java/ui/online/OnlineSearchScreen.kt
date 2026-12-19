@@ -624,6 +624,7 @@ fun OnlineSearchScreen(
                                     onDownloadClick = { viewModel.requestDownloadTrack(item) },
                                     onClick = {
                                         if (item.kind == OnlineItemKind.TRACK) {
+                                            viewModel.recordSearchSelectionForRecommendations(state.page.query, item)
                                             viewModel.playOnlineTrack(item, playableTracks)
                                         } else {
                                             viewModel.openOnlineCollection(item)

@@ -40,7 +40,9 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +83,7 @@ import data.artwork.ArtworkDisplayRole
 import data.online.OnlineTrackMapper
 import domain.online.DiscoverSectionType
 import domain.online.OnlineTrack
+import domain.online.RecommendationFeedbackType
 import domain.online.RecommendedSongItem
 import domain.online.SonoraPersonalizedRecommendationEngine
 import domain.online.SonoraRecommendUiState
@@ -113,6 +116,9 @@ fun SonoraRecommendSection(
     onPlayNext: (OnlineTrack) -> Unit,
     onToggleLike: (OnlineTrack) -> Unit,
     onDislikeTrack: (OnlineTrack) -> Unit,
+    onFeedback: (OnlineTrack, RecommendationFeedbackType) -> Unit = { track, type ->
+        if (type != RecommendationFeedbackType.MORE_LIKE_THIS) onDislikeTrack(track)
+    },
     onOpenArtist: (OnlineTrack) -> Unit,
     onOpenAlbum: (OnlineTrack) -> Unit,
     onMoreOptions: (OnlineTrack) -> Unit,
@@ -293,6 +299,7 @@ fun SonoraRecommendSection(
                             onPlayNext = { onPlayNext(track) },
                             onToggleLike = { onToggleLike(track) },
                             onDislike = { onDislikeTrack(track) },
+                            onFeedback = { type -> onFeedback(track, type) },
                             onOpenArtist = { onOpenArtist(track) },
                             onOpenAlbum = { onOpenAlbum(track) },
                             onMoreOptions = { onMoreOptions(track) }
@@ -387,6 +394,7 @@ private fun SonoraRecommendSongCard(
     onPlayNext: () -> Unit,
     onToggleLike: () -> Unit,
     onDislike: () -> Unit,
+    onFeedback: (RecommendationFeedbackType) -> Unit,
     onOpenArtist: () -> Unit,
     onOpenAlbum: () -> Unit,
     onMoreOptions: () -> Unit,
@@ -699,6 +707,24 @@ private fun SonoraRecommendSongCard(
                         }
                         HorizontalDivider(color = colors.cardBorder)
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sonora_recommend_action_more_like), fontFamily = PlusJakartaFontFamily) },
+                            leadingIcon = { Icon(Icons.Rounded.ThumbUpOffAlt, contentDescription = null, tint = colors.accentStrong) },
+                            modifier = Modifier.testTag("sonora_recommend_menu_more_like"),
+                            onClick = {
+                                menuExpanded = false
+                                onFeedback(RecommendationFeedbackType.MORE_LIKE_THIS)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sonora_recommend_action_less_like), fontFamily = PlusJakartaFontFamily) },
+                            leadingIcon = { Icon(Icons.Rounded.ThumbDownOffAlt, contentDescription = null, tint = colors.textSecondary) },
+                            modifier = Modifier.testTag("sonora_recommend_menu_less_like"),
+                            onClick = {
+                                menuExpanded = false
+                                onFeedback(RecommendationFeedbackType.LESS_LIKE_THIS)
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.sonora_recommend_action_dislike), fontFamily = PlusJakartaFontFamily) },
                             leadingIcon = { Icon(Icons.Rounded.ThumbDownOffAlt, contentDescription = null, tint = colors.textSecondary) },
                             modifier = Modifier.testTag("sonora_recommend_menu_dislike"),
@@ -707,6 +733,26 @@ private fun SonoraRecommendSongCard(
                                 onDislike()
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sonora_recommend_action_dont_rec_song), fontFamily = PlusJakartaFontFamily) },
+                            leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = colors.textSecondary) },
+                            modifier = Modifier.testTag("sonora_recommend_menu_dont_rec_song"),
+                            onClick = {
+                                menuExpanded = false
+                                onFeedback(RecommendationFeedbackType.DONT_RECOMMEND_SONG)
+                            }
+                        )
+                        if (SonoraPersonalizedRecommendationEngine.isValidArtistName(track.artist)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.sonora_recommend_action_dont_rec_artist), fontFamily = PlusJakartaFontFamily) },
+                                leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = colors.textSecondary) },
+                                modifier = Modifier.testTag("sonora_recommend_menu_dont_rec_artist"),
+                                onClick = {
+                                    menuExpanded = false
+                                    onFeedback(RecommendationFeedbackType.DONT_RECOMMEND_ARTIST)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.sonora_recommend_action_more), fontFamily = PlusJakartaFontFamily) },
                             leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.textSecondary) },

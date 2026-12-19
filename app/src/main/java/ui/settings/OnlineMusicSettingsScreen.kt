@@ -114,6 +114,8 @@ fun OnlineMusicSettingsScreen(
     val isNetworkOnline by viewModel.isNetworkOnline.collectAsStateWithLifecycle()
     val musicSettings by viewModel.musicExperienceSettings.collectAsState()
     val qualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
+    val privacySettings by viewModel.personalizationPrivacySettings.collectAsStateWithLifecycle()
+    val feedbackEntries by viewModel.recommendationFeedbackEntries.collectAsStateWithLifecycle()
 
     val savedOnlineTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
     val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
@@ -628,6 +630,22 @@ fun OnlineMusicSettingsScreen(
                             modifier = Modifier.testTag("online_settings_open_music_experience")
                         )
                     }
+                }
+
+                // C2. PERSONALIZATION PRIVACY CONTROLS (100% On-Device)
+                item(key = "online_settings_personalization_controls") {
+                    PersonalizationControlsSection(
+                        privacySettings = privacySettings,
+                        feedbackEntries = feedbackEntries,
+                        colors = colors,
+                        onSetEnabled = { viewModel.setPersonalizationEnabled(it) },
+                        onSetPaused = { viewModel.setPersonalizationPaused(it) },
+                        onClearRecent = { viewModel.clearRecentTasteProfile() },
+                        onResetLongTerm = { viewModel.resetLongTermTasteProfile() },
+                        onClearHistory = { viewModel.clearRecommendationHistory() },
+                        onResetAll = { viewModel.resetAllRecommendationData() },
+                        onRemoveFeedback = { viewModel.removeRecommendationFeedback(it) }
+                    )
                 }
 
                 // D. ONLINE MUSIC LIBRARY

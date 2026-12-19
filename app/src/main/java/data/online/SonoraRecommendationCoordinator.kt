@@ -17,8 +17,10 @@ import domain.online.OnlineMusicProvider
 import domain.online.OnlineResult
 import domain.online.OnlineSearchFilter
 import domain.online.OnlineTrack
+import domain.online.PersonalizationPrivacySettings
 import domain.online.RecommendedSongItem
 import domain.online.RegionMusicEligibilityFilter
+import domain.online.SessionTasteProfile
 import domain.online.SonoraPersonalizedRecommendationEngine
 import domain.online.SonoraRecommendUiState
 import domain.online.SonoraRecommendWeights
@@ -29,9 +31,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Snapshot of purely local SONORA user data used to build personalized recommendations.
+ * Snapshot of purely local MAYUR user data used to build personalized recommendations.
+ * Never uploaded or transmitted outside the device.
  */
 data class LocalPersonalizationSnapshot(
     val likedLocalSongs: List<Song>,
@@ -48,13 +52,15 @@ data class LocalPersonalizationSnapshot(
     val languageCode: String,
     val discoverLanguage: DiscoverMusicLanguage,
     val strictIndiaOnly: Boolean = RegionMusicEligibilityFilter.isIndiaRegion(countryCode),
-    val musicTasteProfile: MusicTasteProfile = MusicTasteProfile()
+    val musicTasteProfile: MusicTasteProfile = MusicTasteProfile(),
+    val localDownloadedUrls: Set<String> = emptySet(),
+    val offlineOnlyLocalMode: Boolean = false
 )
 
 /**
- * Coordinates real NewPipe Extractor candidate discovery, local-only taste profiling,
- * weighted ranking, caching, offline resilience, and unavailable-track filtering for
- * SONORA's "Sonora Recommend" Home section.
+ * Coordinates real provider candidate discovery (sending ONLY ordinary catalogue keywords),
+ * local-only layered taste profiling, ephemeral session mood tracking, privacy controls,
+ * categorized hybrid ranking, caching, offline resilience, and unavailable-track filtering.
  */
 class SonoraRecommendationCoordinator(
     private val cachePreferences: SonoraRecommendationCachePreferences,
@@ -70,7 +76,7 @@ class SonoraRecommendationCoordinator(
     private val weights: SonoraRecommendWeights = SonoraRecommendWeights()
 ) {
     companion object {
-        private const val CACHE_TTL_MS = 20L * 60L * 1000L // 20 minutes before automatic refresh
+        private const val CACHE_TTL_MS = 20L * 60L * 1000L
         private const val MAX_PARALLEL_SEED_QUERIES = 3
 
         fun fromRepository(
@@ -103,6 +109,37 @@ class SonoraRecommendationCoordinator(
     }
 
     private val unavailableTrackUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // Ephemeral in-memory listening session mood profile (never persisted to long-term taste)
+    private val activeSessionProfile = AtomicReference(SessionTasteProfile())
+
+    fun recordSessionTrackPlay(
+        title: String,
+        artist: String,
+        album: String = "",
+        genre: String = "",
+        durationMs: Long = 0L,
+        privacySettings: PersonalizationPrivacySettings = PersonalizationPrivacySettings(),
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (!privacySettings.enabled || privacySettings.paused) return
+        activeSessionProfile.updateAndGet { current ->
+            SonoraPersonalizedRecommendationEngine.updateSessionTasteProfile(
+                current = current,
+                title = title,
+                artist = artist,
+                album = album,
+                genre = genre,
+                durationMs = durationMs,
+                nowMs = nowMs
+            )
+        }
+    }
+
+    fun getActiveSessionProfile(): SessionTasteProfile = activeSessionProfile.get()
+
+    fun clearSessionProfile() {
+        activeSessionProfile.set(SessionTasteProfile())
+    }
 
     fun markTrackUnavailable(contentUrl: String) {
         val norm = SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(contentUrl)
@@ -114,13 +151,8 @@ class SonoraRecommendationCoordinator(
     fun getUnavailableUrlsSnapshot(): Set<String> = unavailableTrackUrls.toSet()
 
     /**
-     * Loads or refreshes personalized recommendations for Online Music Home.
-     *
-     * - Returns fresh cached recommendations if valid and [forceRefresh] is false.
-     * - When offline, gracefully returns cached region-compatible recommendations without crashing.
-     * - When online, combines already-loaded discover sections with up to 3 targeted NewPipe queries
-     *   (plus followed artist tracks when available), ranks with [SonoraPersonalizedRecommendationEngine],
-     *   and caches metadata locally.
+     * Loads or refreshes personalized (or non-personalized when disabled) categorized
+     * recommendations strictly using on-device profiling.
      */
     suspend fun loadRecommendations(
         snapshot: LocalPersonalizationSnapshot,
@@ -131,7 +163,10 @@ class SonoraRecommendationCoordinator(
         refreshGeneration: Int,
         nowMs: Long = System.currentTimeMillis()
     ): SonoraRecommendUiState = withContext(Dispatchers.IO) {
+        val privacySettings = cachePreferences.getPrivacySettingsOnce()
         val interactions = cachePreferences.getInteractionSignalOnce()
+        val sessionProfile = if (privacySettings.enabled) activeSessionProfile.get() else SessionTasteProfile()
+
         val profile = SonoraPersonalizedRecommendationEngine.buildUserTasteProfile(
             likedLocalSongs = snapshot.likedLocalSongs,
             likedOnlineSongs = snapshot.likedOnlineSongs,
@@ -150,7 +185,9 @@ class SonoraRecommendationCoordinator(
             strictIndiaOnly = snapshot.strictIndiaOnly,
             weights = weights,
             nowMs = nowMs,
-            musicTasteProfile = snapshot.musicTasteProfile
+            musicTasteProfile = snapshot.musicTasteProfile,
+            sessionProfile = sessionProfile,
+            privacySettings = privacySettings
         )
 
         val cached = cachePreferences.getCachedRecommendationsOnce()
@@ -159,12 +196,26 @@ class SonoraRecommendationCoordinator(
             cached.discoverLanguageId.equals(profile.discoverLanguage.id, ignoreCase = true) &&
             (cached.providerKey.isBlank() || cached.providerKey.equals(provider.key, ignoreCase = true))
 
-        // Offline mode: serve cached recommendations cleanly, never crash
+        // Offline mode: retain local taste profile, NEVER display unavailable online tracks as playable
         if (!isNetworkOnline) {
-            val cachedRegionEligible = filterCachedForCurrentRules(cached, profile, interactions)
+            val cachedRegionEligible = filterCachedForCurrentRules(
+                cached = cached,
+                profile = profile,
+                interactions = interactions,
+                offlineDownloadedUrls = snapshot.localDownloadedUrls,
+                requireOfflinePlayable = snapshot.offlineOnlyLocalMode
+            )
             return@withContext if (cachedRegionEligible.isNotEmpty()) {
+                val (items, sections) = SonoraPersonalizedRecommendationEngine.rankCategorizedRecommendations(
+                    candidates = cachedRegionEligible.map { it.track },
+                    profile = profile,
+                    interactions = interactions,
+                    unavailableTrackUrls = unavailableTrackUrls,
+                    weights = weights,
+                    refreshGeneration = refreshGeneration
+                )
                 SonoraRecommendUiState(
-                    items = cachedRegionEligible,
+                    items = items.ifEmpty { cachedRegionEligible },
                     isLoading = false,
                     isRefreshing = false,
                     isColdStartDiscovery = !profile.hasPersonalizationSignals,
@@ -172,7 +223,12 @@ class SonoraRecommendationCoordinator(
                     errorMessage = null,
                     profileSummary = profile.summarySubtitle,
                     lastUpdatedAtMs = cached?.cachedAtMs ?: 0L,
-                    refreshGeneration = refreshGeneration
+                    refreshGeneration = refreshGeneration,
+                    sections = sections,
+                    musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+                    privacySettings = privacySettings,
+                    sessionMoodLabel = sessionProfile.dominantMoodLabel,
+                    feedbackEntries = interactions.feedbackEntries
                 )
             } else {
                 SonoraRecommendUiState(
@@ -181,10 +237,15 @@ class SonoraRecommendationCoordinator(
                     isRefreshing = false,
                     isColdStartDiscovery = !profile.hasPersonalizationSignals,
                     isServingCachedOffline = false,
-                    errorMessage = "You're offline. Reconnect to refresh ${domain.branding.AppBranding.RECOMMEND_NAME}.",
+                    errorMessage = "You're offline. Your taste stays saved on-device — reconnect to load fresh online picks.",
                     profileSummary = profile.summarySubtitle,
                     lastUpdatedAtMs = 0L,
-                    refreshGeneration = refreshGeneration
+                    refreshGeneration = refreshGeneration,
+                    sections = emptyList(),
+                    musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+                    privacySettings = privacySettings,
+                    sessionMoodLabel = sessionProfile.dominantMoodLabel,
+                    feedbackEntries = interactions.feedbackEntries
                 )
             }
         }
@@ -195,8 +256,22 @@ class SonoraRecommendationCoordinator(
             val interactedAfterCache = interactions.lastUpdatedAtMs > cached.cachedAtMs ||
                 snapshot.musicTasteProfile.lastUpdatedAtMs > cached.cachedAtMs
             if (isFresh && !interactedAfterCache) {
-                val validCached = filterCachedForCurrentRules(cached, profile, interactions)
+                val validCached = filterCachedForCurrentRules(
+                    cached = cached,
+                    profile = profile,
+                    interactions = interactions,
+                    offlineDownloadedUrls = snapshot.localDownloadedUrls,
+                    requireOfflinePlayable = false
+                )
                 if (validCached.isNotEmpty()) {
+                    val (_, sections) = SonoraPersonalizedRecommendationEngine.rankCategorizedRecommendations(
+                        candidates = validCached.map { it.track },
+                        profile = profile,
+                        interactions = interactions,
+                        unavailableTrackUrls = unavailableTrackUrls,
+                        weights = weights,
+                        refreshGeneration = refreshGeneration
+                    )
                     return@withContext SonoraRecommendUiState(
                         items = validCached,
                         isLoading = false,
@@ -206,13 +281,18 @@ class SonoraRecommendationCoordinator(
                         errorMessage = null,
                         profileSummary = profile.summarySubtitle,
                         lastUpdatedAtMs = cached.cachedAtMs,
-                        refreshGeneration = refreshGeneration
+                        refreshGeneration = refreshGeneration,
+                        sections = sections,
+                        musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+                        privacySettings = privacySettings,
+                        sessionMoodLabel = sessionProfile.dominantMoodLabel,
+                        feedbackEntries = interactions.feedbackEntries
                     )
                 }
             }
         }
 
-        // Gather real candidates from existing discover sections (zero extra network overhead)
+        // Gather candidates from already-loaded discover sections (zero extra network overhead)
         val candidatePool = mutableListOf<OnlineTrack>()
         existingDiscoverSections.values
             .filterIsInstance<DiscoverSectionState.Success>()
@@ -220,7 +300,6 @@ class SonoraRecommendationCoordinator(
             .filter { it.kind == OnlineItemKind.TRACK }
             .forEach { candidatePool.add(it) }
 
-        // Select up to MAX_PARALLEL_SEED_QUERIES rotated by refreshGeneration so Refresh discovers new tracks
         val allSeeds = profile.seedQueries
         val rotatedSeeds = if (allSeeds.isNotEmpty() && refreshGeneration > 0) {
             val offset = refreshGeneration % allSeeds.size
@@ -231,6 +310,7 @@ class SonoraRecommendationCoordinator(
 
         var lastNetworkError: String? = null
         coroutineScope {
+            // ONLY ordinary catalogue search strings leave the device — never profiles or history.
             val searchJobs = rotatedSeeds.map { seed ->
                 async {
                     searchCandidates(
@@ -242,31 +322,35 @@ class SonoraRecommendationCoordinator(
                 }
             }
 
-            // Also pull latest/popular tracks from the highest-priority followed artist when available
-            val followedJob = snapshot.followedOnlineArtists
-                .firstOrNull { artist ->
-                    artist.contentUrl.isNotBlank() &&
-                        (!profile.strictIndiaOnly ||
-                            RegionMusicEligibilityFilter.isVerifiedIndianMusic(artist.name, artist.name))
-                }
-                ?.let { followed ->
-                    async {
-                        fetchFollowedArtistTracks(
-                            OnlineTrack(
-                                stableId = followed.stableId,
-                                serviceId = followed.serviceId,
-                                providerKey = followed.providerKey.ifBlank { provider.key },
-                                providerName = followed.providerName.ifBlank { provider.displayName },
-                                contentUrl = followed.contentUrl,
-                                title = followed.name,
-                                artist = followed.name,
-                                artistUrl = followed.contentUrl,
-                                artworkUrl = followed.artworkUrl,
-                                kind = OnlineItemKind.ARTIST
-                            )
-                        )
+            val followedJob = if (privacySettings.enabled && interactions.longTermResetAtMs <= 0L) {
+                snapshot.followedOnlineArtists
+                    .firstOrNull { artist ->
+                        artist.contentUrl.isNotBlank() &&
+                            SonoraPersonalizedRecommendationEngine.normalizeKey(artist.name) !in interactions.blockedArtistKeys &&
+                            (!profile.strictIndiaOnly ||
+                                RegionMusicEligibilityFilter.isVerifiedIndianMusic(artist.name, artist.name))
                     }
-                }
+                    ?.let { followed ->
+                        async {
+                            fetchFollowedArtistTracks(
+                                OnlineTrack(
+                                    stableId = followed.stableId,
+                                    serviceId = followed.serviceId,
+                                    providerKey = followed.providerKey.ifBlank { provider.key },
+                                    providerName = followed.providerName.ifBlank { provider.displayName },
+                                    contentUrl = followed.contentUrl,
+                                    title = followed.name,
+                                    artist = followed.name,
+                                    artistUrl = followed.contentUrl,
+                                    artworkUrl = followed.artworkUrl,
+                                    kind = OnlineItemKind.ARTIST
+                                )
+                            )
+                        }
+                    }
+            } else {
+                null
+            }
 
             searchJobs.awaitAll().forEach { result ->
                 when (result) {
@@ -281,7 +365,7 @@ class SonoraRecommendationCoordinator(
             }
         }
 
-        val ranked = SonoraPersonalizedRecommendationEngine.rankRecommendations(
+        val (ranked, sections) = SonoraPersonalizedRecommendationEngine.rankCategorizedRecommendations(
             candidates = candidatePool,
             profile = profile,
             interactions = interactions,
@@ -291,6 +375,9 @@ class SonoraRecommendationCoordinator(
         )
 
         if (ranked.isNotEmpty()) {
+            val allCacheableItems = (ranked + sections.flatMap { it.items })
+                .distinctBy { SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(it.track.contentUrl) }
+                .take(36)
             cachePreferences.saveCachedRecommendations(
                 CachedSonoraRecommendations(
                     countryCode = profile.countryCode,
@@ -299,7 +386,7 @@ class SonoraRecommendationCoordinator(
                     profileSummary = profile.summarySubtitle,
                     isColdStartDiscovery = !profile.hasPersonalizationSignals,
                     cachedAtMs = nowMs,
-                    items = ranked
+                    items = allCacheableItems
                 )
             )
             cachePreferences.recordShownTracks(ranked.map { it.track.contentUrl })
@@ -312,12 +399,22 @@ class SonoraRecommendationCoordinator(
                 errorMessage = null,
                 profileSummary = profile.summarySubtitle,
                 lastUpdatedAtMs = nowMs,
-                refreshGeneration = refreshGeneration
+                refreshGeneration = refreshGeneration,
+                sections = sections,
+                musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+                privacySettings = privacySettings,
+                sessionMoodLabel = sessionProfile.dominantMoodLabel,
+                feedbackEntries = interactions.feedbackEntries
             )
         }
 
-        // Fallback to valid cached recommendations if live network extraction yielded empty/error
-        val fallbackCached = filterCachedForCurrentRules(cached, profile, interactions)
+        val fallbackCached = filterCachedForCurrentRules(
+            cached = cached,
+            profile = profile,
+            interactions = interactions,
+            offlineDownloadedUrls = snapshot.localDownloadedUrls,
+            requireOfflinePlayable = false
+        )
         if (fallbackCached.isNotEmpty()) {
             return@withContext SonoraRecommendUiState(
                 items = fallbackCached,
@@ -328,7 +425,12 @@ class SonoraRecommendationCoordinator(
                 errorMessage = null,
                 profileSummary = profile.summarySubtitle,
                 lastUpdatedAtMs = cached?.cachedAtMs ?: 0L,
-                refreshGeneration = refreshGeneration
+                refreshGeneration = refreshGeneration,
+                sections = emptyList(),
+                musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+                privacySettings = privacySettings,
+                sessionMoodLabel = sessionProfile.dominantMoodLabel,
+                feedbackEntries = interactions.feedbackEntries
             )
         }
 
@@ -345,29 +447,43 @@ class SonoraRecommendationCoordinator(
             ),
             profileSummary = profile.summarySubtitle,
             lastUpdatedAtMs = 0L,
-            refreshGeneration = refreshGeneration
+            refreshGeneration = refreshGeneration,
+            sections = emptyList(),
+            musicDna = profile.musicDna.takeIf { profile.hasPersonalizationSignals && privacySettings.enabled },
+            privacySettings = privacySettings,
+            sessionMoodLabel = sessionProfile.dominantMoodLabel,
+            feedbackEntries = interactions.feedbackEntries
         )
     }
 
     private fun filterCachedForCurrentRules(
         cached: CachedSonoraRecommendations?,
         profile: SonoraUserTasteProfile,
-        interactions: domain.online.UserMusicInteractionSignal
+        interactions: domain.online.UserMusicInteractionSignal,
+        offlineDownloadedUrls: Set<String>,
+        requireOfflinePlayable: Boolean
     ): List<RecommendedSongItem> {
         if (cached == null) return emptyList()
         if (!cached.countryCode.equals(profile.countryCode, ignoreCase = true)) return emptyList()
-        val dislikedUrls = interactions.dislikedTrackUrls
+        val dislikedUrls = (
+            interactions.dislikedTrackUrls + interactions.notInterestedTrackUrls
+            ).map { SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(it) }.toSet()
+        val excludedIds = interactions.dislikedTrackIds + interactions.notInterestedTrackIds
+        val normalizedOffline = offlineDownloadedUrls
             .map { SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(it) }
             .toSet()
+
         return cached.items.filter { item ->
             val track = item.track
             val normUrl = SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(track.contentUrl)
+            val normArtist = SonoraPersonalizedRecommendationEngine.normalizeKey(track.artist)
             if (!SonoraPersonalizedRecommendationEngine.isCandidateMetadataPlayable(track)) return@filter false
             if (normUrl in unavailableTrackUrls) return@filter false
-            if (track.stableId in interactions.dislikedTrackIds || normUrl in dislikedUrls) return@filter false
+            if (track.stableId in excludedIds || normUrl in dislikedUrls) return@filter false
+            if (normArtist.isNotBlank() && normArtist in interactions.blockedArtistKeys) return@filter false
             if (profile.strictIndiaOnly && !RegionMusicEligibilityFilter.isVerifiedIndianTrack(track)) return@filter false
+            if (requireOfflinePlayable && !item.isPlayableOffline && normUrl !in normalizedOffline) return@filter false
             true
         }
     }
-
 }

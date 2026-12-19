@@ -1001,6 +1001,9 @@ fun HomeScreen(
                                         viewModel.toggleFavorite(OnlineTrackMapper.toUnifiedSong(it))
                                     },
                                     onDislikeRecommended = { viewModel.dislikeRecommendedTrack(it) },
+                                    onRecommendationFeedback = { track, type ->
+                                        viewModel.submitRecommendationFeedback(track, type)
+                                    },
                                     onOpenRecommendedArtist = { viewModel.openRecommendedArtist(it) },
                                     onOpenRecommendedAlbum = { viewModel.openRecommendedAlbum(it) },
                                     hasMusicMiniPlayer = currentSong != null,

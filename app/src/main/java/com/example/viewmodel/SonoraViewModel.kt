@@ -487,6 +487,16 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private var sonoraRecommendJob: Job? = null
     private var sonoraRecommendDebounceJob: Job? = null
     private var sonoraRecommendGeneration: Int = 0
+    val personalizationPrivacySettings: StateFlow<domain.online.PersonalizationPrivacySettings> =
+        sonoraRecommendCachePrefs.privacySettingsFlow.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            domain.online.PersonalizationPrivacySettings()
+        )
+    val recommendationFeedbackEntries: StateFlow<List<domain.online.RecommendationFeedbackEntry>> =
+        sonoraRecommendCachePrefs.interactionSignalFlow
+            .map { it.feedbackEntries }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _onlineCollectionState = MutableStateFlow<OnlineCollectionUiState>(OnlineCollectionUiState.Idle)
     val onlineCollectionState: StateFlow<OnlineCollectionUiState> = _onlineCollectionState.asStateFlow()
@@ -5293,6 +5303,15 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             if (song.playCount >= 1) {
                 sonoraRecommendCachePrefs.recordRepeatedListen(song.id, song.artist)
             }
+            val privacy = sonoraRecommendCachePrefs.getPrivacySettingsOnce()
+            sonoraRecommendationCoordinator.recordSessionTrackPlay(
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                genre = song.genre,
+                durationMs = song.durationMs,
+                privacySettings = privacy
+            )
         }
     }
 
@@ -5620,6 +5639,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 dao.clearOnlineSearchHistory()
                 dao.clearVideoSearchHistory()
                 sonoraRecommendCachePrefs.clearAllForHistoryReset()
+                sonoraRecommendationCoordinator.clearSessionProfile()
             }.onFailure { e ->
                 Log.w(TAG, "Failed clearing listening history: ${e.message}")
             }
@@ -6598,7 +6618,12 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
+            val targetSong = _allSongs.value.firstOrNull { it.id == songId }
+                ?: allOnlineTracks.value.firstOrNull { it.id == songId }
             dao.removeSongFromPlaylist(playlistId, songId)
+            if (targetSong != null) {
+                sonoraRecommendCachePrefs.recordPlaylistRemoval(targetSong.contentUrl, targetSong.artist)
+            }
         }
     }
 
@@ -7078,21 +7103,159 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun dislikeRecommendedTrack(track: OnlineTrack) {
+        submitRecommendationFeedback(
+            track = track,
+            type = domain.online.RecommendationFeedbackType.DONT_RECOMMEND_SONG
+        )
+    }
+
+    fun submitRecommendationFeedback(
+        track: OnlineTrack,
+        type: domain.online.RecommendationFeedbackType
+    ) {
         val normUrl = domain.online.SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(track.contentUrl)
-        _sonoraRecommendState.update { current ->
-            current.copy(
-                items = current.items.filterNot { item ->
-                    item.track.stableId == track.stableId ||
-                        domain.online.SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(item.track.contentUrl) == normUrl
+        val normArtist = domain.online.SonoraPersonalizedRecommendationEngine.normalizeKey(track.artist)
+        val detectedLang = domain.online.SonoraPersonalizedRecommendationEngine.detectIndianLanguage(
+            track.title, track.artist, track.album
+        ).orEmpty()
+        val detectedMood = domain.online.SonoraPersonalizedRecommendationEngine.detectMoods(
+            "${track.title} ${track.album}"
+        ).firstOrNull().orEmpty()
+
+        val shouldHideImmediately = type != domain.online.RecommendationFeedbackType.MORE_LIKE_THIS
+        if (shouldHideImmediately) {
+            _sonoraRecommendState.update { current ->
+                fun matchesTrackOrArtist(itemTrack: OnlineTrack): Boolean {
+                    val itemNormUrl = domain.online.SonoraPersonalizedRecommendationEngine.normalizeTrackUrl(itemTrack.contentUrl)
+                    val itemNormArtist = domain.online.SonoraPersonalizedRecommendationEngine.normalizeKey(itemTrack.artist)
+                    return if (type == domain.online.RecommendationFeedbackType.DONT_RECOMMEND_ARTIST) {
+                        normArtist.isNotBlank() && itemNormArtist == normArtist
+                    } else {
+                        itemTrack.stableId == track.stableId || itemNormUrl == normUrl
+                    }
                 }
-            )
+                current.copy(
+                    items = current.items.filterNot { matchesTrackOrArtist(it.track) },
+                    sections = current.sections.mapNotNull { section ->
+                        val remaining = section.items.filterNot { matchesTrackOrArtist(it.track) }
+                        if (remaining.isEmpty()) null else section.copy(items = remaining)
+                    }
+                )
+            }
         }
-        _libraryFeedbackMessage.value = "We'll recommend fewer tracks like \"${track.title}\"."
+
+        _libraryFeedbackMessage.value = when (type) {
+            domain.online.RecommendationFeedbackType.MORE_LIKE_THIS ->
+                "We'll recommend more songs like \"${track.title}\"."
+            domain.online.RecommendationFeedbackType.LESS_LIKE_THIS ->
+                "We'll show fewer tracks with this sound."
+            domain.online.RecommendationFeedbackType.NOT_INTERESTED ->
+                "Marked \"${track.title}\" as not interested."
+            domain.online.RecommendationFeedbackType.DONT_RECOMMEND_SONG ->
+                "We won't recommend \"${track.title}\" again."
+            domain.online.RecommendationFeedbackType.DONT_RECOMMEND_ARTIST ->
+                "We won't recommend ${track.artist.ifBlank { "this artist" }}."
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
-            sonoraRecommendCachePrefs.recordDislike(track.stableId, track.contentUrl, track.artist)
-            if (_sonoraRecommendState.value.items.size < 6) {
+            sonoraRecommendCachePrefs.recordFeedback(
+                type = type,
+                trackId = track.stableId,
+                contentUrl = track.contentUrl,
+                title = track.title,
+                artist = track.artist,
+                mood = detectedMood,
+                language = detectedLang
+            )
+            if (shouldHideImmediately && _sonoraRecommendState.value.items.size < 6) {
                 loadSonoraRecommendations(forceRefresh = true)
             }
+        }
+    }
+
+    fun removeRecommendationFeedback(entryId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.removeFeedback(entryId)
+            _libraryFeedbackMessage.value = "Recommendation preference restored."
+            scheduleSonoraRecommendationsRefreshDebounced()
+        }
+    }
+
+    fun unblockRecommendedArtist(artistKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.unblockArtist(artistKey)
+            _libraryFeedbackMessage.value = "Artist restored to recommendations."
+            scheduleSonoraRecommendationsRefreshDebounced()
+        }
+    }
+
+    fun setPersonalizationEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.setPersonalizationEnabled(enabled)
+            if (!enabled) sonoraRecommendationCoordinator.clearSessionProfile()
+            _libraryFeedbackMessage.value = if (enabled) {
+                "Personalized recommendations enabled."
+            } else {
+                "Personalization turned off. Showing regional discovery."
+            }
+            loadSonoraRecommendations(forceRefresh = true)
+        }
+    }
+
+    fun setPersonalizationPaused(paused: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.setPersonalizationPaused(paused)
+            _libraryFeedbackMessage.value = if (paused) {
+                "Personalization paused. Existing taste profile is preserved."
+            } else {
+                "Personalization resumed."
+            }
+            loadSonoraRecommendations(forceRefresh = false)
+        }
+    }
+
+    fun clearRecentTasteProfile() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.clearRecentTasteProfile()
+            sonoraRecommendationCoordinator.clearSessionProfile()
+            _libraryFeedbackMessage.value = "Recent taste profile cleared. Playlists and likes are untouched."
+            loadSonoraRecommendations(forceRefresh = true)
+        }
+    }
+
+    fun resetLongTermTasteProfile() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.resetLongTermTasteProfile()
+            _libraryFeedbackMessage.value = "Long-term taste profile reset. Music files and playlists are untouched."
+            loadSonoraRecommendations(forceRefresh = true)
+        }
+    }
+
+    fun clearRecommendationHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.clearRecommendationHistory()
+            sonoraRecommendationCoordinator.clearSessionProfile()
+            _libraryFeedbackMessage.value = "Recommendation history cleared."
+            loadSonoraRecommendations(forceRefresh = true)
+        }
+    }
+
+    fun resetAllRecommendationData() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.resetAllRecommendationData()
+            sonoraRecommendationCoordinator.clearSessionProfile()
+            _libraryFeedbackMessage.value = "All recommendation data reset. Your library and playlists are safe."
+            loadSonoraRecommendations(forceRefresh = true)
+        }
+    }
+
+    fun recordSearchSelectionForRecommendations(query: String, track: OnlineTrack) {
+        viewModelScope.launch(Dispatchers.IO) {
+            sonoraRecommendCachePrefs.recordSearchSelection(
+                query = query,
+                contentUrl = track.contentUrl,
+                artist = track.artist
+            )
         }
     }
 

@@ -1,22 +1,35 @@
-# MAYUR v1.5.2 — Ultra-Smooth UI Performance, Dynamic Backdrop Studio & Adaptive 120 Hz Fluidity
+# MAYUR v1.5.3 — Smarter, Privacy-First Recommendations
 
 ## What's New
 
-### Extreme UI Fluidity, Scrolling & Animation Optimization
-- **Ultra-Smooth Scrolling Everywhere**: Stabilized core music, playlist, video, and spatial models across Jetpack Compose so Home, Library, Online Music, Online Video, Search, Queue, Equalizer, Audio Studio, and Settings scroll cleanly without micro-stutters or unnecessary recompositions.
-- **Draw-Phase Zero-Jank Animations**: Moved continuous animations across loading shimmers, playing artwork pulses, seekbar style cards, mini-player progress rings, and 11 full-screen Now Playing styles (*Morph, Floating Artwork, Cassette, CD, Retro Walkman, Premium Gradient, Audio Visualizer, Aurora, Liquid Music, Particle Flow, Spatial 3D*) strictly into the GPU draw / `graphicsLayer` phase.
-- **Lower GPU & Memory Overhead**: Eliminated per-frame `Path` and `Brush` allocations inside player canvases, spatial audio visualizers, seekbars, and backdrops; added lifecycle-aware state collection across major screens and automatic artwork/Coil cache trimming under OS memory pressure.
-- **Adaptive 60 / 90 / 120 Hz & Thermal Pacing**: Added live display refresh-rate awareness and Android thermal-pressure monitoring (API 29+) that automatically scales real-time GPU blur and heavy ambient effects on warm, low-RAM, or Battery Saver devices without disrupting playback.
-- **Instant Touch & Gesture Response**: Reduced player single-tap latency, tightened swipe/scroll coordination, and gated live FFT/waveform updates strictly to styles that display them.
+### Advanced Personalized Recommendation Engine (100% On-Device)
+- **Layered Taste Profiles**: Combines three separate taste layers—**Long-Term** preferences, time-decayed **Recent** interests, and an ephemeral **Current Session Mood** that adapts to what you are listening to right now without permanently altering your long-term taste.
+- **10 Deduplicated Discovery Categories**: Added **Made for You**, **Your Music DNA**, **More Like Your Favourites**, **Your Favourite Artists**, **Rediscover**, **Your Next Discovery**, **Beyond Your Taste**, **Your Current Mood**, **Hidden Gems**, and verified **New Releases** (shown only when real release year metadata is available).
+- **Multi-Characteristic Similarity**: Matches tracks using verified metadata (artist, album, language, mood, duration, and release year) plus optional verified audio features when supplied—never fabricating missing audio features.
+- **Fairer Skip Handling**: A single accidental skip is no longer treated as a dislike; repeated skips weigh gently, while explicit feedback always takes priority.
 
-### Dynamic Album Art Backdrop Studio & Artistic Backdrops
-- **Backdrop Adjustment Studio**: Customize actual album-art backgrounds in real time (`Settings → Dynamic Backdrop → Customize Backdrop`) with Fill/Fit/Center/Aspect/Custom crop modes, pinch-to-zoom, drag-to-reposition, double-tap reset, blur, opacity, brightness, color overlays, before/after preview, and saved custom presets.
-- **Smooth Artistic & Music-Synchronized Backdrops**: Added flowing album-palette artistic patterns with music-reactive movement and cached rendering resources—**disabled by default** so zero background effects or extra resources run unless you turn Dynamic Backdrop on.
+### Reversible Smart Feedback
+- **Expanded Card Feedback Menu**: Added **More Like This**, **Less Like This**, **Not Interested**, **Don't Recommend This Song**, and **Don't Recommend This Artist** to recommendation cards.
+- **Instant & Reversible**: Every negative or positive preference applies locally right away and can be reviewed or undone anytime.
 
-### Playback & Reliability Fixes
-- **Online Stream Compatibility Fix**: Resolved Media3/ExoPlayer source extractor errors (`UnrecognizedInputFormatException`) for cleaner, more reliable online playback.
+### New Personalization & Privacy Controls
+- **Settings → Online Music → Personalization Controls**:
+  - Toggle personalized recommendations on or off (falls back to non-personalized regional discovery when off).
+  - Pause personalization to freeze taste updates while keeping your existing profile.
+  - Independently clear your **Recent Taste Profile**, reset your **Long-Term Taste Profile**, clear **Recommendation History**, or **Reset All Recommendation Data** with confirmation dialogs—without deleting music files, playlists, liked songs, or followed artists.
+  - **Manage Disliked Songs & Artists** with one-tap undo/restore.
+- **Guest & Offline Ready**: Works identically without signing in and keeps your saved taste profile available offline while excluding unplayable online tracks in offline-only mode.
+
+### Strict Privacy
+- All taste profiles, listening cues, feedback records, and recommendation history stay strictly on your device. Only ordinary catalogue search keywords are sent to configured music providers to fetch playable songs.
+
+### Cleanup & Stability
+- **YouTube InnerTube HQ Removed**: Completely removed the experimental YouTube InnerTube HQ audio provider and all related settings.
+- **India-Only Discovery Preserved**: Continues strictly excluding foreign and unknown-origin tracks when India-only mode is active.
+- **Automated Tests Added**: Added tests covering layered taste profiles, skip-vs-dislike fairness, reversible feedback, privacy controls, targeted resets, India-only filtering, and offline behavior.
 
 ### Previously Included
+- **v1.5.2**: Ultra-smooth UI performance, Dynamic Album Art Backdrop Studio, adaptive 60/90/120 Hz & thermal pacing, and online stream compatibility fixes.
 - **v1.5.0 – v1.5.1**: Studio Audio & Spatial refinements, online video & mini-player enhancements, and stability improvements.
 - **v1.4.9**: Upgraded 15-Band Equalizer, 16 Audio Presets, 32-bit float audio path, and faster lag-free online streaming.
 - **v1.4.8**: Cinematic original movie poster Home header backdrop on verified India theatrical release dates and scrolling/artwork optimization.
@@ -26,9 +39,9 @@
 ---
 
 ## Release Metadata
-- Version Name: 1.5.2
-- Version Code: 19
+- Version Name: 1.5.3
+- Version Code: 20
 - Min Android Version: Android 8.0 (API 26)
 - Target Android Version: Android 16 (API 36)
 - Official Releases: https://github.com/drmganesh/MAYUR-/releases
-- Privacy: Zero GPS access, zero device location tracking, zero calendar/contacts access.
+- Privacy: Zero GPS access, zero device location tracking, zero calendar/contacts access, zero remote upload of listening behavior or taste profiles.

@@ -23,6 +23,8 @@ private val Context.hqAudioDataStore: DataStore<Preferences> by preferencesDataS
 /**
  * Local persistence for optional HQ Audio (JioSaavn) mode.
  * Always defaults to OFF ([HqAudioSettings.DEFAULT]) until an authenticated user explicitly enables it.
+ * Any obsolete preference keys from removed experimental providers are safely ignored by DataStore
+ * without resetting existing user preferences.
  */
 class HqAudioPreferences(context: Context) {
 

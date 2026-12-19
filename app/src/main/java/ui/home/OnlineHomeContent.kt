@@ -130,6 +130,9 @@ fun OnlineHomeContent(
     onPlayRecommendedNext: (OnlineTrack) -> Unit = {},
     onToggleLikeRecommended: (OnlineTrack) -> Unit = {},
     onDislikeRecommended: (OnlineTrack) -> Unit = {},
+    onRecommendationFeedback: (OnlineTrack, domain.online.RecommendationFeedbackType) -> Unit = { track, type ->
+        if (type != domain.online.RecommendationFeedbackType.MORE_LIKE_THIS) onDislikeRecommended(track)
+    },
     onOpenRecommendedArtist: (OnlineTrack) -> Unit = {},
     onOpenRecommendedAlbum: (OnlineTrack) -> Unit = {},
     hasMusicMiniPlayer: Boolean = currentSong != null,
@@ -281,6 +284,7 @@ fun OnlineHomeContent(
                 onPlayNext = onPlayRecommendedNext,
                 onToggleLike = onToggleLikeRecommended,
                 onDislikeTrack = onDislikeRecommended,
+                onFeedback = onRecommendationFeedback,
                 onOpenArtist = onOpenRecommendedArtist,
                 onOpenAlbum = onOpenRecommendedAlbum,
                 onMoreOptions = onTrackLongClick
@@ -351,6 +355,23 @@ fun OnlineHomeContent(
                 onCollectionClick = onCollectionClick,
                 onTrackLongClick = onTrackLongClick
             )
+        }
+
+        // 6b. Your Music DNA & Additional Personalized Recommendation Categories
+        if (sonoraRecommendState.sections.size > 1 || sonoraRecommendState.musicDna != null) {
+            item(key = "recommendation_categories_section", contentType = "recommendation_categories") {
+                RecommendationCategoriesContent(
+                    sections = sonoraRecommendState.sections,
+                    musicDna = sonoraRecommendState.musicDna,
+                    currentSongId = currentSong?.id,
+                    isPlaying = isPlaying,
+                    colors = colors,
+                    animationLevel = animationLevel,
+                    screenVisible = screenVisible,
+                    onPlayTrack = onPlayRecommendedTrack,
+                    onMoreOptions = onTrackLongClick
+                )
+            }
         }
 
         // 7. Made for You Online (+ Saved Online Vault Spotlight)
