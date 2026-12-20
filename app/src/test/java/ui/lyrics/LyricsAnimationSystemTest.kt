@@ -438,7 +438,7 @@ class LyricsAnimationSystemTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("lyrics_font_pair_cinema_serif").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("lyrics_font_pair_apply_button").performClick()
+        composeTestRule.onNodeWithTag("lyrics_font_pair_apply_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(config.visualConfig.useFontPair)
         assertEquals(LyricsFontPairId.CINEMA_SERIF, config.visualConfig.fontPair)

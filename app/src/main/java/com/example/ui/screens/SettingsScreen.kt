@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -242,6 +243,8 @@ fun SettingsScreen(
     var showOnlineVideoPlayerGestures by remember { mutableStateOf(false) }
     var showVideoExperienceSettings by remember { mutableStateOf(false) }
     var showMusicExperienceSettings by remember { mutableStateOf(false) }
+    var showLyricsSettings by remember { mutableStateOf(false) }
+    val lyricsAppearance by viewModel.lyricsAppearance.collectAsState()
     var showOnlineMusicSettings by remember { mutableStateOf(false) }
     var showHqAudioSettings by remember { mutableStateOf(false) }
     var showHomeAnimationSettings by remember { mutableStateOf(false) }
@@ -1611,6 +1614,18 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_music_experience_row"),
                             onClick = { showMusicExperienceSettings = true }
                         )
+                        SettingsLinkRow(
+                            icon = Icons.Rounded.Lyrics,
+                            title = "Lyrics",
+                            subtitle = if (lyricsAppearance.visualConfig.focusedWordAnimationEnabled) {
+                                "Lyrics Display Mode: Focused Word Animation • ${lyricsAppearance.visualConfig.animationStyle.displayName}"
+                            } else {
+                                "Lyrics Display Mode: Full Synchronized Lyrics • ${lyricsAppearance.visualConfig.animationStyle.displayName}"
+                            },
+                            colors = colors,
+                            modifier = Modifier.testTag("settings_lyrics_row"),
+                            onClick = { showLyricsSettings = true }
+                        )
                         val hqSubtitle = when {
                             !authSessionState.isSignedIn -> "Locked • Sign in to enable optional up to 320 kbps audio"
                             hqAudioSettings.enabled -> "On • ${hqProviderStatus.status.label} • Automatic default fallback"
@@ -2079,6 +2094,17 @@ fun SettingsScreen(
             MusicExperienceSettingsScreen(
                 viewModel = viewModel,
                 onBack = { showMusicExperienceSettings = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showLyricsSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.settings.LyricsSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showLyricsSettings = false }
             )
         }
 

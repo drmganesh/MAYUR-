@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -85,7 +86,8 @@ fun LyricsSourceManagerSheet(
     onImportLrc: () -> Unit,
     onOpenEditor: () -> Unit,
     onSaveLocally: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenStoryStudio: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -234,6 +236,22 @@ fun LyricsSourceManagerSheet(
                     }
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            SourceQuickActionCard(
+                icon = Icons.Rounded.MovieCreation,
+                label = "Lyrics Story Studio",
+                accentColor = accentColor,
+                colors = colors,
+                enabled = document != null && document.hasLyrics,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lyrics_action_story_studio"),
+                onClick = {
+                    onDismiss()
+                    onOpenStoryStudio()
+                }
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
             HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))

@@ -440,7 +440,7 @@ fun MusicExperienceSettingsScreen(
 }
 
 @Composable
-private fun ExperienceHeader(
+internal fun ExperienceHeader(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
@@ -493,7 +493,7 @@ private fun ExperienceHeader(
 }
 
 @Composable
-private fun ExperienceCard(
+internal fun ExperienceCard(
     title: String,
     colors: EditorialColors,
     content: @Composable () -> Unit
@@ -525,7 +525,7 @@ private fun ExperienceCard(
 }
 
 @Composable
-private fun ExperienceSwitchRow(
+internal fun ExperienceSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

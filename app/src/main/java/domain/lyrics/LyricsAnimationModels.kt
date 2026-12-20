@@ -396,6 +396,9 @@ data class LyricsCustomPreset(
  * persisted alongside existing [LyricsAppearanceConfig] preferences without resetting user data.
  */
 data class LyricsVisualConfig(
+    // Display Mode
+    val focusedWordAnimationEnabled: Boolean = false,
+
     // Animation
     val animationEnabled: Boolean = true,
     val animationStyle: LyricsAnimationStyle = LyricsAnimationStyle.POP,

@@ -184,6 +184,40 @@ fun LyricsAnimationSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        // Lyrics Display Mode: optional Focused Word Animation toggle (default OFF)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (visual.focusedWordAnimationEnabled) effectiveAccent.copy(alpha = 0.12f) else colors.surfaceElevated,
+            border = BorderStroke(1.dp, if (visual.focusedWordAnimationEnabled) effectiveAccent.copy(alpha = 0.5f) else colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lyrics_display_mode_card")
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    text = "LYRICS DISPLAY MODE",
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.0.sp,
+                    color = colors.textMuted
+                )
+                LyricsCompactToggle(
+                    title = "Focused Word Animation",
+                    subtitle = "Show only the currently sung word with animation instead of displaying the complete lyrics.",
+                    checked = visual.focusedWordAnimationEnabled,
+                    accentColor = effectiveAccent,
+                    colors = colors,
+                    testTag = "lyrics_focused_word_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateVisual { it.copy(focusedWordAnimationEnabled = enabled) }
+                    }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
         // Live preview stage (decoupled from actual music playback)
         AnimatedLyricsSamplePreview(
             style = previewStyle,
@@ -663,6 +697,60 @@ fun AnimatedLyricsSamplePreview(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                if (visual.focusedWordAnimationEnabled) {
+                    val focusedIdx = activeWordIndex.coerceIn(0, SamplePreviewWords.lastIndex)
+                    val focusedWordText = SamplePreviewWords[focusedIdx]
+                    val transform = if (visual.animationEnabled && !reduceMotion && style != LyricsAnimationStyle.CLASSIC) {
+                        LyricsAnimationMath.computeWordTransform(
+                            style = style,
+                            wordIndex = focusedIdx,
+                            wordCount = SamplePreviewWords.size,
+                            activeWordIndex = focusedIdx,
+                            wordProgress = wordProgress,
+                            config = visual,
+                            reduceMotion = reduceMotion
+                        )
+                    } else WordAnimationTransform.IDENTITY
+
+                    val focusedSizeSp = (30f * visual.activeWordSizeMultiplier.coerceIn(0.9f, 1.3f)).coerceIn(26f, 44f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp),
+                        contentAlignment = when (visual.textAlignment) {
+                            LyricsTextAlignMode.START -> Alignment.CenterStart
+                            LyricsTextAlignMode.CENTER -> Alignment.Center
+                            LyricsTextAlignMode.END -> Alignment.CenterEnd
+                        }
+                    ) {
+                        Text(
+                            text = focusedWordText,
+                            style = TextStyle(
+                                fontFamily = resolvedPair?.activeFamily ?: OutfitFontFamily,
+                                fontSize = focusedSizeSp.sp,
+                                fontWeight = visual.activeWordWeight.toComposeFontWeight(),
+                                fontStyle = if (visual.italicActiveWord || resolvedPair?.italicActiveDefault == true) FontStyle.Italic else FontStyle.Normal,
+                                letterSpacing = (visual.letterSpacingSp * 0.5f).sp,
+                                shadow = activeShadow,
+                                brush = buildWordBrush(visual, wordProgress, activeBase, upcomingColor)
+                            ),
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    translationX = transform.translationX * 0.75f
+                                    translationY = transform.translationY * 0.75f
+                                    scaleX = transform.scaleX
+                                    scaleY = transform.scaleY
+                                    rotationX = transform.rotationX
+                                    rotationY = transform.rotationY
+                                    rotationZ = transform.rotationZ
+                                    alpha = transform.alphaMultiplier
+                                    cameraDistance = transform.cameraDistanceFactor * density
+                                    transformOrigin = TransformOrigin(0.5f, 0.55f)
+                                }
+                                .testTag("lyrics_preview_focused_word")
+                        )
+                    }
+                } else {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(
@@ -729,6 +817,7 @@ fun AnimatedLyricsSamplePreview(
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -882,7 +971,7 @@ internal fun FilterPillChip(
 }
 
 @Composable
-internal fun LyricsCompactSlider(
+fun LyricsCompactSlider(
     label: String,
     valueLabel: String,
     value: Float,

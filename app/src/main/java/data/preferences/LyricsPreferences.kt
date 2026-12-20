@@ -65,6 +65,9 @@ class LyricsPreferences(private val context: Context) {
         val AMOLED_DARK = booleanPreferencesKey("lyrics_amoled_dark")
         val GLOBAL_TIMING_OFFSET_MS = longPreferencesKey("lyrics_global_timing_offset_ms")
 
+        // Display Mode
+        val FOCUSED_WORD_ANIM = booleanPreferencesKey("lyrics_focused_word_anim")
+
         // Extended visual & animation keys
         val ANIM_ENABLED = booleanPreferencesKey("lyrics_anim_enabled")
         val ANIM_STYLE = stringPreferencesKey("lyrics_anim_style")
@@ -144,6 +147,7 @@ class LyricsPreferences(private val context: Context) {
         .map { prefs ->
             val vDef = LyricsVisualConfig.DEFAULT
             val visual = LyricsVisualConfig(
+                focusedWordAnimationEnabled = prefs[Keys.FOCUSED_WORD_ANIM] ?: false,
                 animationEnabled = prefs[Keys.ANIM_ENABLED] ?: vDef.animationEnabled,
                 animationStyle = prefs[Keys.ANIM_STYLE]
                     ?.let { runCatching { LyricsAnimationStyle.valueOf(it) }.getOrNull() }
@@ -319,6 +323,9 @@ class LyricsPreferences(private val context: Context) {
                 LyricsTimingState.MIN_OFFSET_MS,
                 LyricsTimingState.MAX_OFFSET_MS
             )
+
+            // Display Mode
+            prefs[Keys.FOCUSED_WORD_ANIM] = v.focusedWordAnimationEnabled
 
             // Extended visual fields
             prefs[Keys.ANIM_ENABLED] = v.animationEnabled

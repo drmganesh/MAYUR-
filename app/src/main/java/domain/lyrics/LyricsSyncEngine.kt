@@ -16,6 +16,23 @@ data class WordHighlightState(
 }
 
 /**
+ * Single whole word (with adjacent syllables grouped) resolved strictly from authentic
+ * word-level timestamps for Focused Word Animation mode.
+ */
+data class FocusedWordState(
+    val wordKey: String,
+    val text: String,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val progress: Float,
+    val wordIndexInLine: Int,
+    val wordCountInLine: Int,
+    val lineIndex: Int,
+    val lineText: String,
+    val isInInterWordGrace: Boolean = false
+)
+
+/**
  * Active primary lyric line plus any overlapping background vocal line indices.
  */
 data class ActiveLinesState(
@@ -282,6 +299,114 @@ object LyricsSyncEngine {
             isWordSynced = true
         )
     }
+
+    /**
+     * Resolves the single currently active complete word strictly from authentic word-level
+     * timestamps driven by Media3/ExoPlayer. Adjacent syllables with no trailing whitespace
+     * are merged into one word while preserving exact spelling, punctuation, and capitalization.
+     *
+     * Returns `null` when no line has genuine word timing, before the first word starts,
+     * or during an instrumental gap longer than [interWordGraceMs].
+     */
+    fun findFocusedWordState(
+        trackKey: String,
+        lines: List<SyncedLyricLine>,
+        playbackPositionMs: Long,
+        userOffsetMs: Long = 0L,
+        embeddedOffsetMs: Long = 0L,
+        interWordGraceMs: Long = 220L
+    ): FocusedWordState? {
+        if (lines.isEmpty()) return null
+        val activeState = findActiveLineIndices(
+            lines = lines,
+            playbackPositionMs = playbackPositionMs,
+            userOffsetMs = userOffsetMs,
+            embeddedOffsetMs = embeddedOffsetMs
+        )
+        val primaryIdx = activeState.primaryLineIndex
+        if (primaryIdx !in lines.indices) return null
+
+        val line = lines[primaryIdx]
+        if (!line.hasWordTiming || line.words.isEmpty()) return null
+
+        val effectivePos = effectivePositionMs(playbackPositionMs, userOffsetMs, embeddedOffsetMs)
+
+        // Group adjacent syllable tokens into complete display words without altering spelling/case/punctuation
+        val groups = ArrayList<FocusedWordGroup>(line.words.size)
+        var startIdx = 0
+        while (startIdx < line.words.size) {
+            val sb = StringBuilder()
+            val groupStartMs = line.words[startIdx].startTimeMs
+            var groupEndMs = line.words[startIdx].endTimeMs
+            var cursor = startIdx
+            while (cursor < line.words.size) {
+                val token = line.words[cursor]
+                sb.append(token.text)
+                if (token.endTimeMs > groupEndMs) groupEndMs = token.endTimeMs
+                cursor++
+                if (token.trailingWhitespace.isNotEmpty() || token.text.lastOrNull()?.isWhitespace() == true) break
+            }
+            val wordText = sb.toString().trim()
+            if (wordText.isNotEmpty()) {
+                groups.add(
+                    FocusedWordGroup(
+                        tokenStartIndex = startIdx,
+                        text = wordText,
+                        startTimeMs = groupStartMs,
+                        endTimeMs = groupEndMs.coerceAtLeast(groupStartMs + 1L)
+                    )
+                )
+            }
+            startIdx = cursor
+        }
+        if (groups.isEmpty()) return null
+        if (effectivePos < groups.first().startTimeMs) return null
+
+        // Binary search for the latest group whose startTimeMs <= effectivePos
+        var low = 0
+        var high = groups.lastIndex
+        var matched = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (groups[mid].startTimeMs <= effectivePos) {
+                matched = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (matched < 0) return null
+
+        val g = groups[matched]
+        val isPastEnd = effectivePos > g.endTimeMs
+        if (isPastEnd && (effectivePos - g.endTimeMs) > interWordGraceMs) {
+            return null
+        }
+
+        val duration = (g.endTimeMs - g.startTimeMs).coerceAtLeast(1L)
+        val progress = if (isPastEnd) 1f else {
+            ((effectivePos - g.startTimeMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        }
+        return FocusedWordState(
+            wordKey = "${trackKey}_${primaryIdx}_${g.tokenStartIndex}",
+            text = g.text,
+            startTimeMs = g.startTimeMs,
+            endTimeMs = g.endTimeMs,
+            progress = progress,
+            wordIndexInLine = matched,
+            wordCountInLine = groups.size,
+            lineIndex = primaryIdx,
+            lineText = line.text,
+            isInInterWordGrace = isPastEnd
+        )
+    }
+
+    private data class FocusedWordGroup(
+        val tokenStartIndex: Int,
+        val text: String,
+        val startTimeMs: Long,
+        val endTimeMs: Long
+    )
 
     /**
      * Calculates the ExoPlayer seek target in milliseconds when the user taps [line],

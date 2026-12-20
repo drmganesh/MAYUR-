@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
@@ -284,6 +285,7 @@ fun FullScreenLyricsContent(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
     var showEditorSheet by remember { mutableStateOf(false) }
+    var showStoryStudio by remember { mutableStateOf(false) }
     var localCopyToast by remember { mutableStateOf<String?>(null) }
     var showDoubleTapIndicator by remember { mutableStateOf(false) }
 
@@ -294,7 +296,7 @@ fun FullScreenLyricsContent(
     BackHandler(enabled = isSelectionMode) {
         selectedLineIndices.clear()
     }
-    BackHandler(enabled = !isSelectionMode) {
+    BackHandler(enabled = !isSelectionMode && !showStoryStudio) {
         onBack()
     }
 
@@ -745,17 +747,31 @@ fun FullScreenLyricsContent(
                         )
                     }
                 } else {
-                    IconButton(
-                        onClick = { showAppearanceSheet = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("lyrics_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Lyrics Appearance Settings",
-                            tint = primaryTextColor
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showStoryStudio = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("lyrics_story_studio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MovieCreation,
+                                contentDescription = "Lyrics Story Studio",
+                                tint = primaryTextColor
+                            )
+                        }
+                        IconButton(
+                            onClick = { showAppearanceSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("lyrics_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Lyrics Appearance Settings",
+                                tint = primaryTextColor
+                            )
+                        }
                     }
                 }
             }
@@ -872,6 +888,44 @@ fun FullScreenLyricsContent(
                                 onImportLrc = onRequestImportLrc,
                                 onEdit = { showEditorSheet = true }
                             )
+                        } else if (visual.focusedWordAnimationEnabled && doc.hasAuthenticWordTiming) {
+                            val focusedWord by remember(
+                                doc.trackKey,
+                                doc.lines,
+                                effectivePlaybackPosMs,
+                                timingState.effectiveOffsetMs,
+                                doc.embeddedOffsetMs
+                            ) {
+                                derivedStateOf {
+                                    LyricsSyncEngine.findFocusedWordState(
+                                        trackKey = doc.trackKey,
+                                        lines = doc.lines,
+                                        playbackPositionMs = effectivePlaybackPosMs,
+                                        userOffsetMs = timingState.effectiveOffsetMs,
+                                        embeddedOffsetMs = doc.embeddedOffsetMs
+                                    )
+                                }
+                            }
+                            FocusedWordStage(
+                                focusedWord = focusedWord,
+                                appearance = appearance,
+                                fontFamily = lyricFontFamily,
+                                highlightColor = activeHighlightColor,
+                                primaryTextColor = primaryTextColor,
+                                secondaryTextColor = secondaryTextColor,
+                                isPlaying = playbackInfo.isPlaying && !playbackInfo.isBuffering,
+                                reduceAnimations = reduceAnimations,
+                                onExitFocusedMode = {
+                                    performHaptic(HapticFeedbackType.TextHandleMove)
+                                    onUpdateAppearance { current ->
+                                        current.copy(
+                                            visualConfig = current.visualConfig.copy(
+                                                focusedWordAnimationEnabled = false
+                                            )
+                                        )
+                                    }
+                                }
+                            )
                         } else {
                             LazyColumn(
                                 state = listState,
@@ -894,6 +948,27 @@ fun FullScreenLyricsContent(
                                     visual.lineGapDp.coerceIn(4f, 40f).dp
                                 )
                             ) {
+                                if (visual.focusedWordAnimationEnabled && !doc.hasAuthenticWordTiming) {
+                                    item(key = "focused_word_unavailable_banner") {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = activeHighlightColor.copy(alpha = 0.14f),
+                                            border = BorderStroke(0.75.dp, activeHighlightColor.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp)
+                                                .testTag("focused_word_unavailable_banner")
+                                        ) {
+                                            Text(
+                                                text = "Word-level timestamps unavailable for this track — showing standard lyrics.",
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontSize = 12.sp,
+                                                color = primaryTextColor,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (!doc.isSynchronized) {
                                     item(key = "unsynced_banner") {
                                         Surface(
@@ -1051,9 +1126,10 @@ fun FullScreenLyricsContent(
                     }
                 }
 
-                // Floating "Resume Auto Scroll" button when user manually scrolls synchronized lyrics
+                // Floating "Resume Auto Scroll" button when user manually scrolls synchronized full lyrics
+                val inFocusedWordMode = visual.focusedWordAnimationEnabled && loadedDocument?.hasAuthenticWordTiming == true
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = (autoScrollPaused || !appearance.autoScrollEnabled) && loadedDocument?.isSynchronized == true,
+                    visible = !inFocusedWordMode && (autoScrollPaused || !appearance.autoScrollEnabled) && loadedDocument?.isSynchronized == true,
                     enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
                     exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
                     modifier = Modifier
@@ -1437,7 +1513,8 @@ fun FullScreenLyricsContent(
             onImportLrc = onRequestImportLrc,
             onOpenEditor = { showEditorSheet = true },
             onSaveLocally = onSaveLyricsLocally,
-            onDismiss = { showSourceSheet = false }
+            onDismiss = { showSourceSheet = false },
+            onOpenStoryStudio = { showStoryStudio = true }
         )
     }
 
@@ -1468,6 +1545,19 @@ fun FullScreenLyricsContent(
             colors = colors,
             onSave = onSaveEditedLyrics,
             onDismiss = { showEditorSheet = false }
+        )
+    }
+
+    if (showStoryStudio) {
+        ui.story.LyricsStoryStudioScreen(
+            song = song,
+            document = loadedDocument,
+            appearance = appearance,
+            timingState = timingState,
+            currentPositionMs = currentPositionMs,
+            accentColor = activeHighlightColor,
+            colors = colors,
+            onBack = { showStoryStudio = false }
         )
     }
 }
