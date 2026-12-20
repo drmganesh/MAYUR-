@@ -1,34 +1,35 @@
-# MAYUR v1.5.3 — Smarter, Privacy-First Recommendations
+# MAYUR v1.5.4 — 27 Word-by-Word Lyrics Animations & Complete Visual Studio
 
 ## What's New
 
-### Advanced Personalized Recommendation Engine (100% On-Device)
-- **Layered Taste Profiles**: Combines three separate taste layers—**Long-Term** preferences, time-decayed **Recent** interests, and an ephemeral **Current Session Mood** that adapts to what you are listening to right now without permanently altering your long-term taste.
-- **10 Deduplicated Discovery Categories**: Added **Made for You**, **Your Music DNA**, **More Like Your Favourites**, **Your Favourite Artists**, **Rediscover**, **Your Next Discovery**, **Beyond Your Taste**, **Your Current Mood**, **Hidden Gems**, and verified **New Releases** (shown only when real release year metadata is available).
-- **Multi-Characteristic Similarity**: Matches tracks using verified metadata (artist, album, language, mood, duration, and release year) plus optional verified audio features when supplied—never fabricating missing audio features.
-- **Fairer Skip Handling**: A single accidental skip is no longer treated as a dislike; repeated skips weigh gently, while explicit feedback always takes priority.
+### 27 Word-by-Word Lyrics Animations
+- Added a dedicated **Lyrics Animation** gallery inside Lyrics Appearance with **27 genuinely distinct, playback-synced animations**: Tower, Lens, Pop, Drift, Wall, Fisheye, Fisheye Emoji, Emoji Stack, Wave, Spiral, Shatter, Fireworks, Swarm, Black Hole, Cylinder, Globe, Helix, DNA, Tornado, Knot, Möbius, Ribbon, Orbit, Atom, Tunnel, Cube, and Classic.
+- Driven strictly by authentic word-level timestamps (`TTML`, `lrc.red` / `karaoke.json`, `LyricsPlus`, and Enhanced LRC) synchronized to Media3/ExoPlayer—line-only and plain lyrics are never fabricated.
+- Includes a **live sample preview** decoupled from playback (stops automatically when closed), category filters, preview-before-apply, Disable/Enable, and one-tap **Reset to Classic**.
+- **Adaptive animation controls** automatically display only sliders supported by the selected style (speed, intensity, smoothness, movement distance, perspective depth, scale intensity, particle density, glow intensity, background visual intensity, and optional emoji decorations).
 
-### Reversible Smart Feedback
-- **Expanded Card Feedback Menu**: Added **More Like This**, **Less Like This**, **Not Interested**, **Don't Recommend This Song**, and **Don't Recommend This Artist** to recommendation cards.
-- **Instant & Reversible**: Every negative or positive preference applies locally right away and can be reviewed or undone anytime.
+### 32 Coordinated Font Pairs & Typography Controls
+- Added **32 distinct font-pair styles** built on bundled and system fonts (`Outfit`, `Plus Jakarta Sans`, `SansSerif`, `Serif`, `Monospace`, `Cursive`) with native Devanagari, Odia, and Unicode fallback.
+- Live preview-before-apply gallery plus independent active/completed/upcoming word sizes, active word weight, letter spacing, italic active word, italic backing vocals, and left/center/right alignment.
 
-### New Personalization & Privacy Controls
-- **Settings → Online Music → Personalization Controls**:
-  - Toggle personalized recommendations on or off (falls back to non-personalized regional discovery when off).
-  - Pause personalization to freeze taste updates while keeping your existing profile.
-  - Independently clear your **Recent Taste Profile**, reset your **Long-Term Taste Profile**, clear **Recommendation History**, or **Reset All Recommendation Data** with confirmation dialogs—without deleting music files, playlists, liked songs, or followed artists.
-  - **Manage Disliked Songs & Artists** with one-tap undo/restore.
-- **Guest & Offline Ready**: Works identically without signing in and keeps your saved taste profile available offline while excluding unplayable online tracks in offline-only mode.
+### Highlight, Gradient, Shadow & Glow Effects
+- Custom active, completed, and upcoming word colors with an inline **HSL color picker**, highlight opacity, sweep smoothness, and active word emphasis.
+- Genuine **Solid, Linear, Radial, and Multi-Color** gradients with direction and intensity controls.
+- Full **Text Shadow** (color, blur, X/Y offset, opacity) and **Text Glow** (color, radius, active-word-only mode) customization.
 
-### Strict Privacy
-- All taste profiles, listening cues, feedback records, and recommendation history stay strictly on your device. Only ordinary catalogue search keywords are sent to configured music providers to fetch playable songs.
+### Background, Layout, Emoji & Mixed Presets
+- Customize lyric backgrounds (**Album Art**, **Solid**, **Gradient**) with color swatches and transparency while harmonizing with the dynamic backdrop.
+- Fine-tune horizontal offset, vertical position, active line position, content width, line gap, and active word spacing.
+- Optional restrained decorative emoji overlay kept strictly separate from lyric text.
+- Save, apply, and delete up to **20 local mixed-style presets** persisted alongside all existing lyrics preferences without resetting user settings.
 
-### Cleanup & Stability
-- **YouTube InnerTube HQ Removed**: Completely removed the experimental YouTube InnerTube HQ audio provider and all related settings.
-- **India-Only Discovery Preserved**: Continues strictly excluding foreign and unknown-origin tracks when India-only mode is active.
-- **Automated Tests Added**: Added tests covering layered taste profiles, skip-vs-dislike fairness, reversible feedback, privacy controls, targeted resets, India-only filtering, and offline behavior.
+### Performance & Accessibility
+- Reorganized Lyrics Appearance into **5 pinned tabs** (`Animate`, `Fonts (32)`, `Effects`, `Layout`, `Classic`) so only the active section composes for faster sheet opening and smoother scrolling.
+- GPU-accelerated word transforms run only on the active word-synced line; only the preview stage and selected card animate inside the gallery.
+- Full **Reduce Motion** support renders crisp static highlights without lift or particle motion.
 
 ### Previously Included
+- **v1.5.3**: Advanced on-device personalized recommendation engine with layered taste profiles, 10 discovery categories, reversible feedback, strict privacy controls, and removal of the experimental YouTube InnerTube HQ provider.
 - **v1.5.2**: Ultra-smooth UI performance, Dynamic Album Art Backdrop Studio, adaptive 60/90/120 Hz & thermal pacing, and online stream compatibility fixes.
 - **v1.5.0 – v1.5.1**: Studio Audio & Spatial refinements, online video & mini-player enhancements, and stability improvements.
 - **v1.4.9**: Upgraded 15-Band Equalizer, 16 Audio Presets, 32-bit float audio path, and faster lag-free online streaming.
@@ -39,8 +40,8 @@
 ---
 
 ## Release Metadata
-- Version Name: 1.5.3
-- Version Code: 20
+- Version Name: 1.5.4
+- Version Code: 21
 - Min Android Version: Android 8.0 (API 26)
 - Target Android Version: Android 16 (API 36)
 - Official Releases: https://github.com/drmganesh/MAYUR-/releases

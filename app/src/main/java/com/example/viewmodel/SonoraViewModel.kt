@@ -3503,6 +3503,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     _lyricsPositionMs.value = eng.currentPosition
                     if (eng.isPlaying) {
                         startProgressTracker()
+                        if (isFullScreenLyricsOpen) startHighPrecisionLyricsTracker()
                         scheduleNextTrackPreload()
                     }
                 }
@@ -4602,6 +4603,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 musicService?.notifyUserStartedPlayback()
                 recordListeningEventAsync(listeningTimeTracker.onTrackStarted(updatedSong))
                 startProgressTracker()
+                if (isFullScreenLyricsOpen) startHighPrecisionLyricsTracker()
                 syncNotification(updatedSong, true)
                 incrementPlayCount(updatedSong)
                 scheduleNextTrackPreload()
@@ -4678,6 +4680,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     loadLyricsForTrack(enrichedNext)
                     recordListeningEventAsync(listeningTimeTracker.onTrackStarted(enrichedNext))
                     startProgressTracker()
+                    if (isFullScreenLyricsOpen) startHighPrecisionLyricsTracker()
                     syncNotification(enrichedNext, true)
                     incrementPlayCount(enrichedNext)
                     scheduleNextTrackPreload()
@@ -5217,6 +5220,9 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     if (!isFullScreenLyricsOpen) {
                         _lyricsPositionMs.value = pos
+                    } else if (lyricsPositionJob?.isActive != true) {
+                        _lyricsPositionMs.value = pos
+                        startHighPrecisionLyricsTracker()
                     }
 
                     // Accumulate analytics listening time (strictly while actively playing, never while paused)
@@ -8191,7 +8197,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     _lyricsPositionMs.value = _playbackInfo.value.currentPositionMs
                 }
-                delay(50L)
+                delay(40L)
             }
         }
     }
@@ -8324,7 +8330,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 _currentTrackLyrics.value = doc.rawText
                 _lyricsLoadState.value = domain.lyrics.LyricsLoadState.Loaded(doc)
                 _lyricsAvailableSources.value = lyricsRepository.inspectAvailableSources(song, doc.sourceType)
-                _lyricsFeedbackMessage.value = "Imported ${doc.syncType.displayLabel.lowercase()} lyrics"
+                val formatDesc = doc.formatLabel.takeIf { it.isNotBlank() } ?: doc.syncType.displayLabel
+                _lyricsFeedbackMessage.value = "Imported $formatDesc lyrics"
             }.onFailure { err ->
                 _lyricsFeedbackMessage.value = err.message ?: "Failed to import lyrics file."
             }
@@ -8440,6 +8447,18 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         val embeddedOffset = loaded?.document?.embeddedOffsetMs ?: 0L
         val targetMs = domain.lyrics.LyricsSyncEngine.calculateSeekPositionForLine(
             line = line,
+            userOffsetMs = _lyricsTimingState.value.effectiveOffsetMs,
+            embeddedOffsetMs = embeddedOffset
+        )
+        seekTo(targetMs)
+    }
+
+    fun seekToLyricWord(word: domain.lyrics.LyricWord) {
+        if (word.startTimeMs < 0L) return
+        val loaded = _lyricsLoadState.value as? domain.lyrics.LyricsLoadState.Loaded
+        val embeddedOffset = loaded?.document?.embeddedOffsetMs ?: 0L
+        val targetMs = domain.lyrics.LyricsSyncEngine.calculateSeekPositionForWord(
+            word = word,
             userOffsetMs = _lyricsTimingState.value.effectiveOffsetMs,
             embeddedOffsetMs = embeddedOffset
         )

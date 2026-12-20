@@ -66,10 +66,10 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import domain.lyrics.LrcParser
 import domain.lyrics.LyricsDocument
+import domain.lyrics.LyricsDocumentParser
 import domain.lyrics.LyricsSearchCandidate
 import domain.lyrics.LyricsSourceOption
 import domain.lyrics.LyricsSourceType
-import domain.lyrics.LyricsSyncType
 import ui.theme.EditorialColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -186,7 +186,7 @@ fun LyricsSourceManagerSheet(
                 )
                 SourceQuickActionCard(
                     icon = Icons.Rounded.FileOpen,
-                    label = "Import LRC",
+                    label = "Import File",
                     accentColor = accentColor,
                     colors = colors,
                     modifier = Modifier
@@ -255,7 +255,7 @@ fun LyricsSourceManagerSheet(
                 listOf(
                     LyricsSourceOption(LyricsSourceType.EMBEDDED_TAG, "Embedded Audio Metadata", "Check audio file tags", true, document?.sourceType == LyricsSourceType.EMBEDDED_TAG),
                     LyricsSourceOption(LyricsSourceType.LOCAL_SIDECAR_LRC, "Local Sidecar LRC", "Matching .lrc / .elrc file", true, document?.sourceType == LyricsSourceType.LOCAL_SIDECAR_LRC),
-                    LyricsSourceOption(LyricsSourceType.ONLINE_LRCLIB, "Online Lyrics (LRCLIB)", "Open synchronized lyrics API", true, document?.sourceType == LyricsSourceType.ONLINE_LRCLIB),
+                    LyricsSourceOption(LyricsSourceType.ONLINE_LRCLIB, "Online Lyrics (Word + Line)", "Priority: lrc.red TTML • LyricsPlus KPoe • LRCLIB", true, document?.sourceType == LyricsSourceType.ONLINE_LRCLIB),
                     LyricsSourceOption(LyricsSourceType.IMPORTED_LRC, "Imported / Saved Locally", "Stored in local database", false, document?.sourceType == LyricsSourceType.IMPORTED_LRC || document?.sourceType == LyricsSourceType.LOCAL_EDITED),
                     LyricsSourceOption(LyricsSourceType.PLAIN_TEXT, "Local Plain Text (.txt)", "Unsynced text fallback", false, document?.sourceType == LyricsSourceType.PLAIN_TEXT)
                 )
@@ -321,6 +321,34 @@ fun LyricsSourceManagerSheet(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "WORD-LEVEL FORMATS & PRIVACY",
+                fontFamily = OutfitFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.5.sp,
+                letterSpacing = 1.0.sp,
+                color = colors.textMuted
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Priority: Cached Word Timing → lrc.red TTML → LyricsPlus (KPoe v2) → SingAlongSync karaoke.json → LRCLIB. Import .ttml or karaoke .json locally; no audio is uploaded and no ML models are bundled.",
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = colors.textSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Credits & Licenses: lrc.red • LyricsPlus • LRCLIB • am-lyrics (MPL-2.0) • SingAlongSync (karaoke.json schema)",
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 10.5.sp,
+                color = colors.textMuted
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
         }
@@ -588,7 +616,7 @@ fun LyricsEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var text by remember(initialRawText) { mutableStateOf(initialRawText) }
-    val previewParse = remember(text) { LrcParser.parse(text) }
+    val previewParse = remember(text) { LyricsDocumentParser.parse(text) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -619,7 +647,11 @@ fun LyricsEditorSheet(
                         color = accentColor
                     )
                     Text(
-                        text = "Detected: ${previewParse.syncType.displayLabel} (${previewParse.lines.size} lines)",
+                        text = buildString {
+                            append("Detected: ${previewParse.syncType.displayLabel}")
+                            if (previewParse.formatLabel.isNotBlank()) append(" (${previewParse.formatLabel})")
+                            append(" • ${previewParse.lines.size} lines")
+                        },
                         fontFamily = PlusJakartaFontFamily,
                         fontSize = 12.sp,
                         color = colors.textSecondary
@@ -665,7 +697,7 @@ fun LyricsEditorSheet(
                 }
 
                 Text(
-                    text = "Supports [mm:ss.xx] & <mm:ss.xx>",
+                    text = "TTML, Word JSON, LRC",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 11.sp,
                     color = colors.textMuted

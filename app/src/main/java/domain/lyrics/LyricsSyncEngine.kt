@@ -1,7 +1,9 @@
 package domain.lyrics
 
+import kotlin.math.abs
+
 /**
- * Word-level karaoke highlight progress derived strictly from authentic Enhanced LRC timestamps.
+ * Word-level highlight progress derived strictly from authentic TTML, Word JSON, or Enhanced LRC timestamps.
  */
 data class WordHighlightState(
     val activeWordIndex: Int = -1,
@@ -10,6 +12,121 @@ data class WordHighlightState(
 ) {
     companion object {
         val NONE = WordHighlightState()
+    }
+}
+
+/**
+ * Active primary lyric line plus any overlapping background vocal line indices.
+ */
+data class ActiveLinesState(
+    val primaryLineIndex: Int = -1,
+    val activeBackgroundIndices: List<Int> = emptyList()
+) {
+    fun isLineActive(index: Int): Boolean =
+        index == primaryLineIndex || activeBackgroundIndices.contains(index)
+
+    companion object {
+        val NONE = ActiveLinesState()
+    }
+}
+
+/**
+ * Lightweight, non-drifting playback position interpolator inspired by binimum/am-lyrics (MPL-2.0).
+ *
+ * Uses Media3/ExoPlayer's reported position strictly as the authoritative source of truth.
+ * Between consecutive advancing position samples, it smoothly interpolates forward scaled by
+ * [playbackSpeed] up to [maxExtrapolationMs], and halts IMMEDIATELY when paused, buffering,
+ * or when the sample stalls. Any seek jump or track change snaps instantaneously.
+ */
+class LyricsPlaybackInterpolator(
+    private val maxExtrapolationMs: Long = 350L,
+    private val seekSnapThresholdMs: Long = 280L
+) {
+    private var lastTrackKey: String? = null
+    private var lastSamplePositionMs: Long = 0L
+    private var lastSampleNanos: Long = 0L
+    private var isAdvancing: Boolean = false
+    private var lastSpeed: Float = 1.0f
+
+    fun onSample(
+        trackKey: String?,
+        reportedPositionMs: Long,
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        playbackSpeed: Float,
+        frameTimeNanos: Long
+    ) {
+        val safePos = reportedPositionMs.coerceAtLeast(0L)
+        val safeSpeed = playbackSpeed.coerceIn(0.25f, 3.0f)
+
+        if (trackKey != lastTrackKey) {
+            lastTrackKey = trackKey
+            lastSamplePositionMs = safePos
+            lastSampleNanos = frameTimeNanos
+            isAdvancing = isPlaying && !isBuffering
+            lastSpeed = safeSpeed
+            return
+        }
+
+        if (!isPlaying || isBuffering) {
+            lastSamplePositionMs = safePos
+            lastSampleNanos = frameTimeNanos
+            isAdvancing = false
+            lastSpeed = safeSpeed
+            return
+        }
+
+        val delta = safePos - lastSamplePositionMs
+        if (delta == 0L && lastSampleNanos != 0L) {
+            // Position sample stalled — freeze extrapolation until Media3 advances again
+            val elapsedMs = ((frameTimeNanos - lastSampleNanos) / 1_000_000L).coerceAtLeast(0L)
+            if (elapsedMs > maxExtrapolationMs) {
+                isAdvancing = false
+            }
+            return
+        }
+
+        if (abs(delta) > seekSnapThresholdMs) {
+            // Seek jump — snap cleanly to authoritative position
+            lastSamplePositionMs = safePos
+            lastSampleNanos = frameTimeNanos
+            isAdvancing = true
+            lastSpeed = safeSpeed
+            return
+        }
+
+        lastSamplePositionMs = safePos
+        lastSampleNanos = frameTimeNanos
+        isAdvancing = delta >= 0L
+        lastSpeed = safeSpeed
+    }
+
+    fun interpolatePositionMs(
+        frameTimeNanos: Long,
+        durationMs: Long = Long.MAX_VALUE
+    ): Long {
+        if (!isAdvancing || lastSampleNanos == 0L) {
+            return lastSamplePositionMs.coerceAtLeast(0L)
+        }
+        val elapsedMs = ((frameTimeNanos - lastSampleNanos) / 1_000_000L).coerceAtLeast(0L)
+        val boundedLead = elapsedMs.coerceAtMost(maxExtrapolationMs)
+        val advanced = (boundedLead * lastSpeed).toLong()
+        val target = lastSamplePositionMs + advanced
+        return if (durationMs > 0L) target.coerceIn(0L, durationMs) else target.coerceAtLeast(0L)
+    }
+
+    fun canExtrapolateMore(frameTimeNanos: Long): Boolean {
+        if (!isAdvancing || lastSampleNanos == 0L) return false
+        val elapsedMs = ((frameTimeNanos - lastSampleNanos) / 1_000_000L).coerceAtLeast(0L)
+        return elapsedMs < maxExtrapolationMs
+    }
+
+    fun reset() {
+        lastTrackKey = null
+        lastSamplePositionMs = 0L
+        lastSampleNanos = 0L
+        isAdvancing = false
+        lastSpeed = 1.0f
     }
 }
 
@@ -68,7 +185,57 @@ object LyricsSyncEngine {
     }
 
     /**
-     * Computes progressive word highlight state for an Enhanced LRC line.
+     * Finds both the primary active lyric line AND any overlapping background vocal lines
+     * whose [startTimeMs, endTimeMs] interval spans the current effective playback position.
+     */
+    fun findActiveLineIndices(
+        lines: List<SyncedLyricLine>,
+        playbackPositionMs: Long,
+        userOffsetMs: Long = 0L,
+        embeddedOffsetMs: Long = 0L
+    ): ActiveLinesState {
+        if (lines.isEmpty() || !lines.first().isTimed) return ActiveLinesState.NONE
+        val effectivePos = effectivePositionMs(playbackPositionMs, userOffsetMs, embeddedOffsetMs)
+        if (effectivePos < lines.first().startTimeMs) return ActiveLinesState.NONE
+
+        val candidateIdx = findActiveLineIndex(lines, playbackPositionMs, userOffsetMs, embeddedOffsetMs)
+        if (candidateIdx < 0) return ActiveLinesState.NONE
+
+        val primaryIdx = if (!lines[candidateIdx].isBackgroundVocal) {
+            candidateIdx
+        } else {
+            // Walk backward slightly to find the most recent active primary line overlapping this bg vocal
+            var foundPrimary = candidateIdx
+            var i = candidateIdx - 1
+            while (i >= 0 && candidateIdx - i <= 4) {
+                if (!lines[i].isBackgroundVocal) {
+                    foundPrimary = i
+                    break
+                }
+                i--
+            }
+            foundPrimary
+        }
+
+        // Collect nearby overlapping background vocal lines active right now
+        val bgIndices = mutableListOf<Int>()
+        val scanStart = (candidateIdx - 4).coerceAtLeast(0)
+        val scanEnd = (candidateIdx + 4).coerceAtMost(lines.lastIndex)
+        for (i in scanStart..scanEnd) {
+            val line = lines[i]
+            if (line.isBackgroundVocal && effectivePos >= line.startTimeMs && effectivePos <= line.endTimeMs) {
+                bgIndices.add(i)
+            }
+        }
+
+        return ActiveLinesState(
+            primaryLineIndex = primaryIdx,
+            activeBackgroundIndices = bgIndices
+        )
+    }
+
+    /**
+     * Computes progressive word highlight state for a word-synced line.
      * Strictly returns [WordHighlightState.NONE] if the line has no authentic word timestamps.
      */
     fun findWordHighlightState(
@@ -104,7 +271,11 @@ object LyricsSyncEngine {
 
         val word = words[matchedIdx]
         val duration = (word.endTimeMs - word.startTimeMs).coerceAtLeast(1L)
-        val progress = ((effectivePos - word.startTimeMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        val progress = if (effectivePos >= word.endTimeMs) {
+            1f
+        } else {
+            ((effectivePos - word.startTimeMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        }
         return WordHighlightState(
             activeWordIndex = matchedIdx,
             activeWordProgress = progress,
@@ -125,5 +296,20 @@ object LyricsSyncEngine {
         val totalOffset = (userOffsetMs + embeddedOffsetMs)
             .coerceIn(LyricsTimingState.MIN_OFFSET_MS, LyricsTimingState.MAX_OFFSET_MS)
         return (line.startTimeMs - totalOffset).coerceAtLeast(0L)
+    }
+
+    /**
+     * Calculates the ExoPlayer seek target in milliseconds when the user taps an individual [word].
+     * Strictly intended only for lines where [SyncedLyricLine.hasWordTiming] is true.
+     */
+    fun calculateSeekPositionForWord(
+        word: LyricWord,
+        userOffsetMs: Long = 0L,
+        embeddedOffsetMs: Long = 0L
+    ): Long {
+        if (word.startTimeMs < 0L) return 0L
+        val totalOffset = (userOffsetMs + embeddedOffsetMs)
+            .coerceIn(LyricsTimingState.MIN_OFFSET_MS, LyricsTimingState.MAX_OFFSET_MS)
+        return (word.startTimeMs - totalOffset).coerceAtLeast(0L)
     }
 }

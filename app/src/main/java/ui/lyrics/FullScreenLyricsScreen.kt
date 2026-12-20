@@ -83,12 +83,17 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -96,7 +101,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -105,8 +109,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -119,19 +121,20 @@ import com.example.ui.components.ArtworkAlbumView
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.SonoraViewModel
+import domain.lyrics.LyricWord
 import domain.lyrics.LyricsAppearanceConfig
-import domain.lyrics.LyricsDocument
 import domain.lyrics.LyricsFontFamilyOption
 import domain.lyrics.LyricsLoadState
+import domain.lyrics.LyricsPlaybackInterpolator
 import domain.lyrics.LyricsPreset
 import domain.lyrics.LyricsSearchCandidate
 import domain.lyrics.LyricsSourceOption
 import domain.lyrics.LyricsSourceType
 import domain.lyrics.LyricsSyncEngine
-import domain.lyrics.LyricsSyncType
 import domain.lyrics.LyricsTimingState
 import domain.lyrics.SyncedLyricLine
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ui.motion.LocalEffectiveMotionState
 import ui.motion.rememberMotionAwareHaptic
@@ -206,6 +209,7 @@ fun FullScreenLyricsScreen(
         onPlayPrevious = { viewModel.playPrevious() },
         onSeekTo = { viewModel.seekTo(it) },
         onSeekToLyricLine = { viewModel.seekToLyricLine(it) },
+        onSeekToLyricWord = { viewModel.seekToLyricWord(it) },
         onAdjustTimingDelta = { viewModel.adjustLyricsTimingOffset(it) },
         onSetTimingOffset = { viewModel.setLyricsTimingOffset(it) },
         onResetTimingOffset = { viewModel.resetLyricsTimingOffset() },
@@ -264,14 +268,16 @@ fun FullScreenLyricsContent(
     onSaveEditedLyrics: (String) -> Unit,
     onSaveLyricsLocally: () -> Unit,
     onDismissFeedback: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSeekToLyricWord: (LyricWord) -> Unit = { word -> onSeekTo(word.startTimeMs) }
 ) {
     val motionState = LocalEffectiveMotionState.current
-    val reduceAnimations = LocalReduceAnimations.current || !motionState.animationsEnabled
+    val reduceAnimations = LocalReduceAnimations.current || !motionState.animationsEnabled || appearance.reduceMotion
     val performHaptic = rememberMotionAwareHaptic()
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var showTimingSheet by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
@@ -320,36 +326,101 @@ fun FullScreenLyricsContent(
         Color(appearance.customHighlightColorArgb)
     }
 
-    val isDarkStage = colors.isDark || appearance.amoledDarkBackground
+    val visual = appearance.visualConfig
+    val isDarkStage = colors.isDark || appearance.amoledDarkBackground ||
+        visual.backgroundMode == domain.lyrics.LyricsBackgroundMode.SOLID_COLOR ||
+        visual.backgroundMode == domain.lyrics.LyricsBackgroundMode.GRADIENT
     val primaryTextColor = if (isDarkStage) Color(0xFFF7F8FC) else Color(0xFF14151B)
     val secondaryTextColor = if (isDarkStage) Color(0xFFD0D4E0) else Color(0xFF3E4250)
     val mutedLineColor = if (isDarkStage) Color(0xFFB7BDCE) else Color(0xFF53586B)
     val stageBaseColor = when {
         appearance.amoledDarkBackground -> Color(0xFF000000)
+        visual.backgroundMode == domain.lyrics.LyricsBackgroundMode.SOLID_COLOR ||
+            visual.backgroundMode == domain.lyrics.LyricsBackgroundMode.GRADIENT -> Color(visual.backgroundColorArgb)
         colors.isDark -> Color(0xFF090B10)
         else -> Color(0xFFF4F5FA)
     }
 
-    val loadedDocument = (loadState as? LyricsLoadState.Loaded)?.document
+    val rawLoadedDocument = (loadState as? LyricsLoadState.Loaded)?.document
+    // Guard against briefly displaying stale lyrics from a previous track during rapid switches
+    val loadedDocument = rawLoadedDocument?.takeIf { doc ->
+        song == null || doc.trackKey.contains(":${song.id}") || doc.title.equals(song.title, ignoreCase = true)
+    }
     val lines = loadedDocument?.lines.orEmpty()
     val embeddedOffsetMs = loadedDocument?.embeddedOffsetMs ?: 0L
+    val durationMs = playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
 
-    // Compute active line index strictly from Media3 playback position + offset
-    val activeLineIndex by remember(lines, currentPositionMs, timingState.effectiveOffsetMs, embeddedOffsetMs) {
+    // Bounded frame-synced position interpolator inspired by am-lyrics (MPL-2.0).
+    // Authoritative Media3 playback position drives every sample; stops instantly on pause/buffering/stall.
+    val interpolator = remember { LyricsPlaybackInterpolator() }
+    var displayPositionMs by remember(song?.id) { mutableLongStateOf(currentPositionMs) }
+    val trackIdKey = song?.id?.toString()
+
+    LaunchedEffect(trackIdKey, currentPositionMs, playbackInfo.isPlaying, playbackInfo.isBuffering) {
+        if (!playbackInfo.isPlaying || playbackInfo.isBuffering) {
+            interpolator.reset()
+        }
+        displayPositionMs = currentPositionMs.coerceAtLeast(0L)
+    }
+
+    val shouldInterpolate = playbackInfo.isPlaying &&
+        !playbackInfo.isBuffering &&
+        !reduceAnimations &&
+        appearance.wordHighlightEnabled &&
+        loadedDocument?.hasAuthenticWordTiming == true
+
+    LaunchedEffect(
+        shouldInterpolate,
+        trackIdKey,
+        currentPositionMs,
+        playbackInfo.playbackSpeed,
+        durationMs,
+        lifecycleOwner
+    ) {
+        if (!shouldInterpolate) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val sampleFrameNanos = withFrameNanos { it }
+            interpolator.onSample(
+                trackKey = trackIdKey,
+                reportedPositionMs = currentPositionMs,
+                isPlaying = true,
+                isBuffering = false,
+                playbackSpeed = playbackInfo.playbackSpeed,
+                frameTimeNanos = sampleFrameNanos
+            )
+            // Bounded interpolation stops automatically when the lead window ends without a new Media3 tick
+            while (isActive) {
+                val frameNanos = withFrameNanos { it }
+                val interpolated = interpolator.interpolatePositionMs(frameNanos, durationMs)
+                if (interpolated != displayPositionMs) {
+                    displayPositionMs = interpolated
+                }
+                if (!interpolator.canExtrapolateMore(frameNanos)) {
+                    break
+                }
+            }
+        }
+    }
+
+    val effectivePlaybackPosMs = if (shouldInterpolate) displayPositionMs else currentPositionMs
+
+    // Compute primary active line + overlapping background vocal lines strictly from playback position + offset
+    val activeLinesState by remember(lines, effectivePlaybackPosMs, timingState.effectiveOffsetMs, embeddedOffsetMs) {
         derivedStateOf {
-            LyricsSyncEngine.findActiveLineIndex(
+            LyricsSyncEngine.findActiveLineIndices(
                 lines = lines,
-                playbackPositionMs = currentPositionMs,
+                playbackPositionMs = effectivePlaybackPosMs,
                 userOffsetMs = timingState.effectiveOffsetMs,
                 embeddedOffsetMs = embeddedOffsetMs
             )
         }
     }
+    val activeLineIndex = activeLinesState.primaryLineIndex
 
     val listState = rememberLazyListState()
     var autoScrollPaused by remember(song?.id) { mutableStateOf(false) }
     var lastAutoScrolledIndex by remember(song?.id) { mutableIntStateOf(-1) }
-    var lastTrackedPositionMs by remember(song?.id) { mutableStateOf(currentPositionMs) }
+    var lastTrackedPositionMs by remember(song?.id) { mutableLongStateOf(currentPositionMs) }
 
     // Detect genuine manual user drag vs programmatic auto-scroll
     LaunchedEffect(listState) {
@@ -360,11 +431,20 @@ fun FullScreenLyricsContent(
         }
     }
 
+    // Automatically resume auto-scroll after a calm idle period if autoScrollEnabled is on
+    LaunchedEffect(autoScrollPaused, appearance.autoScrollEnabled, listState.isScrollInProgress) {
+        if (autoScrollPaused && appearance.autoScrollEnabled && !listState.isScrollInProgress) {
+            delay(12_000L)
+            autoScrollPaused = false
+            lastAutoScrolledIndex = -1
+        }
+    }
+
     // Detect external seek jumps so active line immediately re-centers if auto-scroll is active
     LaunchedEffect(currentPositionMs) {
         val jump = abs(currentPositionMs - lastTrackedPositionMs)
         lastTrackedPositionMs = currentPositionMs
-        if (jump > 2_000L && !autoScrollPaused && activeLineIndex in lines.indices) {
+        if (jump > 2_000L && !autoScrollPaused && appearance.autoScrollEnabled && activeLineIndex in lines.indices) {
             lastAutoScrolledIndex = -1
         }
     }
@@ -378,8 +458,6 @@ fun FullScreenLyricsContent(
             LyricsFontFamilyOption.MONOSPACE -> FontFamily.Monospace
         }
     }
-
-    val durationMs = playbackInfo.durationMs.coerceAtLeast(song?.durationMs ?: 0L)
 
     Box(
         modifier = modifier
@@ -397,42 +475,72 @@ fun FullScreenLyricsContent(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             appearance.backgroundBlurDp > 0.5f
         if (!appearance.amoledDarkBackground) {
-            if (song != null) {
-                val blurModifier = if (allowFullScreenBlur) {
-                    Modifier.blur(appearance.backgroundBlurDp.dp)
-                } else {
-                    Modifier
-                }
-                ArtworkAlbumView(
-                    song = song,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier)
-                        .graphicsLayer {
-                            // Subtle scale hides edge artifacts when blurred
-                            scaleX = 1.14f
-                            scaleY = 1.14f
+            when (visual.backgroundMode) {
+                domain.lyrics.LyricsBackgroundMode.ALBUM_ART -> {
+                    if (song != null) {
+                        val blurModifier = if (allowFullScreenBlur) {
+                            Modifier.blur(appearance.backgroundBlurDp.dp)
+                        } else {
+                            Modifier
                         }
-                        .alpha(if (allowFullScreenBlur) 0.72f else 0.34f),
-                    cornerRadius = 0.dp,
-                    isPlaying = false
-                )
-            }
-
-            // Dynamic album-art ambient glow mesh
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                palette.glowColor.copy(alpha = if (isDarkStage) 0.34f else 0.20f),
-                                palette.gradientMiddle.copy(alpha = if (isDarkStage) 0.28f else 0.12f),
-                                Color.Transparent
-                            )
+                        ArtworkAlbumView(
+                            song = song,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier)
+                                .graphicsLayer {
+                                    // Subtle scale hides edge artifacts when blurred
+                                    scaleX = 1.14f
+                                    scaleY = 1.14f
+                                }
+                                .alpha(
+                                    ((if (allowFullScreenBlur) 0.72f else 0.34f) * (1f - visual.backgroundTransparency * 0.65f))
+                                        .coerceIn(0.08f, 1f)
+                                ),
+                            cornerRadius = 0.dp,
+                            isPlaying = false
                         )
+                    }
+
+                    // Dynamic album-art ambient glow mesh scaled by backgroundVisualIntensity
+                    val ambientBoost = (0.55f + visual.backgroundVisualIntensity * 0.75f).coerceIn(0.2f, 1.3f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        palette.glowColor.copy(alpha = ((if (isDarkStage) 0.34f else 0.20f) * ambientBoost).coerceAtMost(0.55f)),
+                                        palette.gradientMiddle.copy(alpha = ((if (isDarkStage) 0.28f else 0.12f) * ambientBoost).coerceAtMost(0.45f)),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
                     )
-            )
+                }
+                domain.lyrics.LyricsBackgroundMode.SOLID_COLOR -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(visual.backgroundColorArgb).copy(alpha = (1f - visual.backgroundTransparency).coerceIn(0.15f, 1f)))
+                    )
+                }
+                domain.lyrics.LyricsBackgroundMode.GRADIENT -> {
+                    val alphaMult = (1f - visual.backgroundTransparency).coerceIn(0.15f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(visual.backgroundColorArgb).copy(alpha = alphaMult),
+                                        Color(visual.backgroundSecondaryColorArgb).copy(alpha = alphaMult)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
 
             // Readability scrim controlled by user Background Opacity preference
             Box(
@@ -441,9 +549,9 @@ fun FullScreenLyricsContent(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                stageBaseColor.copy(alpha = (appearance.backgroundOverlayOpacity + 0.16f).coerceIn(0.35f, 0.94f)),
-                                stageBaseColor.copy(alpha = appearance.backgroundOverlayOpacity.coerceIn(0.25f, 0.90f)),
-                                stageBaseColor.copy(alpha = (appearance.backgroundOverlayOpacity + 0.22f).coerceIn(0.45f, 0.96f))
+                                stageBaseColor.copy(alpha = (appearance.backgroundOverlayOpacity + 0.16f - visual.backgroundTransparency * 0.35f).coerceIn(0.12f, 0.94f)),
+                                stageBaseColor.copy(alpha = (appearance.backgroundOverlayOpacity - visual.backgroundTransparency * 0.35f).coerceIn(0.10f, 0.90f)),
+                                stageBaseColor.copy(alpha = (appearance.backgroundOverlayOpacity + 0.22f - visual.backgroundTransparency * 0.35f).coerceIn(0.18f, 0.96f))
                             )
                         )
                     )
@@ -592,7 +700,15 @@ fun FullScreenLyricsContent(
                             modifier = Modifier.testTag("lyrics_source_badge")
                         ) {
                             Text(
-                                text = "${loadedDocument.syncType.displayLabel} • ${loadedDocument.sourceLabel}",
+                                text = buildString {
+                                    append(loadedDocument.syncType.displayLabel)
+                                    if (loadedDocument.formatLabel.isNotBlank() &&
+                                        !loadedDocument.formatLabel.equals(loadedDocument.syncType.displayLabel, ignoreCase = true)
+                                    ) {
+                                        append(" • ${loadedDocument.formatLabel}")
+                                    }
+                                    append(" • ${loadedDocument.sourceLabel}")
+                                },
                                 fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 10.5.sp,
@@ -660,13 +776,14 @@ fun FullScreenLyricsContent(
                     }
             ) {
                 val viewportHeightPx = with(density) { maxHeight.toPx() }
+                val viewportWidthPx = with(density) { maxWidth.toPx() }
                 val verticalCenterPadding = (maxHeight * 0.30f).coerceIn(32.dp, 180.dp)
 
-                // Smooth automatic scroll keeping active lyric centered without flickering
-                LaunchedEffect(activeLineIndex, autoScrollPaused, lines.size, appearance.scrollSpeed) {
-                    if (!autoScrollPaused && activeLineIndex in lines.indices && activeLineIndex != lastAutoScrolledIndex) {
+                // Smooth automatic scroll keeping active lyric positioned by user's activeLinePositionFraction
+                LaunchedEffect(activeLineIndex, autoScrollPaused, appearance.autoScrollEnabled, lines.size, appearance.scrollSpeed, visual.activeLinePositionFraction) {
+                    if (appearance.autoScrollEnabled && !autoScrollPaused && activeLineIndex in lines.indices && activeLineIndex != lastAutoScrolledIndex) {
                         lastAutoScrolledIndex = activeLineIndex
-                        val centerOffsetPx = -(viewportHeightPx * 0.24f).toInt()
+                        val centerOffsetPx = -(viewportHeightPx * visual.activeLinePositionFraction.coerceIn(0.05f, 0.55f)).toInt()
                         if (reduceAnimations) {
                             listState.scrollToItem(index = activeLineIndex, scrollOffset = centerOffsetPx)
                         } else {
@@ -759,9 +876,13 @@ fun FullScreenLyricsContent(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .fillMaxWidth(visual.contentWidthFraction.coerceIn(0.65f, 1f))
                                     .widthIn(max = 680.dp)
                                     .align(Alignment.Center)
+                                    .graphicsLayer {
+                                        translationX = viewportWidthPx * visual.horizontalOffsetFraction
+                                        translationY = viewportHeightPx * visual.verticalPositionFraction
+                                    }
                                     .testTag("lyrics_lazy_column"),
                                 contentPadding = PaddingValues(
                                     start = 24.dp,
@@ -770,7 +891,7 @@ fun FullScreenLyricsContent(
                                     bottom = if (doc.isSynchronized) verticalCenterPadding else 40.dp
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(
-                                    (appearance.fontSizeSp * (appearance.lineSpacingMultiplier - 0.85f)).coerceIn(10f, 34f).dp
+                                    visual.lineGapDp.coerceIn(4f, 40f).dp
                                 )
                             ) {
                                 if (!doc.isSynchronized) {
@@ -825,9 +946,11 @@ fun FullScreenLyricsContent(
                                     key = { index, item -> "${doc.trackKey}_${index}_${item.startTimeMs}" },
                                     contentType = { _, _ -> "lyric_line" }
                                 ) { index, line ->
-                                    val isCurrent = doc.isSynchronized && index == activeLineIndex
-                                    val isPast = doc.isSynchronized && activeLineIndex >= 0 && index < activeLineIndex
+                                    val isCurrent = doc.isSynchronized && activeLinesState.isLineActive(index)
+                                    val isPast = doc.isSynchronized && activeLineIndex >= 0 && index < activeLineIndex && !isCurrent
                                     val isSelected = selectedLineIndices.contains(index)
+                                    val showSongPartLabel = !line.songPart.isNullOrBlank() &&
+                                        (index == 0 || doc.lines[index - 1].songPart != line.songPart)
 
                                     SyncedLyricLineRow(
                                         line = line,
@@ -835,9 +958,10 @@ fun FullScreenLyricsContent(
                                         isPast = isPast,
                                         isSynchronizedDoc = doc.isSynchronized,
                                         isSelected = isSelected,
-                                        // Only stream high-frequency playback ticks to the currently highlighted line
+                                        showSongPartLabel = showSongPartLabel,
+                                        // Only stream high-frequency playback ticks to active line(s)
                                         // so all other visible lyric rows skip recomposition during playback.
-                                        currentPositionMs = if (isCurrent) currentPositionMs else 0L,
+                                        currentPositionMs = if (isCurrent) effectivePlaybackPosMs else 0L,
                                         userOffsetMs = timingState.effectiveOffsetMs,
                                         embeddedOffsetMs = doc.embeddedOffsetMs,
                                         appearance = appearance,
@@ -850,6 +974,22 @@ fun FullScreenLyricsContent(
                                             if (isSelectionMode) {
                                                 if (isSelected) selectedLineIndices.remove(index)
                                                 else selectedLineIndices.add(index)
+                                            } else if (line.isTimed) {
+                                                performHaptic(HapticFeedbackType.TextHandleMove)
+                                                autoScrollPaused = false
+                                                lastAutoScrolledIndex = -1
+                                                onSeekToLyricLine(line)
+                                            }
+                                        },
+                                        onTapWord = { word ->
+                                            if (isSelectionMode) {
+                                                if (isSelected) selectedLineIndices.remove(index)
+                                                else selectedLineIndices.add(index)
+                                            } else if (line.hasWordTiming && word.startTimeMs >= 0L) {
+                                                performHaptic(HapticFeedbackType.TextHandleMove)
+                                                autoScrollPaused = false
+                                                lastAutoScrolledIndex = -1
+                                                onSeekToLyricWord(word)
                                             } else if (line.isTimed) {
                                                 performHaptic(HapticFeedbackType.TextHandleMove)
                                                 autoScrollPaused = false
@@ -874,6 +1014,38 @@ fun FullScreenLyricsContent(
                                         }
                                     )
                                 }
+
+                                item(key = "lyrics_attribution_footer", contentType = "lyrics_footer") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 20.dp, bottom = 12.dp, start = 10.dp, end = 10.dp)
+                                            .testTag("lyrics_attribution_footer"),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append(doc.syncType.displayLabel)
+                                                if (doc.formatLabel.isNotBlank()) append(" (${doc.formatLabel})")
+                                                if (!doc.hasAuthenticWordTiming && doc.isSynchronized) {
+                                                    append(" • Word timings unavailable for this track")
+                                                }
+                                            },
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
+                                            color = secondaryTextColor.copy(alpha = 0.72f)
+                                        )
+                                        doc.attributionNote?.takeIf { it.isNotBlank() }?.let { note ->
+                                            Text(
+                                                text = note,
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontSize = 10.5.sp,
+                                                color = secondaryTextColor.copy(alpha = 0.56f)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -881,7 +1053,7 @@ fun FullScreenLyricsContent(
 
                 // Floating "Resume Auto Scroll" button when user manually scrolls synchronized lyrics
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = autoScrollPaused && loadedDocument?.isSynchronized == true,
+                    visible = (autoScrollPaused || !appearance.autoScrollEnabled) && loadedDocument?.isSynchronized == true,
                     enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
                     exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
                     modifier = Modifier
@@ -1300,146 +1472,6 @@ fun FullScreenLyricsContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SyncedLyricLineRow(
-    line: SyncedLyricLine,
-    isCurrent: Boolean,
-    isPast: Boolean,
-    isSynchronizedDoc: Boolean,
-    isSelected: Boolean,
-    currentPositionMs: Long,
-    userOffsetMs: Long,
-    embeddedOffsetMs: Long,
-    appearance: LyricsAppearanceConfig,
-    fontFamily: FontFamily,
-    highlightColor: Color,
-    primaryTextColor: Color,
-    mutedTextColor: Color,
-    reduceAnimations: Boolean,
-    onTap: () -> Unit,
-    onDoubleTap: () -> Unit,
-    onLongPress: () -> Unit
-) {
-    val animSpec = if (reduceAnimations) snap<Float>() else spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
-    )
-    val targetScale = when {
-        !isSynchronizedDoc -> 1f
-        isCurrent -> appearance.currentLineScale
-        else -> 0.96f
-    }
-    val animatedScale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = animSpec,
-        label = "lyricLineScale"
-    )
-    val targetAlpha = when {
-        isSelected -> 1f
-        !isSynchronizedDoc -> 0.92f
-        isCurrent -> 1f
-        isPast -> 0.36f
-        else -> 0.56f
-    }
-    val animatedAlpha by animateFloatAsState(
-        targetValue = targetAlpha,
-        animationSpec = if (reduceAnimations) snap() else tween(260),
-        label = "lyricLineAlpha"
-    )
-    val animatedLineColor by animateColorAsState(
-        targetValue = when {
-            !isSynchronizedDoc -> primaryTextColor
-            isCurrent -> highlightColor
-            isPast -> mutedTextColor
-            else -> primaryTextColor
-        },
-        animationSpec = if (reduceAnimations) snap() else tween(240),
-        label = "lyricLineColor"
-    )
-
-    val useWordKaraoke = isCurrent && line.hasWordTiming && appearance.wordHighlightEnabled
-    val annotatedLine = if (useWordKaraoke) {
-        val wordState = LyricsSyncEngine.findWordHighlightState(
-            line = line,
-            playbackPositionMs = currentPositionMs,
-            userOffsetMs = userOffsetMs,
-            embeddedOffsetMs = embeddedOffsetMs
-        )
-        buildAnnotatedString {
-            line.words.forEachIndexed { wordIdx, word ->
-                val wordColor = when {
-                    wordIdx < wordState.activeWordIndex -> highlightColor
-                    wordIdx == wordState.activeWordIndex -> lerp(
-                        primaryTextColor.copy(alpha = 0.55f),
-                        highlightColor,
-                        wordState.activeWordProgress.coerceIn(0.25f, 1f)
-                    )
-                    else -> primaryTextColor.copy(alpha = 0.44f)
-                }
-                val start = length
-                append(word.text)
-                addStyle(
-                    style = SpanStyle(
-                        color = wordColor,
-                        fontWeight = if (wordIdx <= wordState.activeWordIndex) FontWeight.ExtraBold else FontWeight.SemiBold
-                    ),
-                    start = start,
-                    end = length
-                )
-            }
-        }
-    } else {
-        null
-    }
-
-    val containerModifier = Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(16.dp))
-        .background(
-            when {
-                isSelected -> highlightColor.copy(alpha = 0.22f)
-                isCurrent && appearance.preset == LyricsPreset.KARAOKE -> highlightColor.copy(alpha = 0.10f)
-                else -> Color.Transparent
-            }
-        )
-        .combinedClickable(
-            onClick = onTap,
-            onDoubleClick = onDoubleTap,
-            onLongClick = onLongPress
-        )
-        .padding(horizontal = 10.dp, vertical = 6.dp)
-        .graphicsLayer {
-            scaleX = animatedScale
-            scaleY = animatedScale
-            alpha = animatedAlpha
-            transformOrigin = TransformOrigin(0f, 0.5f)
-        }
-        .testTag(if (isCurrent) "lyrics_active_line_${line.index}" else "lyrics_line_${line.index}")
-
-    Box(modifier = containerModifier) {
-        if (annotatedLine != null) {
-            Text(
-                text = annotatedLine,
-                fontFamily = fontFamily,
-                fontSize = appearance.fontSizeSp.sp,
-                lineHeight = (appearance.fontSizeSp * appearance.lineSpacingMultiplier).sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.testTag("lyrics_word_synced_line_${line.index}")
-            )
-        } else {
-            Text(
-                text = line.text,
-                fontFamily = fontFamily,
-                fontSize = appearance.fontSizeSp.sp,
-                lineHeight = (appearance.fontSizeSp * appearance.lineSpacingMultiplier).sp,
-                fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
-                color = animatedLineColor
-            )
-        }
-    }
-}
-
 @Composable
 private fun LyricsEmptyStateCard(
     title: String,
@@ -1557,7 +1589,7 @@ private fun LyricsEmptyStateCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Import .LRC",
+                                    text = "Import File",
                                     fontFamily = PlusJakartaFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.5.sp,

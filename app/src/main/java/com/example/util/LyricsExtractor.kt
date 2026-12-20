@@ -45,10 +45,18 @@ object LyricsExtractor {
     ): ExtractedLocalLyrics? = withContext(Dispatchers.IO) {
         if (song == null || song.isDemoTrack) return@withContext null
 
-        // Check sidecar LRC / ELRC first unless embedded-only requested
-        if (preferredSource == null || preferredSource == LyricsSourceType.LOCAL_SIDECAR_LRC) {
-            extractSidecarLrc(song)?.let { return@withContext it }
-            if (preferredSource == LyricsSourceType.LOCAL_SIDECAR_LRC) return@withContext null
+        // Check sidecar TTML / Word JSON / ELRC / LRC first unless embedded-only requested
+        if (preferredSource == null ||
+            preferredSource == LyricsSourceType.LOCAL_SIDECAR_LRC ||
+            preferredSource == LyricsSourceType.LOCAL_SIDECAR_TTML ||
+            preferredSource == LyricsSourceType.LOCAL_SIDECAR_JSON
+        ) {
+            extractSidecarLrc(song)?.let { extracted ->
+                if (preferredSource == null || extracted.sourceType == preferredSource) {
+                    return@withContext extracted
+                }
+            }
+            if (preferredSource != null) return@withContext null
         }
 
         // Check embedded tags (ID3v2 SYLT/USLT, Vorbis Comments, MP4 ©lyr, MMR)
@@ -83,17 +91,20 @@ object LyricsExtractor {
             val parentDir = audioFile.parentFile ?: return null
 
             val candidates = listOf(
-                File(parentDir, "$baseName.elrc") to "Local Sidecar ELRC (${baseName}.elrc)",
-                File(parentDir, "$baseName.lrc") to "Local Sidecar LRC (${baseName}.lrc)",
-                File(parentDir, "$baseName.LRC") to "Local Sidecar LRC (${baseName}.LRC)"
+                Triple(File(parentDir, "$baseName.ttml"), LyricsSourceType.LOCAL_SIDECAR_TTML, "Local Sidecar TTML (${baseName}.ttml)"),
+                Triple(File(parentDir, "$baseName.lyrics.json"), LyricsSourceType.LOCAL_SIDECAR_JSON, "Local Word JSON (${baseName}.lyrics.json)"),
+                Triple(File(parentDir, "$baseName.karaoke.json"), LyricsSourceType.LOCAL_SIDECAR_JSON, "Local Karaoke JSON (${baseName}.karaoke.json)"),
+                Triple(File(parentDir, "$baseName.elrc"), LyricsSourceType.LOCAL_SIDECAR_LRC, "Local Sidecar ELRC (${baseName}.elrc)"),
+                Triple(File(parentDir, "$baseName.lrc"), LyricsSourceType.LOCAL_SIDECAR_LRC, "Local Sidecar LRC (${baseName}.lrc)"),
+                Triple(File(parentDir, "$baseName.LRC"), LyricsSourceType.LOCAL_SIDECAR_LRC, "Local Sidecar LRC (${baseName}.LRC)")
             )
-            for ((file, label) in candidates) {
+            for ((file, sourceType, label) in candidates) {
                 if (file.exists() && file.isFile && file.length() in 1L..MAX_LYRICS_BYTES) {
                     val content = readTextAutoEncoding(file)
                     if (content.isNotBlank()) {
                         return ExtractedLocalLyrics(
                             rawText = content,
-                            sourceType = LyricsSourceType.LOCAL_SIDECAR_LRC,
+                            sourceType = sourceType,
                             sourceLabel = label
                         )
                     }

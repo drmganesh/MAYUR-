@@ -14,8 +14,9 @@ import kotlin.math.abs
 /**
  * Online lyrics client powered by the open, public LRCLIB API (https://lrclib.net).
  *
- * Strictly validates returned track metadata (title/artist/duration) before auto-matching
- * so SONORA never silently attaches lyrics belonging to a different track.
+ * Strictly validates returned track metadata (title/artist/album/duration/version/ISRC) before
+ * auto-matching so MAYUR never silently attaches lyrics belonging to a different remix, cover,
+ * live recording, or unrelated track.
  */
 interface OnlineLyricsProvider {
     suspend fun fetchExactLyrics(
@@ -24,6 +25,14 @@ interface OnlineLyricsProvider {
         album: String = "",
         durationMs: Long = 0L
     ): LyricsSearchCandidate?
+
+    suspend fun fetchExactLyricsWithIsrc(
+        title: String,
+        artist: String,
+        album: String = "",
+        durationMs: Long = 0L,
+        isrc: String? = null
+    ): LyricsSearchCandidate? = fetchExactLyrics(title, artist, album, durationMs)
 
     suspend fun searchLyrics(
         query: String,
@@ -42,9 +51,18 @@ class LrcLibOnlineLyricsClient(
         artist: String,
         album: String,
         durationMs: Long
+    ): LyricsSearchCandidate? = fetchExactLyricsWithIsrc(title, artist, album, durationMs, isrc = null)
+
+    override suspend fun fetchExactLyricsWithIsrc(
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        isrc: String?
     ): LyricsSearchCandidate? = withContext(Dispatchers.IO) {
         val cleanTitle = cleanTrackMetadata(title)
         val cleanArtist = cleanArtistMetadata(artist)
+        val cleanAlbum = cleanAlbumMetadata(album)
         if (cleanTitle.isBlank()) return@withContext null
 
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
@@ -55,30 +73,27 @@ class LrcLibOnlineLyricsClient(
                 .addQueryParameter("track_name", cleanTitle)
                 .addQueryParameter("artist_name", cleanArtist)
                 .addQueryParameter("duration", durationSec.toString())
-            if (album.isNotBlank() && !album.equals("Unknown Album", ignoreCase = true) && !album.equals("Online Stream", ignoreCase = true)) {
-                exactUrlBuilder.addQueryParameter("album_name", album.trim())
+            if (cleanAlbum.isNotBlank()) {
+                exactUrlBuilder.addQueryParameter("album_name", cleanAlbum)
             }
 
             val exactBody = executeGet(exactUrlBuilder.build().toString())
             if (exactBody != null) {
                 val parsed = parseCandidateObject(exactBody)
-                if (parsed != null && isConfidentMatch(parsed, cleanTitle, cleanArtist, durationSec)) {
+                if (parsed != null && isConfidentMatch(parsed, cleanTitle, cleanArtist, durationSec, isrc)) {
                     return@withContext parsed
                 }
             }
         }
 
-        // 2. Fall back to search endpoint with strict validation
+        // 2. Fall back to search endpoint with strict version, duration & metadata scoring
         val searchCandidates = searchLyrics(
             query = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle,
             trackName = cleanTitle,
             artistName = cleanArtist.takeIf { it.isNotBlank() }
         )
 
-        searchCandidates
-            .filter { isConfidentMatch(it, cleanTitle, cleanArtist, durationSec) }
-            .sortedByDescending { candidateScore(it, cleanTitle, cleanArtist, durationSec) }
-            .firstOrNull()
+        selectBestCandidate(searchCandidates, cleanTitle, cleanArtist, cleanAlbum, durationSec, isrc)
     }
 
     override suspend fun searchLyrics(
@@ -114,7 +129,7 @@ class LrcLibOnlineLyricsClient(
         return try {
             val request = Request.Builder()
                 .url(safeUrl)
-                .header("User-Agent", "SONORA/1.0 (Android Music Player)")
+                .header("User-Agent", "MAYUR/1.5.4 (Android Music Player)")
                 .header("Accept", "application/json")
                 .get()
                 .build()
@@ -162,6 +177,7 @@ class LrcLibOnlineLyricsClient(
         val instrumental = obj.optBoolean("instrumental", false)
         if (synced == null && plain == null && !instrumental) return null
 
+        val isrc = obj.optString("isrc", "").takeIf { it.isNotBlank() && it != "null" }
         val id = obj.opt("id")?.toString() ?: "${obj.optString("trackName")}_${obj.optString("artistName")}"
         return LyricsSearchCandidate(
             id = id,
@@ -172,66 +188,33 @@ class LrcLibOnlineLyricsClient(
             syncedLyrics = synced,
             plainLyrics = plain,
             instrumental = instrumental,
-            sourceLabel = "LRCLIB"
+            sourceLabel = "LRCLIB",
+            isrc = isrc,
+            attribution = "Lyrics provided by LRCLIB (lrclib.net)"
         )
-    }
-
-    private fun isConfidentMatch(
-        candidate: LyricsSearchCandidate,
-        expectedTitle: String,
-        expectedArtist: String,
-        expectedDurationSec: Int
-    ): Boolean {
-        val candTitle = normalizeForMatch(candidate.title)
-        val expTitle = normalizeForMatch(expectedTitle)
-        if (candTitle.isBlank() || expTitle.isBlank()) return false
-
-        val titleMatches = candTitle == expTitle ||
-            candTitle.contains(expTitle) ||
-            expTitle.contains(candTitle)
-        if (!titleMatches) return false
-
-        if (expectedArtist.isNotBlank() && !expectedArtist.equals("Unknown Artist", ignoreCase = true)) {
-            val candArtist = normalizeForMatch(candidate.artist)
-            val expArtist = normalizeForMatch(expectedArtist)
-            val artistWords = expArtist.split(" ").filter { it.length >= 2 }
-            val artistMatches = candArtist == expArtist ||
-                candArtist.contains(expArtist) ||
-                expArtist.contains(candArtist) ||
-                (artistWords.isNotEmpty() && artistWords.any { candArtist.contains(it) })
-            if (!artistMatches) return false
-        }
-
-        // Prevent attaching lyrics from a completely different version/song if duration differs wildly
-        if (expectedDurationSec > 20 && candidate.durationSec > 20) {
-            if (abs(candidate.durationSec - expectedDurationSec) > 12) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private fun candidateScore(
-        candidate: LyricsSearchCandidate,
-        expectedTitle: String,
-        expectedArtist: String,
-        expectedDurationSec: Int
-    ): Int {
-        var score = 0
-        if (candidate.hasSyncedLyrics) score += 100
-        if (normalizeForMatch(candidate.title) == normalizeForMatch(expectedTitle)) score += 30
-        if (normalizeForMatch(candidate.artist) == normalizeForMatch(expectedArtist)) score += 25
-        if (expectedDurationSec > 0 && candidate.durationSec > 0) {
-            val diff = abs(candidate.durationSec - expectedDurationSec)
-            score += (20 - diff).coerceAtLeast(0)
-        }
-        return score
     }
 
     companion object {
         private val noiseSuffixRegex = Regex(
-            """\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyrics?|audio|hd|4k|hq|visualizer|mv|remastered(?:\s*\d{4})?)[\)\]]""",
+            """\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyrics?|audio|hd|4k|hq|visualizer|mv|remastered(?:\s*\d{4})?|explicit|clean)[\)\]]""",
             RegexOption.IGNORE_CASE
+        )
+
+        private val versionMarkers = listOf(
+            "remix",
+            "live",
+            "acoustic",
+            "cover",
+            "karaoke",
+            "instrumental",
+            "sped up",
+            "slowed",
+            "reverb",
+            "nightcore",
+            "piano version",
+            "unplugged",
+            "demo",
+            "8d"
         )
 
         fun cleanTrackMetadata(raw: String): String {
@@ -247,6 +230,119 @@ class LrcLibOnlineLyricsClient(
             return raw.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("""\s*(?:ft\.|feat\.|featuring).*""", RegexOption.IGNORE_CASE), "")
                 .trim()
+        }
+
+        fun cleanAlbumMetadata(raw: String): String {
+            val trimmed = raw.trim()
+            return if (trimmed.equals("Unknown Album", ignoreCase = true) ||
+                trimmed.equals("Online Stream", ignoreCase = true) ||
+                trimmed.equals("<unknown>", ignoreCase = true)
+            ) "" else trimmed
+        }
+
+        fun selectBestCandidate(
+            candidates: List<LyricsSearchCandidate>,
+            expectedTitle: String,
+            expectedArtist: String,
+            expectedAlbum: String = "",
+            expectedDurationSec: Int = 0,
+            expectedIsrc: String? = null
+        ): LyricsSearchCandidate? {
+            return candidates
+                .filter { isConfidentMatch(it, expectedTitle, expectedArtist, expectedDurationSec, expectedIsrc) }
+                .maxByOrNull { candidateScore(it, expectedTitle, expectedArtist, expectedAlbum, expectedDurationSec, expectedIsrc) }
+        }
+
+        fun isConfidentMatch(
+            candidate: LyricsSearchCandidate,
+            expectedTitle: String,
+            expectedArtist: String,
+            expectedDurationSec: Int,
+            expectedIsrc: String? = null
+        ): Boolean {
+            // Exact ISRC match is globally authoritative when available
+            if (!expectedIsrc.isNullOrBlank() && !candidate.isrc.isNullOrBlank() &&
+                expectedIsrc.equals(candidate.isrc, ignoreCase = true)
+            ) {
+                return true
+            }
+
+            val candTitle = normalizeForMatch(candidate.title)
+            val expTitle = normalizeForMatch(expectedTitle)
+            if (candTitle.isBlank() || expTitle.isBlank()) return false
+
+            val titleMatches = candTitle == expTitle ||
+                candTitle.contains(expTitle) ||
+                expTitle.contains(candTitle)
+            if (!titleMatches) return false
+
+            // Guard against matching a remix/live/acoustic/cover/karaoke/sped-up version unless requested
+            if (hasVersionMismatch(expTitle, candTitle)) {
+                return false
+            }
+
+            if (expectedArtist.isNotBlank() && !expectedArtist.equals("Unknown Artist", ignoreCase = true)) {
+                val candArtist = normalizeForMatch(candidate.artist)
+                val expArtist = normalizeForMatch(expectedArtist)
+                val artistWords = expArtist.split(" ").filter { it.length >= 2 }
+                val artistMatches = candArtist == expArtist ||
+                    candArtist.contains(expArtist) ||
+                    expArtist.contains(candArtist) ||
+                    (artistWords.isNotEmpty() && artistWords.any { candArtist.contains(it) })
+                if (!artistMatches) return false
+            }
+
+            // Tighter duration tolerance prevents matching edits, radio cuts, or extended mixes
+            if (expectedDurationSec > 20 && candidate.durationSec > 20) {
+                if (abs(candidate.durationSec - expectedDurationSec) > 10) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        fun candidateScore(
+            candidate: LyricsSearchCandidate,
+            expectedTitle: String,
+            expectedArtist: String,
+            expectedAlbum: String = "",
+            expectedDurationSec: Int = 0,
+            expectedIsrc: String? = null
+        ): Int {
+            var score = 0
+            if (candidate.hasWordLevelLyrics) score += 150
+            if (candidate.hasSyncedLyrics) score += 100
+            if (!expectedIsrc.isNullOrBlank() && !candidate.isrc.isNullOrBlank() &&
+                expectedIsrc.equals(candidate.isrc, ignoreCase = true)
+            ) {
+                score += 80
+            }
+            if (normalizeForMatch(candidate.title) == normalizeForMatch(expectedTitle)) score += 30
+            if (expectedArtist.isNotBlank() && normalizeForMatch(candidate.artist) == normalizeForMatch(expectedArtist)) score += 25
+            if (expectedAlbum.isNotBlank() && candidate.album.isNotBlank()) {
+                val expAlb = normalizeForMatch(expectedAlbum)
+                val candAlb = normalizeForMatch(candidate.album)
+                if (candAlb == expAlb) score += 20
+                else if (candAlb.contains(expAlb) || expAlb.contains(candAlb)) score += 10
+            }
+            if (expectedDurationSec > 0 && candidate.durationSec > 0) {
+                val diff = abs(candidate.durationSec - expectedDurationSec)
+                score += (20 - diff * 2).coerceAtLeast(0)
+            }
+            return score
+        }
+
+        internal fun hasVersionMismatch(normalizedExpectedTitle: String, normalizedCandidateTitle: String): Boolean {
+            for (marker in versionMarkers) {
+                val expectedHas = containsWordOrPhrase(normalizedExpectedTitle, marker)
+                val candidateHas = containsWordOrPhrase(normalizedCandidateTitle, marker)
+                if (expectedHas != candidateHas) return true
+            }
+            return false
+        }
+
+        private fun containsWordOrPhrase(text: String, phrase: String): Boolean {
+            return " $text ".contains(" $phrase ")
         }
 
         private fun normalizeForMatch(text: String): String {
@@ -266,11 +362,20 @@ class LrcLibOnlineLyricsClient(
                 builder = builder,
                 allowHttp = false,
                 allowPrivateHosts = false,
-                allowedHosts = setOf("lrclib.net")
+                allowedHosts = ALLOWED_LYRICS_HOSTS
             )
             return builder.build().also {
                 data.network.InternetActivityProtectionController.registerBackgroundHttpClient(it)
             }
         }
+
+        val ALLOWED_LYRICS_HOSTS: Set<String> = setOf(
+            "lrclib.net",
+            "lrc.red",
+            "lyricsplus.binimum.org",
+            "lyricsplus-seven.vercel.app",
+            "lyricsplus.prjktla.workers.dev",
+            "lyrics-plus-backend.vercel.app"
+        )
     }
 }
