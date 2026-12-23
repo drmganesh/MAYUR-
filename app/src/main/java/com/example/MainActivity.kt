@@ -53,10 +53,14 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PIP_PLAY_NEXT = "com.aistudio.sonora.ACTION_PIP_PLAY_NEXT"
         private const val REQUEST_CODE_PIP_PLAY_PAUSE = 4101
         private const val REQUEST_CODE_PIP_NEXT = 4102
+        private const val KEY_NY2027_CONFIG_CHANGE = "mayur_ny2027_config_change"
+        private const val KEY_NY2027_VISIBLE = "mayur_ny2027_visible"
+        private const val KEY_NY2027_DISMISSED = "mayur_ny2027_dismissed"
     }
 
     private val viewModel: SonoraViewModel by viewModels()
     private val pipSourceRectHintFlow = MutableStateFlow<Rect?>(null)
+    private val newYear2027StateFlow = MutableStateFlow(domain.celebration.NewYear2027LifecycleState())
     internal val scrollPerformanceMonitor = com.example.util.ScrollPerformanceMonitor()
 
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -81,6 +85,9 @@ class MainActivity : ComponentActivity() {
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED -> {
                     viewModel.recalculateAmbientMoviesForCurrentIstDate()
+                    newYear2027StateFlow.value = newYear2027StateFlow.value.onDateOrTimeChanged(
+                        System.currentTimeMillis()
+                    )
                 }
             }
         }
@@ -98,6 +105,25 @@ class MainActivity : ComponentActivity() {
         if (alreadyPlayedInSession) {
             viewModel.hasCompletedLaunchAnimation = true
             viewModel.onStartupIntroCompleted()
+        }
+
+        // New Year 2027 celebration: fresh launch & process recreation show it throughout 1 Jan 2027 IST;
+        // configuration changes preserve current foreground dismissed/visible state to prevent duplicates.
+        val isNyConfigRestore = savedInstanceState?.getBoolean(KEY_NY2027_CONFIG_CHANGE, false) == true
+        if (!isNyConfigRestore) {
+            newYear2027StateFlow.value = newYear2027StateFlow.value.onFreshLaunch(System.currentTimeMillis())
+        } else {
+            val restoredVisible = savedInstanceState?.getBoolean(KEY_NY2027_VISIBLE, false) == true
+            val restoredDismissed = savedInstanceState?.getBoolean(KEY_NY2027_DISMISSED, false) == true
+            newYear2027StateFlow.value = if (domain.celebration.NewYear2027Policy.isActive(System.currentTimeMillis())) {
+                domain.celebration.NewYear2027LifecycleState(
+                    isPopupVisible = restoredVisible,
+                    wentToBackground = false,
+                    dismissedInCurrentForeground = restoredDismissed
+                )
+            } else {
+                domain.celebration.NewYear2027LifecycleState()
+            }
         }
 
         // Release the native Android 12+ / compat splash immediately so Compose owns the
@@ -127,12 +153,17 @@ class MainActivity : ComponentActivity() {
                     .map { SystemPipPolicy.shouldRenderVideoOnlyPipUi(it) }
                     .distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = false)
+            val ny2027State by newYear2027StateFlow.collectAsStateWithLifecycle()
 
             Box(modifier = Modifier.fillMaxSize()) {
                 if (isHomeContentMounted || isSystemPipVideoOnly) {
                     SonoraApp(
                         viewModel = viewModel,
                         isIntroOverlayActive = showSplashOverlay && !isSystemPipVideoOnly,
+                        showNewYear2027Popup = ny2027State.isPopupVisible && !isSystemPipVideoOnly,
+                        onDismissNewYear2027Popup = {
+                            newYear2027StateFlow.value = newYear2027StateFlow.value.onDismissed()
+                        },
                         onVideoViewportBoundsChanged = { rect ->
                             pipSourceRectHintFlow.value = rect
                         }
@@ -248,6 +279,12 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_LAUNCH_ANIMATION_COMPLETED, viewModel.hasCompletedLaunchAnimation)
+        if (isChangingConfigurations) {
+            val nyState = newYear2027StateFlow.value
+            outState.putBoolean(KEY_NY2027_CONFIG_CHANGE, true)
+            outState.putBoolean(KEY_NY2027_VISIBLE, nyState.isPopupVisible)
+            outState.putBoolean(KEY_NY2027_DISMISSED, nyState.dismissedInCurrentForeground)
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -293,6 +330,7 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppForegroundedForFestivalSync()
         viewModel.onAppForegroundedForMovieAmbient()
         viewModel.onAppForegroundedForAuthAndAnalytics()
+        newYear2027StateFlow.value = newYear2027StateFlow.value.onAppForegrounded(System.currentTimeMillis())
     }
 
     private fun registerDateChangeReceiver() {
@@ -318,6 +356,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         viewModel.videoController.onAppBackgrounded()
         viewModel.onAppBackgrounded(isChangingConfigurations)
+        newYear2027StateFlow.value = newYear2027StateFlow.value.onAppBackgrounded(isChangingConfigurations)
     }
 
     fun isPictureInPictureSupported(): Boolean {

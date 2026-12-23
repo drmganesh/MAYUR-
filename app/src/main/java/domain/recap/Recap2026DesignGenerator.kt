@@ -60,7 +60,7 @@ object Recap2026DesignGenerator {
             "genre_explorer" -> RecapPatternStyle.PRISM_RIBBONS
             "album_devotee" -> RecapPatternStyle.ORBITAL_WAVES
             "deep_listener" -> RecapPatternStyle.AURORA_VEIL
-            "dawn_dreamer" -> RecapPatternStyle.AURORA_VEIL
+            "dawn_dreamer" -> RecapPatternStyle.SONIC_GRID
             else -> RecapPatternStyle.entries[abs((seed xor (seed ushr 17)).toInt()) % RecapPatternStyle.entries.size]
         }
 

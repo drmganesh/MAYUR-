@@ -30,8 +30,13 @@ import domain.recap.Recap2026ExportState
 import domain.recap.Recap2026Snapshot
 import domain.recap.Recap2026UiState
 import domain.recap.RecapAvailabilityWindow
+import domain.recap.RecapCardAspectRatio
 import domain.recap.RecapListeningPeriod
 import domain.recap.RecapSongStat
+import domain.recap.RecapVideoAspectRatio
+import domain.recap.RecapVideoExportConfig
+import domain.recap.RecapVideoFps
+import domain.recap.RecapVideoResolution
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -216,16 +221,11 @@ class Recap2026Test {
         val base = epochAt(2026, 5, 10, 14, 0)
         val dup = makeEvent("sess_a", 10L, "Song A", "Artist A", album = "Al", genre = "Rock", listenedMs = 40_000L, startedAtMs = base)
         val events = listOf(
-            // Exact duplicate row (e.g. persisted across restart) -> counted once
             dup,
             dup.copy(id = 999L),
-            // Second checkpoint belonging to the same sessionToken -> merged into 1 play of 100s
             makeEvent("sess_a", 10L, "Song A", "Artist A", album = "Al", genre = "Rock", listenedMs = 60_000L, startedAtMs = base + 40_000L, isPlayStart = false),
-            // Short accidental start (< 10s) -> excluded
             makeEvent("sess_short", 11L, "Accidental Skip", "Skipper", listenedMs = 7_000L, startedAtMs = base + 120_000L),
-            // Zero/negative row -> excluded
             makeEvent("sess_zero", 12L, "Zero", "Zero", listenedMs = 0L, startedAtMs = base + 130_000L),
-            // Pre-2026 row -> excluded from 2026 duration/plays
             makeEvent("sess_2025", 13L, "Last Year", "Oldie", listenedMs = 200_000L, startedAtMs = epochAt(2025, 12, 31, 23, 0))
         )
 
@@ -235,7 +235,7 @@ class Recap2026Test {
         assertEquals(1, snapshot.totalTracksPlayed)
         assertEquals(1, snapshot.uniqueTracksPlayed)
         assertEquals("Song A", snapshot.mostPlayedSong?.title)
-        assertNull(snapshot.mostReplayedSong) // only 1 play
+        assertNull(snapshot.mostReplayedSong)
     }
 
     @Test
@@ -245,29 +245,29 @@ class Recap2026Test {
         assertEquals(8, snapshot.totalTracksPlayed)
         assertEquals(4, snapshot.uniqueTracksPlayed)
         assertEquals(4, snapshot.uniqueArtistsCount)
-        assertEquals(3, snapshot.newArtistsDiscoveredCount) // Old Artist excluded by 2025 baseline
+        assertEquals(3, snapshot.newArtistsDiscoveredCount)
         assertTrue(snapshot.hasPre2026Baseline)
         assertEquals(1_450_000L, snapshot.totalListeningMs)
         assertEquals(910_000L, snapshot.offlineListeningMs)
         assertEquals(540_000L, snapshot.onlineListeningMs)
 
-        // Top song merged across offline + online ("feat. Sol" + lowercase)
         assertEquals("Midnight Echo", snapshot.mostPlayedSong?.title)
         assertEquals(5, snapshot.mostPlayedSong?.playCount)
         assertEquals(960_000L, snapshot.mostPlayedSong?.listenedMs)
         assertEquals("Midnight Echo", snapshot.mostReplayedSong?.title)
 
-        // Top artist, album, genre, mood, period, day, peak month, continuous session
         assertEquals("Nova Vega", snapshot.mostListenedArtist?.name)
         assertEquals("Starlight", snapshot.favouriteAlbum?.title)
         assertEquals("Electronic", snapshot.topGenres.firstOrNull()?.label)
         assertNotNull(snapshot.favouriteMood)
         assertEquals(RecapListeningPeriod.LATE_NIGHT, snapshot.favouritePeriod)
         assertEquals("2026-10-05", snapshot.mostActiveDay?.isoDate)
-        assertEquals(10, snapshot.peakMonth?.monthNumber) // Oct: 180+180+180+150 = 690s
-        assertEquals(690_000L, snapshot.longestSessionMs) // 4 songs within 15-min gaps on Oct 5
+        assertEquals(10, snapshot.peakMonth?.monthNumber)
+        assertEquals(690_000L, snapshot.longestSessionMs)
         assertEquals("replay_architect", snapshot.personality.id)
-        assertFalse(snapshot.isHistoryIncomplete) // 4 active months + genres + pre-2026 baseline
+        assertEquals("The Repeat Master", snapshot.personality.title)
+        assertEquals(10, snapshot.availableSlides.size)
+        assertFalse(snapshot.isHistoryIncomplete)
     }
 
     @Test
@@ -325,12 +325,10 @@ class Recap2026Test {
         assertNotEquals(nightA.personality.id, morning.personality.id)
         assertNotEquals(nightA.mostPlayedSong?.title, morning.mostPlayedSong?.title)
 
-        // Contrast guarantees
         val id = nightA.visualIdentity
         assertTrue(Recap2026DesignGenerator.contrastRatio(id.accentColorArgb, id.surfaceDeepArgb) >= 4.5)
         assertTrue(Recap2026DesignGenerator.contrastRatio(id.textSecondaryArgb, id.surfaceDeepArgb) >= 5.0)
 
-        // Full JSON round-trip
         val decoded = Recap2026Snapshot.fromJsonString(nightA.toJsonString())
         assertNotNull(decoded)
         assertEquals(nightA.signature, decoded?.signature)
@@ -365,7 +363,6 @@ class Recap2026Test {
         assertFalse(afterDismiss.showPopup)
         assertTrue(afterDismiss.showLibraryEntry)
 
-        // Move past Dec 31, 2026 -> popup stops, cached recap preserved even if event list is empty
         currentNow = epochAt(2027, 1, 5, 10, 0)
         val afterYear = repo.computeUiState(emptyList()) as Recap2026UiState.Ready
         assertEquals(RecapAvailabilityWindow.AFTER_WINDOW, afterYear.window)
@@ -373,30 +370,52 @@ class Recap2026Test {
         assertTrue(afterYear.showLibraryEntry)
         assertEquals(first.snapshot.signature, afterYear.snapshot.signature)
 
-        // Explicit listening history reset clears cached recap and popup flags
         repo.clearForHistoryReset()
         val resetState = repo.computeUiState(emptyList())
         assertTrue(resetState is Recap2026UiState.NotEligible)
     }
 
-    // --- 5. Card Rendering & Native Share Intent ---
+    // --- 5. Responsive Card Rendering (Templates A-F x 3 Aspect Ratios) & Video Config ---
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun exporter_rendersAllSixCardsWithoutCrashing_andBuildsNativeShareChooser() {
+    fun exporter_rendersAllSixTemplatesAcrossAllThreeAspectRatios_andBuildsNativeShareChooser() {
         val exporter = Recap2026Exporter(context)
         val snapshot = Recap2026Engine.generate(sampleRichHistory(), zoneId = testZone)
 
+        val previewDimensions = mapOf(
+            RecapCardAspectRatio.VERTICAL_9_16 to (270 to 480),
+            RecapCardAspectRatio.SQUARE_1_1 to (320 to 320),
+            RecapCardAspectRatio.LANDSCAPE_16_9 to (480 to 270)
+        )
+
         Recap2026CardType.entries.forEach { cardType ->
-            val bitmap = Bitmap.createBitmap(270, 480, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            exporter.drawRecapCard(canvas, 270, 480, snapshot, cardType, artwork = null, phase = 0.5f)
-            val cornerPixel = bitmap.getPixel(10, 10)
-            val centerPixel = bitmap.getPixel(135, 240)
-            assertNotEquals("Card $cardType should not be blank transparent", 0, cornerPixel)
-            assertTrue("Card $cardType should render visible content", cornerPixel != centerPixel || centerPixel != 0)
-            bitmap.recycle()
+            RecapCardAspectRatio.entries.forEach { ratio ->
+                val (w, h) = previewDimensions.getValue(ratio)
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                exporter.drawRecapCard(canvas, w, h, snapshot, cardType, artwork = null, phase = 0.5f)
+                val cornerPixel = bitmap.getPixel(8, 8)
+                val centerPixel = bitmap.getPixel(w / 2, h / 2)
+                assertNotEquals("Card $cardType ($ratio) should not be blank transparent", 0, cornerPixel)
+                assertTrue("Card $cardType ($ratio) should render visible content", cornerPixel != centerPixel || centerPixel != 0)
+                bitmap.recycle()
+            }
         }
+
+        // Video config resolution & aspect ratio mapping
+        val v480 = RecapVideoExportConfig(RecapVideoAspectRatio.VERTICAL_9_16, RecapVideoResolution.P480, RecapVideoFps.FPS_30)
+        assertEquals(480, v480.widthPx)
+        assertEquals(854, v480.heightPx)
+
+        val h1080 = RecapVideoExportConfig(RecapVideoAspectRatio.LANDSCAPE_16_9, RecapVideoResolution.P1080, RecapVideoFps.FPS_60)
+        assertEquals(1920, h1080.widthPx)
+        assertEquals(1080, h1080.heightPx)
+        assertTrue(h1080.bitrateBps > RecapVideoResolution.P1080.bitrateBps)
+
+        // Safe FPS fallback never throws even without hardware H.264 encoder
+        val resolvedFps = exporter.resolveSupportedFps(1080, 1920, RecapVideoFps.FPS_60)
+        assertTrue(resolvedFps == RecapVideoFps.FPS_30 || resolvedFps == RecapVideoFps.FPS_60)
 
         val sampleUri = Uri.parse("content://media/external/images/media/42")
         val chooser = exporter.buildShareIntent(sampleUri, "image/png", "My 2026 Recap")
@@ -438,25 +457,51 @@ class Recap2026Test {
     }
 
     @Test
-    fun storyScreen_navigatesSlides_playsSong_savesPlaylist_andExportsViaShareSheet() {
+    fun openingScene_displaysIdentityAndSkipsImmediately() {
+        val snapshot = Recap2026Engine.generate(sampleRichHistory(), zoneId = testZone)
+        var began = false
+        var skipped = false
+
+        composeRule.setContent {
+            Recap2026OpeningScene(
+                snapshot = snapshot,
+                reduceAnimations = true,
+                onBeginStory = { began = true },
+                onSkip = { skipped = true }
+            )
+        }
+
+        composeRule.onNodeWithTag("recap_opening_scene").assertIsDisplayed()
+        composeRule.onNodeWithText("Built for ${snapshot.personality.title}").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_skip_intro_button").performClick()
+        assertTrue(skipped)
+        composeRule.onNodeWithTag("recap_begin_story_button").performClick()
+        assertTrue(began)
+    }
+
+    @Test
+    fun storyScreen_runsFullTenChapterJourney_finalSharing_andConfigurableExports() {
         val snapshot = Recap2026Engine.generate(sampleRichHistory(), zoneId = testZone)
         var playedSong: RecapSongStat? = null
         var savedPlaylist = false
         var completed = false
-        var cardExported = false
-        var videoExported = false
+        var exportedCardType: Recap2026CardType? = null
+        var exportedCardRatio: RecapCardAspectRatio? = null
+        var exportedVideoConfig: RecapVideoExportConfig? = null
 
         val fakeExporter = object : RecapExportEngine {
             override suspend fun exportCardImage(
                 snapshot: Recap2026Snapshot,
                 cardType: Recap2026CardType,
+                aspectRatio: RecapCardAspectRatio,
                 isCancelled: AtomicBoolean,
                 onState: (Recap2026ExportState) -> Unit
             ): Recap2026ExportState {
-                cardExported = true
+                exportedCardType = cardType
+                exportedCardRatio = aspectRatio
                 val done = Recap2026ExportState.Success(
                     contentUriString = "content://media/external/images/media/101",
-                    displayName = "MAYUR_2026_${cardType.fileSlug}.png",
+                    displayName = "MAYUR_2026_${cardType.fileSlug}_${aspectRatio.fileSlug}.png",
                     mimeType = "image/png",
                     isVideo = false,
                     fileSizeBytes = 2048L
@@ -467,14 +512,14 @@ class Recap2026Test {
 
             override suspend fun exportRecapVideo(
                 snapshot: Recap2026Snapshot,
-                highQuality1080p: Boolean,
+                config: RecapVideoExportConfig,
                 isCancelled: AtomicBoolean,
                 onState: (Recap2026ExportState) -> Unit
             ): Recap2026ExportState {
-                videoExported = true
+                exportedVideoConfig = config
                 val done = Recap2026ExportState.Success(
                     contentUriString = "content://media/external/video/media/202",
-                    displayName = "MAYUR_2026_Recap.mp4",
+                    displayName = "MAYUR_2026_Recap_${config.resolution.label}.mp4",
                     mimeType = "video/mp4",
                     isVideo = true,
                     fileSizeBytes = 4096L
@@ -511,41 +556,70 @@ class Recap2026Test {
             )
         }
 
-        // Slide 0: Opening -> advance to Top Songs (slide 2)
-        composeRule.onNodeWithTag("recap_slide_opening").assertIsDisplayed()
+        // Starts at Opening Scene -> Skip Intro into Story 01
+        composeRule.onNodeWithTag("recap_opening_scene").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_skip_intro_button").performClick()
+
+        // Story 01: Year in Music + Pause toggle
+        composeRule.onNodeWithTag("recap_slide_year_in_music").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_pause_resume_button").performClick()
+        composeRule.onNodeWithText("Paused").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_pause_resume_button").performClick()
+
+        // Story 02: Musical Identity
         composeRule.onNodeWithTag("recap_next_slide_button").performClick()
-        composeRule.onNodeWithTag("recap_slide_listening_time").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_slide_musical_identity").assertIsDisplayed()
+
+        // Story 03: Top Songs -> tap #1 song triggers playback callback (no auto-play!)
         composeRule.onNodeWithTag("recap_next_slide_button").performClick()
         composeRule.onNodeWithTag("recap_slide_top_songs").assertIsDisplayed()
-
-        // Tap top song -> triggers playback callback (no auto-play on open!)
         composeRule.onNodeWithTag("recap_top_song_0").performScrollTo().performClick()
         assertEquals("Midnight Echo", playedSong?.title)
 
-        // Advance to final Summary slide
-        val totalSlides = snapshot.availableSlides.size
-        repeat(totalSlides - 3) {
-            composeRule.onNodeWithTag("recap_next_slide_button").performClick()
-        }
-        composeRule.onNodeWithTag("recap_slide_summary").assertIsDisplayed()
-        assertTrue(completed)
+        // Advance through Stories 04..10
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_number_one_song").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_favourite_artist").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_music_universe").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_listening_timeline").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_listening_personality").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
+        composeRule.onNodeWithTag("recap_slide_musical_moments").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_next_slide_button").performClick()
 
-        // Save playlist
+        // Story 10: Finale
+        composeRule.onNodeWithTag("recap_slide_finale").assertIsDisplayed()
+        assertTrue(completed)
         composeRule.onNodeWithTag("recap_save_playlist_button").performScrollTo().performClick()
         assertTrue(savedPlaylist)
 
-        // Open Share sheet & export card PNG
+        // Open dedicated Final Sharing Screen
         composeRule.onNodeWithTag("recap_summary_share_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("recap_share_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("recap_export_card_button").performScrollTo().performClick()
-        assertTrue(cardExported)
-        composeRule.onNodeWithTag("recap_export_success_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("recap_native_share_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_final_sharing_screen").assertIsDisplayed()
 
-        // Reset via Export Another -> export video MP4
+        // Share complete recap -> opens Share Sheet -> select Template A + 16:9 -> export card
+        composeRule.onNodeWithTag("recap_final_share_complete_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_share_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("recap_card_chip_music_identity").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_card_ratio_16x9").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_export_card_button").performScrollTo().performClick()
+        assertEquals(Recap2026CardType.IDENTITY, exportedCardType)
+        assertEquals(RecapCardAspectRatio.LANDSCAPE_16_9, exportedCardRatio)
+        composeRule.onNodeWithTag("recap_export_success_card").performScrollTo().assertIsDisplayed()
+
+        // Reset -> configure 16:9 / 1080p / 60 FPS video -> export
         composeRule.onNodeWithTag("recap_export_another_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_video_ratio_16x9").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_video_res_1080p").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recap_video_fps_60").performScrollTo().performClick()
         composeRule.onNodeWithTag("recap_export_video_button").performScrollTo().performClick()
-        assertTrue(videoExported)
+        assertEquals(RecapVideoAspectRatio.LANDSCAPE_16_9, exportedVideoConfig?.aspectRatio)
+        assertEquals(RecapVideoResolution.P1080, exportedVideoConfig?.resolution)
+        assertEquals(RecapVideoFps.FPS_60, exportedVideoConfig?.fps)
         composeRule.onNodeWithTag("recap_native_share_button").performScrollTo().assertIsDisplayed()
     }
 

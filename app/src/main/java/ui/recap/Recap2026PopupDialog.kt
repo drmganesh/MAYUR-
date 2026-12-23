@@ -202,9 +202,10 @@ fun Recap2026PopupDialog(
 
                         Text(
                             text = buildString {
-                                append("You spent ${formatRecapDuration(snapshot.totalListeningMs)} with ")
+                                append("${snapshot.personality.title} • ")
+                                append("${formatRecapDuration(snapshot.totalListeningMs)} across ")
                                 append("${snapshot.totalTracksPlayed} plays")
-                                snapshot.mostListenedArtist?.let { append(" • led by ${it.name}") }
+                                snapshot.mostListenedArtist?.let { append(" led by ${it.name}") }
                                 append(".")
                             },
                             fontFamily = PlusJakartaFontFamily,

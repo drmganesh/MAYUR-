@@ -58,26 +58,96 @@ object Recap2026Availability {
         (windowFor(localDate) == RecapAvailabilityWindow.AFTER_WINDOW && hasGeneratedRecap)
 }
 
-enum class Recap2026Slide(val title: String) {
-    OPENING("Your 2026 Sound"),
-    LISTENING_TIME("Time Together"),
-    TOP_SONGS("Top Songs"),
-    TOP_ARTIST("Top Artist"),
-    TOP_ALBUM("Top Album"),
-    GENRES_AND_MOODS("Genres & Moods"),
-    BIGGEST_REPLAY("Biggest Replay"),
-    MONTHLY_JOURNEY("Monthly Journey"),
-    PERSONALITY("Listening Identity"),
-    SUMMARY("Your 2026 Summary")
+enum class Recap2026Slide(val chapterNumber: String, val title: String) {
+    YEAR_IN_MUSIC("01", "Your Year in Music"),
+    MUSICAL_IDENTITY("02", "Your Musical Identity"),
+    TOP_SONGS("03", "Your Top Songs"),
+    NUMBER_ONE_SONG("04", "Your #1 Song"),
+    FAVOURITE_ARTIST("05", "Your Favourite Artist"),
+    MUSIC_UNIVERSE("06", "Your Music Universe"),
+    LISTENING_TIMELINE("07", "Your Listening Timeline"),
+    LISTENING_PERSONALITY("08", "Your Listening Personality"),
+    MUSICAL_MOMENTS("09", "Your Musical Moments"),
+    FINALE("10", "Your 2026 Finale")
 }
 
-enum class Recap2026CardType(val displayName: String, val fileSlug: String) {
-    TOTAL_TIME("Total Time", "total_time"),
-    TOP_SONGS("Top 5 Songs", "top_5_songs"),
-    TOP_ARTIST("Top Artist", "top_artist"),
-    TOP_ALBUM("Top Album", "top_album"),
-    PERSONALITY("Personality", "personality"),
-    SUMMARY("Full Summary", "summary")
+enum class Recap2026CardType(
+    val templateCode: String,
+    val displayName: String,
+    val subtitle: String,
+    val fileSlug: String
+) {
+    IDENTITY("A", "Music Identity", "Identity, palette, artist & total time", "music_identity"),
+    TOP_SONGS("B", "Top 5 Songs", "Five ranked tracks with artwork", "top_5_songs"),
+    TOP_SONG("C", "Number One Song", "Spotlight on your #1 track", "number_one_song"),
+    TOP_ARTIST("D", "Favourite Artist", "Artist spotlight & verified stats", "top_artist"),
+    IN_NUMBERS("E", "2026 in Numbers", "Time, plays, genre & milestones", "in_numbers"),
+    SUMMARY("F", "Complete Recap", "Full summary of your musical year", "summary")
+}
+
+enum class RecapCardAspectRatio(
+    val label: String,
+    val shortLabel: String,
+    val widthPx: Int,
+    val heightPx: Int,
+    val fileSlug: String
+) {
+    VERTICAL_9_16("9:16 Vertical", "9:16", 1080, 1920, "9x16"),
+    SQUARE_1_1("1:1 Square", "1:1", 1080, 1080, "1x1"),
+    LANDSCAPE_16_9("16:9 Landscape", "16:9", 1920, 1080, "16x9");
+
+    val aspectFloat: Float get() = widthPx.toFloat() / heightPx.toFloat()
+}
+
+enum class RecapVideoAspectRatio(val label: String, val shortLabel: String, val fileSlug: String) {
+    VERTICAL_9_16("9:16 Vertical", "9:16", "9x16"),
+    LANDSCAPE_16_9("16:9 Landscape", "16:9", "16x9");
+
+    val aspectFloat: Float get() = if (this == VERTICAL_9_16) 9f / 16f else 16f / 9f
+}
+
+enum class RecapVideoResolution(
+    val label: String,
+    val shortSidePx: Int,
+    val longSidePx: Int,
+    val bitrateBps: Int
+) {
+    P480("480p", 480, 854, 2_800_000),
+    P720("720p", 720, 1280, 5_200_000),
+    P1080("1080p", 1080, 1920, 8_800_000)
+}
+
+enum class RecapVideoFps(val label: String, val fps: Int) {
+    FPS_30("30 FPS", 30),
+    FPS_60("60 FPS", 60)
+}
+
+data class RecapVideoExportConfig(
+    val aspectRatio: RecapVideoAspectRatio = RecapVideoAspectRatio.VERTICAL_9_16,
+    val resolution: RecapVideoResolution = RecapVideoResolution.P720,
+    val fps: RecapVideoFps = RecapVideoFps.FPS_30,
+    val durationSec: Int = 18
+) {
+    val widthPx: Int
+        get() = if (aspectRatio == RecapVideoAspectRatio.VERTICAL_9_16) {
+            resolution.shortSidePx
+        } else {
+            resolution.longSidePx
+        }
+
+    val heightPx: Int
+        get() = if (aspectRatio == RecapVideoAspectRatio.VERTICAL_9_16) {
+            resolution.longSidePx
+        } else {
+            resolution.shortSidePx
+        }
+
+    val bitrateBps: Int
+        get() = if (fps == RecapVideoFps.FPS_60) {
+            (resolution.bitrateBps * 1.45f).toInt()
+        } else {
+            resolution.bitrateBps
+        }
 }
 
 enum class RecapListeningPeriod(
@@ -388,16 +458,20 @@ data class Recap2026Snapshot(
 
     val availableSlides: List<Recap2026Slide>
         get() = buildList {
-            add(Recap2026Slide.OPENING)
-            add(Recap2026Slide.LISTENING_TIME)
+            add(Recap2026Slide.YEAR_IN_MUSIC)
+            add(Recap2026Slide.MUSICAL_IDENTITY)
             if (topSongs.isNotEmpty()) add(Recap2026Slide.TOP_SONGS)
-            if (topArtists.isNotEmpty()) add(Recap2026Slide.TOP_ARTIST)
-            if (topAlbums.isNotEmpty()) add(Recap2026Slide.TOP_ALBUM)
-            if (topGenres.isNotEmpty() || favouriteMood != null) add(Recap2026Slide.GENRES_AND_MOODS)
-            if (mostReplayedSong != null || longestSessionMs > 0L) add(Recap2026Slide.BIGGEST_REPLAY)
-            if (monthlyStats.any { it.listenedMs > 0L }) add(Recap2026Slide.MONTHLY_JOURNEY)
-            add(Recap2026Slide.PERSONALITY)
-            add(Recap2026Slide.SUMMARY)
+            if (mostPlayedSong != null) add(Recap2026Slide.NUMBER_ONE_SONG)
+            if (topArtists.isNotEmpty()) add(Recap2026Slide.FAVOURITE_ARTIST)
+            if (topGenres.isNotEmpty() || favouriteMood != null || topArtists.size >= 2) {
+                add(Recap2026Slide.MUSIC_UNIVERSE)
+            }
+            if (monthlyStats.any { it.listenedMs > 0L }) add(Recap2026Slide.LISTENING_TIMELINE)
+            add(Recap2026Slide.LISTENING_PERSONALITY)
+            if (mostActiveDay != null || longestSessionMs > 0L || mostReplayedSong != null || newArtistsDiscoveredCount > 0) {
+                add(Recap2026Slide.MUSICAL_MOMENTS)
+            }
+            add(Recap2026Slide.FINALE)
         }
 
     fun formattedTotalDuration(): String = formatRecapDuration(totalListeningMs)

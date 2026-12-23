@@ -128,6 +128,8 @@ import ui.video.shareVideoLink
 fun SonoraApp(
     viewModel: SonoraViewModel,
     isIntroOverlayActive: Boolean = false,
+    showNewYear2027Popup: Boolean = false,
+    onDismissNewYear2027Popup: () -> Unit = {},
     onVideoViewportBoundsChanged: ((android.graphics.Rect?) -> Unit)? = null
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -1818,6 +1820,7 @@ fun SonoraApp(
             if (readyRecapForPopup != null &&
                 readyRecapForPopup.showPopup &&
                 !isIntroOverlayActive &&
+                !showNewYear2027Popup &&
                 !showRecap2026Screen &&
                 !showAuthScreen
             ) {
@@ -1831,6 +1834,15 @@ fun SonoraApp(
                     onDismiss = {
                         viewModel.dismissRecap2026Popup()
                     }
+                )
+            }
+
+            // MAYUR Happy New Year 2027 Full-Screen Celebration Popup (01 Jan 2027 00:00 – 02 Jan 2027 00:00 IST)
+            if (showNewYear2027Popup && !isIntroOverlayActive) {
+                ui.celebration.NewYear2027GreetingDialog(
+                    reduceAnimations = effectiveReduceAnimations,
+                    isAppMusicPlaying = viewModel.playbackStatusSummary.value.isPlaying,
+                    onDismiss = onDismissNewYear2027Popup
                 )
             }
 

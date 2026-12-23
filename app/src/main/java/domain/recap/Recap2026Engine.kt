@@ -520,51 +520,51 @@ object Recap2026Engine {
         return when {
             topReplayCount >= 5 && replayRatio >= 1.8f -> RecapPersonality(
                 id = "replay_architect",
-                title = "Replay Architect",
-                tagline = "When a song hits, you live in it.",
-                description = "You returned to your favorite tracks again and again, turning standout songs into 2026 rituals.",
-                badgeLabel = "Top Replay Style"
+                title = "The Repeat Master",
+                tagline = "When a song hits, you live inside it.",
+                description = "Your replays tell the story — returning to standout songs $topReplayCount+ times turned tracks into rituals.",
+                badgeLabel = "High Replay Pattern"
             )
             lateNightShare >= 0.45f || (favouritePeriod == RecapListeningPeriod.LATE_NIGHT && lateNightShare >= 0.35f) -> RecapPersonality(
                 id = "night_owl",
-                title = "After-Hours Owl",
-                tagline = "Your best soundtracks start after dark.",
-                description = "A huge share of your 2026 listening unfolded during late-night hours when everything else went quiet.",
-                badgeLabel = "Late Night Flow"
-            )
-            morningShare >= 0.45f -> RecapPersonality(
-                id = "dawn_dreamer",
-                title = "Dawn Curator",
-                tagline = "Music sets the tone for your mornings.",
-                description = "You brought rhythm to the earliest part of the day more than any other listening window.",
-                badgeLabel = "Morning Ritual"
+                title = "The Night Listener",
+                tagline = "Your soundtrack came alive after dark.",
+                description = "${(lateNightShare * 100f).toInt()}% of your recorded 2026 listening happened during late-night hours.",
+                badgeLabel = "After-Hours Identity"
             )
             genreCount >= 4 && uniqueArtists >= 5 -> RecapPersonality(
                 id = "genre_explorer",
-                title = "Genre Voyager",
+                title = "The Explorer",
                 tagline = "No single lane could hold your taste.",
-                description = "Across $genreCount genres and $uniqueArtists artists, you stayed curious and kept exploring new sonic worlds.",
-                badgeLabel = "Wide Taste Range"
+                description = "Across $genreCount tagged genres and $uniqueArtists artists, curiosity drove your year in music.",
+                badgeLabel = "Wide Sonic Range"
             )
-            topArtistShare >= 0.42f && uniqueArtists >= 2 -> RecapPersonality(
-                id = "album_devotee",
-                title = "Devoted Listener",
-                tagline = "Loyal to the voices that move you.",
-                description = "Your top artist accounted for a major share of your listening time — true dedication in 2026.",
-                badgeLabel = "Signature Artist Bond"
+            morningShare >= 0.45f -> RecapPersonality(
+                id = "dawn_dreamer",
+                title = "The Rhythm Seeker",
+                tagline = "Music set the pace from first light.",
+                description = "${(morningShare * 100f).toInt()}% of your 2026 listening powered your mornings and daily momentum.",
+                badgeLabel = "Morning Momentum"
             )
             longestSessionMs >= 45 * 60_000L -> RecapPersonality(
                 id = "deep_listener",
-                title = "Deep-Session Purist",
-                tagline = "Built for uninterrupted listening runs.",
-                description = "Your longest continuous session topped ${formatRecapDuration(longestSessionMs)} — pure immersion.",
-                badgeLabel = "Long-Form Flow"
+                title = "The Timeless Listener",
+                tagline = "Built for long, uninterrupted sessions.",
+                description = "Your longest continuous session stretched to ${formatRecapDuration(longestSessionMs)} without letting go.",
+                badgeLabel = "Deep Session Flow"
+            )
+            topArtistShare >= 0.42f && uniqueArtists >= 2 -> RecapPersonality(
+                id = "album_devotee",
+                title = "The Mood Collector",
+                tagline = "Deeply drawn to signature voices.",
+                description = "${(topArtistShare * 100f).toInt()}% of your year revolved around the artists whose sound defined your mood.",
+                badgeLabel = "Signature Taste"
             )
             else -> RecapPersonality(
                 id = "balanced_curator",
-                title = "Soundtrack Curator",
-                tagline = "Thoughtful taste, balanced every day.",
-                description = "You blended familiar favorites with fresh tracks across $uniqueSongs unique songs in 2026.",
+                title = "The Dedicated Listener",
+                tagline = "A balanced soundtrack shaped by real moments.",
+                description = "Across $uniqueSongs unique songs and $uniqueArtists artists, your 2026 listening stayed genuine and varied.",
                 badgeLabel = "2026 Listener Profile"
             )
         }
