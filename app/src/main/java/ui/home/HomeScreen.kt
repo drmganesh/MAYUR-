@@ -169,6 +169,8 @@ fun HomeScreen(
     onOpenDynamicColors: () -> Unit = {},
     onOpenPlayerStyles: () -> Unit = {},
     onOpenMusicAnalytics: () -> Unit = {},
+    onOpenRecap2026: () -> Unit = {},
+    showRecap2026Entry: Boolean = false,
     onOpenMusicTaste: () -> Unit = {},
     onOpenAchievements: () -> Unit = {},
     onOpenPetWardrobe: () -> Unit = {},
@@ -1374,7 +1376,9 @@ fun HomeScreen(
             onOpenAchievements = onOpenAchievements,
             onOpenPetWardrobe = onOpenPetWardrobe,
             authSessionState = authSessionState,
-            onOpenAuth = onOpenAuth
+            onOpenAuth = onOpenAuth,
+            showRecap2026Entry = showRecap2026Entry,
+            onOpenRecap2026 = onOpenRecap2026
         )
     }
 

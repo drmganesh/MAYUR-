@@ -93,12 +93,14 @@ import java.util.Locale
 fun MusicAnalyticsScreen(
     viewModel: SonoraViewModel,
     onBack: () -> Unit,
+    onOpenRecap2026: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     val colors = LocalEditorialColors.current
     val dashboard by viewModel.listeningAnalyticsDashboard.collectAsState()
+    val recap2026State by viewModel.recap2026State.collectAsState()
     val selectedRange by viewModel.analyticsTimeRange.collectAsState()
 
     var selectedChartTab by remember { mutableIntStateOf(0) } // 0=Daily, 1=Weekly, 2=Monthly
@@ -229,6 +231,69 @@ fun MusicAnalyticsScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // 0. 2026 Music Recap Banner (visible during Dec 23-31 or when preserved)
+                    val showRecapBanner = when (val r = recap2026State) {
+                        is domain.recap.Recap2026UiState.Ready -> r.showLibraryEntry
+                        is domain.recap.Recap2026UiState.NotEligible -> r.showLibraryEntry
+                        else -> false
+                    }
+                    if (showRecapBanner) {
+                        item {
+                            Surface(
+                                onClick = onOpenRecap2026,
+                                shape = RoundedCornerShape(20.dp),
+                                color = colors.accentStrong.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("analytics_open_recap_2026_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.accentStrong.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BarChart,
+                                            contentDescription = null,
+                                            tint = colors.accentStrong,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Your 2026 Music Recap",
+                                            fontFamily = OutfitFontFamily,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "Replay your cinematic story, top songs & share cards",
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontSize = 11.5.sp,
+                                            color = colors.textSecondary
+                                        )
+                                    }
+                                    Text(
+                                        text = "Open",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = colors.accentStrong
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // 1. Summary KPI Bento Grid
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

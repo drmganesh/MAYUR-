@@ -167,7 +167,16 @@ fun SonoraApp(
     var showDownloadManagerScreen by remember { mutableStateOf(false) }
     var showLyricsScreen by remember { mutableStateOf(false) }
     var showMusicAnalyticsScreen by remember { mutableStateOf(false) }
+    var showRecap2026Screen by remember { mutableStateOf(false) }
     var showMusicTasteScreen by remember { mutableStateOf(false) }
+    val recap2026State by viewModel.recap2026State.collectAsStateWithLifecycle()
+    val recap2026PlaylistSaved by viewModel.recap2026PlaylistSaved.collectAsStateWithLifecycle()
+    val recap2026StatusMessage by viewModel.recap2026StatusMessage.collectAsStateWithLifecycle()
+    val recap2026ShowEntry = when (val r = recap2026State) {
+        is domain.recap.Recap2026UiState.Ready -> r.showLibraryEntry
+        is domain.recap.Recap2026UiState.NotEligible -> r.showLibraryEntry
+        else -> false
+    }
     var showAchievementsScreen by remember { mutableStateOf(false) }
     var showPetWardrobeScreen by remember { mutableStateOf(false) }
     var showAuthScreen by remember { mutableStateOf(false) }
@@ -466,7 +475,10 @@ fun SonoraApp(
             BackHandler(enabled = showMusicTasteScreen && musicTasteEditMode == null && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showMusicTasteScreen = false
             }
-            BackHandler(enabled = showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showRecap2026Screen) {
+                showRecap2026Screen = false
+            }
+            BackHandler(enabled = showMusicAnalyticsScreen && !showRecap2026Screen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showMusicAnalyticsScreen = false
             }
             BackHandler(enabled = showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
@@ -512,6 +524,7 @@ fun SonoraApp(
             val showBottomChrome = !isVideoPlayerExpanded &&
                 !isNowPlayingExpanded &&
                 !showLyricsScreen &&
+                !showRecap2026Screen &&
                 !showMusicAnalyticsScreen &&
                 !showMusicTasteScreen &&
                 !showAchievementsScreen &&
@@ -580,6 +593,8 @@ fun SonoraApp(
                                 onOpenSettings = { navDebounce.tryNavigate { showSettingsScreen = true } },
                                 onNavigateToSearch = { navDebounce.tryNavigate { currentTab = 1 } },
                                 onOpenMusicAnalytics = { navDebounce.tryNavigate { showMusicAnalyticsScreen = true } },
+                                onOpenRecap2026 = { navDebounce.tryNavigate { showRecap2026Screen = true } },
+                                showRecap2026Entry = recap2026ShowEntry,
                                 onOpenMusicTaste = { navDebounce.tryNavigate { showMusicTasteScreen = true } },
                                 onOpenAchievements = { navDebounce.tryNavigate { showAchievementsScreen = true } },
                                 onOpenPetWardrobe = { navDebounce.tryNavigate { showPetWardrobeScreen = true } },
@@ -1009,7 +1024,32 @@ fun SonoraApp(
                 ) {
                     ui.profile.MusicAnalyticsScreen(
                         viewModel = viewModel,
-                        onBack = { showMusicAnalyticsScreen = false }
+                        onBack = { showMusicAnalyticsScreen = false },
+                        onOpenRecap2026 = { navDebounce.tryNavigate { showRecap2026Screen = true } }
+                    )
+                }
+
+                // 12b-recap. MAYUR 2026 Music Recap Full-Screen Story Overlay
+                AnimatedVisibility(
+                    visible = showRecap2026Screen,
+                    enter = modalEnter,
+                    exit = modalExit
+                ) {
+                    val recapPlaybackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
+                    ui.recap.Recap2026StoryScreen(
+                        uiState = recap2026State,
+                        reduceAnimations = effectiveReduceAnimations,
+                        isAudioPlaying = recapPlaybackInfo.isPlaying,
+                        activeSongTitle = currentSong?.title,
+                        activeSongArtist = currentSong?.artist,
+                        playlistSaved = recap2026PlaylistSaved,
+                        statusMessage = recap2026StatusMessage,
+                        onPlaySong = { stat -> viewModel.playRecap2026Song(stat) },
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        onSavePlaylist = { viewModel.saveRecap2026Playlist() },
+                        onClearStatusMessage = { viewModel.clearRecap2026StatusMessage() },
+                        onMarkCompleted = { viewModel.markRecap2026Completed() },
+                        onBack = { showRecap2026Screen = false }
                     )
                 }
 
@@ -1772,6 +1812,27 @@ fun SonoraApp(
                 onEquipCosmetic = { cosmeticId -> viewModel.equipPetCosmetic(cosmeticId) },
                 onDismiss = { eventId -> viewModel.dismissAchievementNotification(eventId) }
             )
+
+            // MAYUR 2026 Music Recap Auto-Popup (23–31 Dec 2026 only, eligible history, never repeats after dismiss/complete)
+            val readyRecapForPopup = recap2026State as? domain.recap.Recap2026UiState.Ready
+            if (readyRecapForPopup != null &&
+                readyRecapForPopup.showPopup &&
+                !isIntroOverlayActive &&
+                !showRecap2026Screen &&
+                !showAuthScreen
+            ) {
+                ui.recap.Recap2026PopupDialog(
+                    snapshot = readyRecapForPopup.snapshot,
+                    reduceAnimations = effectiveReduceAnimations,
+                    onDiscover = {
+                        viewModel.dismissRecap2026Popup()
+                        showRecap2026Screen = true
+                    },
+                    onDismiss = {
+                        viewModel.dismissRecap2026Popup()
+                    }
+                )
+            }
 
             // Full-screen MAYUR Authentication & Account Management Overlay (never interrupts playback)
             AnimatedVisibility(

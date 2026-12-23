@@ -262,6 +262,118 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             domain.analytics.ListeningAnalyticsDashboardState()
         )
 
+    // --- MAYUR 2026 Music Recap (Local-Only, 23 Dec – 31 Dec 2026 Window) ---
+    val recap2026Preferences = data.recap.Recap2026Preferences(application)
+    val recap2026Repository = data.recap.Recap2026Repository(application, recap2026Preferences)
+    private val _recap2026RefreshSignal = MutableStateFlow(0)
+    private val _recap2026PlaylistSaved = MutableStateFlow(recap2026Preferences.savedPlaylistId > 0L)
+    val recap2026PlaylistSaved: StateFlow<Boolean> = _recap2026PlaylistSaved.asStateFlow()
+    private val _recap2026StatusMessage = MutableStateFlow<String?>(null)
+    val recap2026StatusMessage: StateFlow<String?> = _recap2026StatusMessage.asStateFlow()
+
+    val recap2026State: StateFlow<domain.recap.Recap2026UiState> =
+        combine(
+            listeningAnalyticsRepository.allEventsFlow,
+            _recap2026RefreshSignal
+        ) { events, _ -> events }
+            .map { events ->
+                recap2026Repository.computeUiState(allEvents = events)
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                domain.recap.Recap2026UiState.Loading
+            )
+
+    fun dismissRecap2026Popup() {
+        recap2026Repository.dismissPopup()
+        _recap2026RefreshSignal.value += 1
+    }
+
+    fun markRecap2026Completed() {
+        recap2026Repository.markCompleted()
+        _recap2026RefreshSignal.value += 1
+    }
+
+    fun clearRecap2026StatusMessage() {
+        _recap2026StatusMessage.value = null
+    }
+
+    fun playRecap2026Song(stat: domain.recap.RecapSongStat) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val localMatch = _allSongs.value.firstOrNull { it.id == stat.songId && !it.isOnline }
+                ?: _allSongs.value.firstOrNull {
+                    it.title.equals(stat.title, ignoreCase = true) &&
+                        it.artist.equals(stat.artist, ignoreCase = true)
+                }
+            val onlineMatch = if (localMatch == null) {
+                allOnlineTracks.value.firstOrNull { it.id == stat.songId }
+                    ?: dao.getOnlineTrackById(stat.songId)?.let {
+                        OnlineTrackMapper.toUnifiedSong(OnlineTrackMapper.mapEntityToOnlineTrack(it))
+                    }
+            } else null
+            val candidate = localMatch ?: onlineMatch
+            if (candidate == null || (!candidate.isOnline && !isRestoredTrackAvailable(candidate))) {
+                _recap2026StatusMessage.value = "\"${stat.title}\" is no longer available on this device."
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                playSong(candidate)
+            }
+        }
+    }
+
+    fun saveRecap2026Playlist() {
+        val ready = recap2026State.value as? domain.recap.Recap2026UiState.Ready ?: return
+        val topSongs = ready.snapshot.topSongs
+        if (topSongs.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val resolvedIds = mutableListOf<Long>()
+                for (stat in topSongs) {
+                    val localMatch = _allSongs.value.firstOrNull { it.id == stat.songId && !it.isOnline }
+                        ?: _allSongs.value.firstOrNull {
+                            it.title.equals(stat.title, ignoreCase = true) &&
+                                it.artist.equals(stat.artist, ignoreCase = true)
+                        }
+                    if (localMatch != null) {
+                        resolvedIds.add(localMatch.id)
+                    } else {
+                        val onlineMatch = allOnlineTracks.value.firstOrNull { it.id == stat.songId }
+                            ?: dao.getOnlineTrackById(stat.songId)?.let {
+                                OnlineTrackMapper.toUnifiedSong(OnlineTrackMapper.mapEntityToOnlineTrack(it))
+                            }
+                        if (onlineMatch != null) {
+                            if (dao.getOnlineTrackById(onlineMatch.id) == null) {
+                                val track = OnlineTrackMapper.toOnlineTrack(onlineMatch)
+                                dao.upsertOnlineTrack(OnlineTrackMapper.mapOnlineTrackToEntity(track))
+                            }
+                            resolvedIds.add(onlineMatch.id)
+                        }
+                    }
+                }
+                val distinctIds = resolvedIds.distinct()
+                if (distinctIds.isEmpty()) {
+                    _recap2026StatusMessage.value = "None of your top tracks are currently available to add."
+                    return@runCatching
+                }
+                val playlistId = dao.insertPlaylist(
+                    PlaylistEntity(name = "My 2026 Top Songs • MAYUR")
+                )
+                val refs = distinctIds.mapIndexed { index, id ->
+                    PlaylistSongCrossRef(playlistId = playlistId, songId = id, orderIndex = index)
+                }
+                dao.insertPlaylistSongs(refs)
+                recap2026Repository.setSavedPlaylistId(playlistId)
+                _recap2026PlaylistSaved.value = true
+                mayurAnalyticsManager.logPlaylistCreated(isOnlinePlaylist = false)
+                _recap2026StatusMessage.value = "Saved \"My 2026 Top Songs\" to your Library!"
+            }.onFailure { err ->
+                _recap2026StatusMessage.value = err.message ?: "Could not save playlist right now."
+            }
+        }
+    }
+
     // --- Authentication, Guest Mode, Encrypted Local Auth Preferences & Privacy-First Analytics ---
     val mayurAuthPreferences = data.preferences.MayurAuthPreferences(application)
     val mayurAnalyticsManager = data.analytics.MayurAnalyticsManager(
@@ -5190,6 +5302,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 } else if (musicExperienceSettings.value.autoSongRadioEnabled && completedSong != null) {
                     startSongRadio(completedSong, autoPlayFirstAdded = true)
                 } else {
+                    recordListeningEventAsync(listeningTimeTracker.onPlaybackPausedOrStopped())
                     _playbackInfo.value = _playbackInfo.value.copy(isPlaying = false, currentPositionMs = 0)
                     syncNotification(_currentSong.value, false)
                 }
@@ -5646,6 +5759,9 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 dao.clearVideoSearchHistory()
                 sonoraRecommendCachePrefs.clearAllForHistoryReset()
                 sonoraRecommendationCoordinator.clearSessionProfile()
+                recap2026Repository.clearForHistoryReset()
+                _recap2026PlaylistSaved.value = false
+                _recap2026RefreshSignal.value += 1
             }.onFailure { e ->
                 Log.w(TAG, "Failed clearing listening history: ${e.message}")
             }

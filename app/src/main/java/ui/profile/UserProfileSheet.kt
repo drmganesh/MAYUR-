@@ -106,7 +106,9 @@ fun UserProfileSheet(
     onOpenAchievements: () -> Unit = {},
     onOpenPetWardrobe: () -> Unit = {},
     authSessionState: domain.auth.AuthSessionState = domain.auth.AuthSessionState(),
-    onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {}
+    onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {},
+    showRecap2026Entry: Boolean = false,
+    onOpenRecap2026: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -737,6 +739,20 @@ fun UserProfileSheet(
                             onOpenMusicTaste()
                         }
                     )
+
+                    if (showRecap2026Entry) {
+                        PersonalizationActionRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "2026 Music Recap",
+                            subtitle = "Your personal 2026 story, top songs & share cards",
+                            colors = colors,
+                            tag = "profile_recap_2026_row",
+                            onClick = {
+                                onDismiss()
+                                onOpenRecap2026()
+                            }
+                        )
+                    }
 
                     PersonalizationActionRow(
                         icon = Icons.Rounded.BarChart,
