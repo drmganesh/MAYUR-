@@ -117,6 +117,7 @@ import ui.motion.LocalEffectiveMotionState
 import ui.motion.QueueDismissMath
 import ui.motion.SonoraMotionSpecs
 import ui.motion.SonoraTransitions
+import ui.motion.applyGestureTransitionTransform
 import ui.theme.LocalEditorialColors
 import kotlin.math.abs
 
@@ -154,9 +155,22 @@ fun QueueScreen(
     val recentlyPlayed by viewModel.recentlyPlayedSongs.collectAsStateWithLifecycle()
     val songRadioSession by viewModel.songRadioSession.collectAsStateWithLifecycle()
     val motionState = LocalEffectiveMotionState.current
+    val gestureConfig = ui.motion.LocalGestureTransitionConfig.current
+    val queueAdaptiveController = ui.motion.LocalAdaptiveGestureController.current
+    val queueAdaptiveState = ui.motion.LocalAdaptiveGestureState.current
+    val queueTransitionStyle = remember(gestureConfig, motionState, queueAdaptiveState.maxAllowedTier) {
+        gestureConfig.effectiveStyleFor(
+            category = domain.motion.GestureTransitionCategory.QUEUE,
+            motion = motionState,
+            supportsApi31Blur = motionState.allowRealTimeBlur && queueAdaptiveState.blurBudgetScale > 0.1f,
+            maxAllowedTier = queueAdaptiveState.maxAllowedTier
+        )
+    }
 
     val latestOnBack by rememberUpdatedState(onBack)
     val latestMotionState by rememberUpdatedState(motionState)
+    val latestGestureConfig by rememberUpdatedState(gestureConfig)
+    val latestQueueTransitionStyle by rememberUpdatedState(queueTransitionStyle)
     val latestDismissThresholdPx by rememberUpdatedState(dismissThresholdPx)
     val latestDismissVelocityThresholdPx by rememberUpdatedState(dismissVelocityThresholdPx)
     val latestMaxDismissPullPx by rememberUpdatedState(maxDismissPullPx)
@@ -179,7 +193,11 @@ fun QueueScreen(
             dismissOffsetYPx = 0f
             return
         }
-        val settleSpec = SonoraMotionSpecs.sheetDismissSettleSpring(latestMotionState)
+        val settleSpec = if (latestGestureConfig.enabled) {
+            ui.motion.SonoraGestureTransitions.settleSpring(latestQueueTransitionStyle, latestGestureConfig)
+        } else {
+            SonoraMotionSpecs.sheetDismissSettleSpring(latestMotionState)
+        }
         dismissSettleJob = scope.launch {
             androidx.compose.animation.core.animate(
                 initialValue = startY,
@@ -266,15 +284,53 @@ fun QueueScreen(
         } else emptyList()
     }
 
+    val queueLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(queueLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                dismissSettleJob?.cancel()
+                dismissSettleJob = null
+                dismissOffsetYPx = 0f
+            }
+        }
+        queueLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            queueLifecycleOwner.lifecycle.removeObserver(observer)
+            dismissSettleJob?.cancel()
+            dismissSettleJob = null
+        }
+    }
+
+    val queueDismissTransform = if (dismissOffsetYPx <= 0.5f) {
+        domain.motion.GestureLayerTransform.IDENTITY
+    } else {
+        val normP = domain.motion.GestureTransitionMath.normalizedProgress(dismissOffsetYPx, dismissThresholdPx * 2.4f)
+        domain.motion.GestureTransitionMath.computeTransform(
+            style = queueTransitionStyle,
+            progress = -normP,
+            isIncoming = false,
+            widthPx = 1080f,
+            heightPx = dismissThresholdPx * 4.5f,
+            axis = domain.motion.GestureTransitionAxis.VERTICAL,
+            config = gestureConfig
+        ).copy(translationY = dismissOffsetYPx)
+    }
+
+    ui.motion.MonitorGestureFramePacing(
+        isActive = dismissOffsetYPx > 0.5f || dismissSettleJob?.isActive == true,
+        controller = queueAdaptiveController
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val pullY = dismissOffsetYPx
-                val dismissProgress = (pullY / dismissThresholdPx).coerceIn(0f, 1f)
-                translationY = pullY
-                alpha = (1f - dismissProgress * 0.14f).coerceIn(0.84f, 1f)
-            }
+            .applyGestureTransitionTransform(
+                transform = queueDismissTransform,
+                axis = domain.motion.GestureTransitionAxis.VERTICAL,
+                supportsBlur = motionState.allowRealTimeBlur && queueAdaptiveState.blurBudgetScale > 0.1f,
+                simplifyPerspective = queueAdaptiveState.shouldSimplifyPerspective,
+                blurBudgetScale = queueAdaptiveState.blurBudgetScale
+            )
             .background(colors.backgroundBrush)
             .semantics {
                 customActions = listOf(
@@ -341,7 +397,7 @@ fun QueueScreen(
                                     }
                                     if (totalDy > touchSlop && absY >= absX * 1.25f) {
                                         lockedDown = true
-                                        lockOriginDy = totalDy
+                                        lockOriginDy = totalDy.coerceIn(-touchSlop, touchSlop)
                                     }
                                 }
 

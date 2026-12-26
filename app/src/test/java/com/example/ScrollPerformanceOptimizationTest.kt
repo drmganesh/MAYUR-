@@ -270,6 +270,41 @@ class ScrollPerformanceOptimizationTest {
         assertEquals(0, rightSwipes.get())
     }
 
+    @Test
+    fun gestureBlurQuantization_roundsToHalfPixelStepsAndHandlesInvalidInputs() {
+        assertEquals(0f, ui.motion.quantizeBlurRadiusPx(0f), 0.001f)
+        assertEquals(0f, ui.motion.quantizeBlurRadiusPx(0.3f), 0.001f)
+        assertEquals(0f, ui.motion.quantizeBlurRadiusPx(Float.NaN), 0.001f)
+        assertEquals(0f, ui.motion.quantizeBlurRadiusPx(Float.POSITIVE_INFINITY), 0.001f)
+        assertEquals(0.5f, ui.motion.quantizeBlurRadiusPx(0.4f), 0.001f)
+        assertEquals(6.0f, ui.motion.quantizeBlurRadiusPx(6.12f), 0.001f)
+        assertEquals(6.5f, ui.motion.quantizeBlurRadiusPx(6.38f), 0.001f)
+        assertEquals(24.0f, ui.motion.quantizeBlurRadiusPx(40f, maxRadiusPx = 24f), 0.001f)
+    }
+
+    @Test
+    fun gestureRenderEffectCache_reusesQuantizedEntriesAndRespectsBound() {
+        ui.motion.GestureRenderEffectCache.clear()
+        assertEquals(0, ui.motion.GestureRenderEffectCache.size())
+
+        val first = ui.motion.GestureRenderEffectCache.blur(8.1f)
+        val second = ui.motion.GestureRenderEffectCache.blur(8.2f)
+        assertTrue(first !== null)
+        org.junit.Assert.assertSame(first, second)
+        assertEquals(1, ui.motion.GestureRenderEffectCache.size())
+
+        for (i in 1..80) {
+            ui.motion.GestureRenderEffectCache.blur(i * 0.5f, maxRadiusPx = 48f)
+        }
+        assertTrue(
+            "GestureRenderEffectCache must stay bounded (<= 48 entries)",
+            ui.motion.GestureRenderEffectCache.size() <= 48
+        )
+
+        ui.motion.GestureRenderEffectCache.clear()
+        assertEquals(0, ui.motion.GestureRenderEffectCache.size())
+    }
+
     @Composable
     private fun MiniPlayerHostCounter(
         counter: AtomicInteger,

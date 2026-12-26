@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.media.audiofx.PresetReverb
 import android.os.IBinder
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -43,8 +42,6 @@ import com.example.model.RepeatMode
 import com.example.model.ShuffleMode
 import com.example.model.Song
 import com.example.model.SortOption
-import com.example.model.SpatialAudioConfig
-import com.example.model.SpatialMode
 import com.example.model.ThemeMode
 import com.example.model.VisualizerStyle
 import com.example.service.SonoraMusicService
@@ -226,9 +223,43 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private val _currentSong = MutableStateFlow<Song?>(null)
     val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
 
-    // Shared album-art dynamic palette state consumed by both Equalizer and Audio Studio
+    // Shared album-art dynamic palette state
     private val _studioDynamicColorState = MutableStateFlow(StudioDynamicColorState())
     val studioDynamicColorState: StateFlow<StudioDynamicColorState> = _studioDynamicColorState.asStateFlow()
+
+    // Independent MAYUR Equalizer & DSP engine controller (process-wide single instance)
+    val mayurEqController: com.example.mayureq.MayurEqController =
+        com.example.mayureq.MayurEqHost.getInstance(application)
+
+    // Process-wide Advanced Sleep Timer controller (monotonic clock + Doze-aware alarms + fade-out)
+    val sleepTimerController: com.example.sleeptimer.SleepTimerController =
+        com.example.sleeptimer.SleepTimerController.getInstance(application)
+    val sleepTimerState: StateFlow<com.example.sleeptimer.SleepTimerState> = sleepTimerController.state
+    val sleepTimerConfig: StateFlow<com.example.sleeptimer.SleepTimerConfig> = sleepTimerController.config
+
+    private val viewModelSleepTimerBridge = object : com.example.sleeptimer.SleepTimerPlaybackBridge {
+        override fun isCurrentlyPlaying(): Boolean = _playbackInfo.value.isPlaying || (musicService?.audioEngine?.isPlaying == true)
+        override fun setFadeVolumeScale(scale: Float) {
+            musicService?.audioEngine?.setSleepTimerFadeScale(scale)
+        }
+        override fun pausePlayback() {
+            this@SonoraViewModel.pausePlayback()
+        }
+        override fun stopPlayback(clearQueue: Boolean) {
+            if (clearQueue) {
+                clearQueueForSleepTimer()
+            }
+            this@SonoraViewModel.stopPlayback()
+        }
+        override fun onTimerCompletedMessage(message: String) {
+            _playbackInfo.value = _playbackInfo.value.copy(
+                sleepTimerMinutesRemaining = null,
+                sleepTimerLabel = null,
+                sleepTimerCompletionMessage = message
+            )
+            syncNotification(_currentSong.value, false)
+        }
+    }
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
@@ -1491,183 +1522,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSearchSignature: String? = null
     private var onlineCollectionJob: Job? = null
 
-    // Audio FX State (Restored from preferences)
-
-    private val _bassBoost = MutableStateFlow(preferences.bassBoost) // 0..1000
-    val bassBoost: StateFlow<Int> = _bassBoost.asStateFlow()
-
-    private val _virtualizer = MutableStateFlow(preferences.virtualizer) // 0..1000
-    val virtualizer: StateFlow<Int> = _virtualizer.asStateFlow()
-
-    private val _reverbPreset = MutableStateFlow<Short>(preferences.reverbPreset)
-    val reverbPreset: StateFlow<Short> = _reverbPreset.asStateFlow()
-
-    private val _loudnessGainMb = MutableStateFlow(preferences.loudnessGainMb) // 0..1000 millibels
-    val loudnessGainMb: StateFlow<Int> = _loudnessGainMb.asStateFlow()
-
-    // Adaptive 10-Band Equalizer Engine, AutoEq & Audio Effects States
-    val adaptiveEqualizer = com.example.equalizer.AdaptiveEqualizerEngine.getInstance(application)
-    val equalizerSettings: StateFlow<com.example.equalizer.AdaptiveEqualizerSettings> = adaptiveEqualizer.settings
-    val equalizerResponseCurve: StateFlow<FloatArray> = adaptiveEqualizer.frequencyResponseCurve
-    val equalizerAutoEqResponseCurve: StateFlow<FloatArray> = adaptiveEqualizer.autoEqResponseCurve
-    val equalizerAutoHeadroomDb: StateFlow<Float> = adaptiveEqualizer.autoHeadroomDb
-    val equalizerDynamicOffsets: StateFlow<FloatArray> = adaptiveEqualizer.dynamicBandOffsets
-    val equalizerCompressorGrDb: StateFlow<Float> = adaptiveEqualizer.compressorGainReductionDb
-    val equalizerLimiterGrDb: StateFlow<Float> = adaptiveEqualizer.limiterGainReductionDb
-    val autoEqState: StateFlow<com.example.equalizer.autoeq.AutoEqState> = adaptiveEqualizer.autoEqState
-    val isHardwareEqSupported: StateFlow<Boolean> = adaptiveEqualizer.isHardwareEqSupported
-
-    val customEqPresets: StateFlow<List<com.example.data.CustomEqPresetEntity>> =
-        dao.getCustomEqPresetsFlow()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    fun setEqualizerMasterEnabled(enabled: Boolean) = adaptiveEqualizer.setMasterEnabled(enabled)
-    fun setEqualizerMode(mode: com.example.equalizer.EqualizerMode) = adaptiveEqualizer.setMode(mode)
-    fun setEqualizerDynamicPad(tilt: Float, contour: Float) = adaptiveEqualizer.setDynamicPad(tilt, contour)
-    fun setEqualizerMacroProfile(profile: com.example.equalizer.MacroProfile) = adaptiveEqualizer.setMacroProfile(profile)
-    fun setEqualizerBandGain(index: Int, gainDb: Float) = adaptiveEqualizer.setManualBandGain(index, gainDb)
-    fun setEqualizerPreampDb(preampDb: Float) = adaptiveEqualizer.setPreampDb(preampDb)
-    fun setEqualizerBassDb(bassDb: Float) = adaptiveEqualizer.setBassDb(bassDb)
-    fun setEqualizerTrebleDb(trebleDb: Float) = adaptiveEqualizer.setTrebleDb(trebleDb)
-    fun setEqualizerVolumeBoost(boostDb: Float) = adaptiveEqualizer.setVolumeBoost(boostDb)
-    fun selectEqualizerSoundProfile(profileId: String) = adaptiveEqualizer.selectSoundProfile(profileId)
-    fun restoreCustomEqualizer() = adaptiveEqualizer.restoreCustomPreset()
-    fun resetEqualizerToFlat() = adaptiveEqualizer.resetToFlat()
-    fun resetEqualizerToNeutral() = adaptiveEqualizer.resetToNeutral()
-    fun resetAllEqualizerEffects() = adaptiveEqualizer.resetAllEffects()
-    fun applyStudioEqShelf(isBass: Boolean, levelDb: Float) = adaptiveEqualizer.applyStudioShelf(isBass, levelDb)
-
-    // Integrated Audio Effects controls (Compressor, Filter & Damping, Reverb & Spatial, Balance, Output Gain, Limiter)
-    fun setEqCompressorEnabled(enabled: Boolean) = adaptiveEqualizer.setCompressorEnabled(enabled)
-    fun setEqCompressorAttackMs(ms: Float) = adaptiveEqualizer.setCompressorAttackMs(ms)
-    fun setEqCompressorReleaseMs(ms: Float) = adaptiveEqualizer.setCompressorReleaseMs(ms)
-    fun setEqCompressorRatio(ratio: Float) = adaptiveEqualizer.setCompressorRatio(ratio)
-    fun setEqCompressorThresholdDb(db: Float) = adaptiveEqualizer.setCompressorThresholdDb(db)
-    fun setEqCompressorMakeupGainDb(db: Float) = adaptiveEqualizer.setCompressorMakeupGainDb(db)
-    fun setEqCompressorSidechainFreqHz(hz: Float) = adaptiveEqualizer.setCompressorSidechainFreqHz(hz)
-    fun resetEqCompressor() = adaptiveEqualizer.resetCompressor()
-
-    fun setEqFilterEnabled(enabled: Boolean) = adaptiveEqualizer.setFilterEnabled(enabled)
-    fun setEqFilterType(type: com.example.equalizer.EqFilterType) = adaptiveEqualizer.setFilterType(type)
-    fun setEqFilterCutoffHz(hz: Float) = adaptiveEqualizer.setFilterCutoffHz(hz)
-    fun setEqFilterResonanceQ(q: Float) = adaptiveEqualizer.setFilterResonanceQ(q)
-    fun setEqFilterDamping(damping: Float) = adaptiveEqualizer.setFilterDamping(damping)
-    fun resetEqFilter() = adaptiveEqualizer.resetFilter()
-
-    fun setEqReverbEnabled(enabled: Boolean) = adaptiveEqualizer.setReverbEnabled(enabled)
-    fun setEqReverbRoomSize(roomSize: Float) = adaptiveEqualizer.setReverbRoomSize(roomSize)
-    fun setEqReverbPreDelayMs(ms: Float) = adaptiveEqualizer.setReverbPreDelayMs(ms)
-    fun setEqReverbPreDelayMix(pct: Float) = adaptiveEqualizer.setReverbPreDelayMix(pct)
-    fun setEqReverbMix(pct: Float) = adaptiveEqualizer.setReverbMix(pct)
-    fun setEqReverbDamping(damping: Float) = adaptiveEqualizer.setReverbDamping(damping)
-    fun setEqStereoExpansionPercent(pct: Float) = adaptiveEqualizer.setStereoExpansionPercent(pct)
-    fun resetEqReverbSpatial() = adaptiveEqualizer.resetReverbSpatial()
-
-    fun setEqEffectFadeMs(ms: Float) = adaptiveEqualizer.setEffectFadeMs(ms)
-    fun setEqBalance(balance: Float) = adaptiveEqualizer.setBalance(balance)
-    fun setEqOutputVolumePercent(pct: Float) = adaptiveEqualizer.setOutputVolumePercent(pct)
-    fun resetEqBalanceAndVolume() = adaptiveEqualizer.resetBalanceAndVolume()
-    fun setEqLimiterEnabled(enabled: Boolean) = adaptiveEqualizer.setLimiterEnabled(enabled)
-    fun setEqLimiterThresholdDb(db: Float) = adaptiveEqualizer.setLimiterThresholdDb(db)
-    fun setEqLimiterAttackMs(ms: Float) = adaptiveEqualizer.setLimiterAttackMs(ms)
-    fun setEqLimiterReleaseMs(ms: Float) = adaptiveEqualizer.setLimiterReleaseMs(ms)
-    fun resetEqLimiter() = adaptiveEqualizer.resetLimiter()
-
-    // AutoEq Headphone Calibration controls
-    fun getAutoEqCatalog(): com.example.equalizer.autoeq.AutoEqCatalog = adaptiveEqualizer.getAutoEqCatalog()
-    fun setAutoEqEnabled(enabled: Boolean) = adaptiveEqualizer.setAutoEqEnabled(enabled)
-    fun selectAutoEqProfile(profileId: String) = adaptiveEqualizer.selectAutoEqProfile(profileId)
-    fun setAutoEqTargetCurve(targetId: String) = adaptiveEqualizer.setAutoEqTargetCurve(targetId)
-    fun resetAutoEq() = adaptiveEqualizer.resetAutoEq()
-    fun searchAutoEqProfiles(
-        query: String,
-        manufacturer: String? = null
-    ): List<com.example.equalizer.autoeq.AutoEqProfile> = adaptiveEqualizer.searchAutoEqProfiles(query, manufacturer)
-
-    fun saveCustomEqPreset(name: String) {
-        val clean = name.trim()
-        if (clean.isBlank()) return
-        val gains = equalizerSettings.value.getEffectiveGains()
-        val json = org.json.JSONArray().apply {
-            gains.forEach { put(it.toDouble()) }
-        }.toString()
-        val entity = com.example.data.CustomEqPresetEntity(
-            name = clean,
-            bandLevelsJson = json,
-            bassBoost = _bassBoost.value,
-            virtualizer = _virtualizer.value,
-            reverbPreset = _reverbPreset.value
-        )
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.insertCustomEqPreset(entity)
-        }
-    }
-
-    fun applyCustomEqPreset(preset: com.example.data.CustomEqPresetEntity) {
-        val parsedGains = try {
-            val arr = org.json.JSONArray(preset.bandLevelsJson)
-            val len = arr.length().coerceIn(0, 32)
-            FloatArray(len) { i -> arr.optDouble(i, 0.0).toFloat() }
-        } catch (_: Exception) {
-            preset.bandLevelsJson.split(",").mapNotNull { it.trim().toFloatOrNull() }.toFloatArray()
-        }
-        adaptiveEqualizer.applyCustomPresetGains(parsedGains, "user_${preset.name}")
-        setBassBoost(preset.bassBoost)
-        setVirtualizer(preset.virtualizer)
-        setReverb(preset.reverbPreset)
-    }
-
-    fun deleteCustomEqPreset(name: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteCustomEqPreset(name)
-        }
-    }
-
-    // 360° Spatial Audio & Audio Effects Studio State
-    private val _spatialConfig = MutableStateFlow(preferences.spatialConfig)
-    val spatialConfig: StateFlow<SpatialAudioConfig> = _spatialConfig.asStateFlow()
-
-    private val _headphoneSpatialConfig = MutableStateFlow(preferences.headphoneSpatialStudioConfig)
-    val headphoneSpatialConfig: StateFlow<com.example.model.HeadphoneSpatialStudioConfig> = _headphoneSpatialConfig.asStateFlow()
-
     private val _isHeadphoneConnected = MutableStateFlow(false)
     val isHeadphoneConnected: StateFlow<Boolean> = _isHeadphoneConnected.asStateFlow()
-
-    private val _cinematic8dConfig = MutableStateFlow(preferences.cinematic8dConfig)
-    val cinematic8dConfig: StateFlow<com.example.model.Cinematic8DConfig> = _cinematic8dConfig.asStateFlow()
-
-    private val _spatial360Config = MutableStateFlow(preferences.spatial360Config)
-    val spatial360Config: StateFlow<com.example.model.Spatial360Config> = _spatial360Config.asStateFlow()
-
-    private val _spatialTelemetry = MutableStateFlow(com.example.model.SpatialTelemetry())
-    val spatialTelemetry: StateFlow<com.example.model.SpatialTelemetry> = _spatialTelemetry.asStateFlow()
-
-    private val _globalEffectsBypass = MutableStateFlow(preferences.globalEffectsBypass)
-    val globalEffectsBypass: StateFlow<Boolean> = _globalEffectsBypass.asStateFlow()
-
-    private val _orbit8dEnabled = MutableStateFlow(preferences.orbit8dEnabled)
-    val orbit8dEnabled: StateFlow<Boolean> = _orbit8dEnabled.asStateFlow()
-
-    private val _orbit8dSpeed = MutableStateFlow(preferences.orbit8dSpeed)
-    val orbit8dSpeed: StateFlow<Float> = _orbit8dSpeed.asStateFlow()
-
-    private val _orbit8dDepth = MutableStateFlow(preferences.orbit8dDepth)
-    val orbit8dDepth: StateFlow<Float> = _orbit8dDepth.asStateFlow()
-
-    private val _orbitAzimuthRad = MutableStateFlow(0f)
-    val orbitAzimuthRad: StateFlow<Float> = _orbitAzimuthRad.asStateFlow()
-
-    private val _isBassBoostSupported = MutableStateFlow(true)
-    val isBassBoostSupported: StateFlow<Boolean> = _isBassBoostSupported.asStateFlow()
-
-    private val _isVirtualizerSupported = MutableStateFlow(true)
-    val isVirtualizerSupported: StateFlow<Boolean> = _isVirtualizerSupported.asStateFlow()
-
-    private val _isReverbSupported = MutableStateFlow(true)
-    val isReverbSupported: StateFlow<Boolean> = _isReverbSupported.asStateFlow()
-
-    private val _isLoudnessSupported = MutableStateFlow(true)
-    val isLoudnessSupported: StateFlow<Boolean> = _isLoudnessSupported.asStateFlow()
 
     private val _dspDiagnosticMessage = MutableStateFlow<String?>(null)
     val dspDiagnosticMessage: StateFlow<String?> = _dspDiagnosticMessage.asStateFlow()
@@ -2119,6 +1975,10 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private val motionPrefs = data.preferences.MotionPreferences(application)
     private val _motionConfig = MutableStateFlow(motionPrefs.getInitialConfig())
     val motionConfig: StateFlow<domain.motion.GlobalMotionConfig> = _motionConfig.asStateFlow()
+
+    private val gestureTransitionPrefs = data.preferences.GestureTransitionPreferences(application)
+    private val _gestureTransitionConfig = MutableStateFlow(gestureTransitionPrefs.getInitialConfig())
+    val gestureTransitionConfig: StateFlow<domain.motion.GestureTransitionConfig> = _gestureTransitionConfig.asStateFlow()
 
     private val virtualPetPrefs = data.preferences.VirtualPetPreferences(application)
     private val _virtualPetSettings = MutableStateFlow(
@@ -3092,6 +2952,34 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         updateMotionConfig { domain.motion.GlobalMotionConfig.DEFAULT }
     }
 
+    fun updateGestureTransitionConfig(
+        transform: (domain.motion.GestureTransitionConfig) -> domain.motion.GestureTransitionConfig
+    ) {
+        val previous = _gestureTransitionConfig.value
+        val updated = transform(previous).sanitized()
+        if (updated == previous) return
+        _gestureTransitionConfig.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            gestureTransitionPrefs.saveConfig(updated)
+        }
+    }
+
+    fun setGestureTransitionCategoryStyle(
+        category: domain.motion.GestureTransitionCategory,
+        style: domain.motion.GestureTransitionStyle
+    ) {
+        updateGestureTransitionConfig { current ->
+            current.copy(
+                usePerCategoryStyles = true,
+                categoryStyles = current.categoryStyles + (category to style)
+            )
+        }
+    }
+
+    fun resetGestureTransitionConfig() {
+        updateGestureTransitionConfig { domain.motion.GestureTransitionConfig.DEFAULT }
+    }
+
     fun setHomeAnimationLevel(level: ui.home.animations.HomeAnimationLevel) {
         _homeAnimationLevel.value = level
         viewModelScope.launch(Dispatchers.IO) {
@@ -3349,128 +3237,6 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     private val _dailyMixes = MutableStateFlow<List<com.example.model.DailyMix>>(emptyList())
     val dailyMixes: StateFlow<List<com.example.model.DailyMix>> = _dailyMixes.asStateFlow()
 
-
-
-    // Professional 360° Spatial Audio & TWS Presets
-    val spatialPresets = listOf(
-        com.example.model.SpatialPreset(
-            name = "TWS Ultra-Wide 360°",
-            description = "Optimized dual-earbud panoramic soundfield with enhanced stereo crossfeed and zero cancellation",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.85f,
-            soundstageWidth = 0.95f,
-            stereoWidening = 0.95f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "TWS Binaural Panoramic",
-            description = "Spacious binaural acoustic imaging engineered for wireless earbuds with centered vocals",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.80f,
-            soundstageWidth = 0.90f,
-            stereoWidening = 0.90f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Studio Control Room",
-            description = "Nearfield balanced binaural reference with crystal acoustic imaging",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.70f,
-            soundstageWidth = 0.75f,
-            stereoWidening = 0.80f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Holographic 360° Sphere",
-            description = "Maximum 360-degree soundfield immersion with orbital acoustic pan",
-            mode = SpatialMode.CINEMA_360,
-            intensity = 0.95f,
-            soundstageWidth = 1.0f,
-            stereoWidening = 0.95f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Live Concert Arena",
-            description = "Expansive outdoor stadium soundstage with large acoustic reflections",
-            mode = SpatialMode.SPEAKERS,
-            intensity = 0.85f,
-            soundstageWidth = 0.90f,
-            stereoWidening = 0.85f,
-            reverbPreset = PresetReverb.PRESET_LARGEHALL,
-            listenerX = 0f,
-            listenerY = 0.15f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Intimate Jazz Lounge",
-            description = "Warm club acoustics with subtle room reflections and front-row presence",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.60f,
-            soundstageWidth = 0.65f,
-            stereoWidening = 0.70f,
-            reverbPreset = PresetReverb.PRESET_SMALLROOM,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Binaural IEM Master",
-            description = "Precision cross-feed matrix engineered specifically for in-ear monitors",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.80f,
-            soundstageWidth = 0.85f,
-            stereoWidening = 0.90f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Car Audio Cockpit",
-            description = "Acoustic driver-seat compensation with tailored channel panning",
-            mode = SpatialMode.SPEAKERS,
-            intensity = 0.75f,
-            soundstageWidth = 0.70f,
-            stereoWidening = 0.65f,
-            listenerX = -0.25f,
-            listenerY = 0.10f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Open-Back Audiophile",
-            description = "Airy, natural soundstage replicating flagship open-back headphones",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.70f,
-            soundstageWidth = 0.90f,
-            stereoWidening = 0.85f,
-            listenerX = 0f,
-            listenerY = 0f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Cinema Surround 7.1",
-            description = "Ultra-wide cinema theater soundfield with deep surround presence",
-            mode = SpatialMode.CINEMA_360,
-            intensity = 0.90f,
-            soundstageWidth = 0.95f,
-            stereoWidening = 0.90f,
-            reverbPreset = PresetReverb.PRESET_MEDIUMROOM,
-            listenerX = 0f,
-            listenerY = -0.10f
-        ),
-        com.example.model.SpatialPreset(
-            name = "Midnight Ambient Chill",
-            description = "Dreamy panoramic stereo field with gentle relaxation acoustics",
-            mode = SpatialMode.HEADPHONES,
-            intensity = 0.55f,
-            soundstageWidth = 0.90f,
-            stereoWidening = 0.95f,
-            listenerX = 0f,
-            listenerY = 0f
-        )
-    )
-
-    private val _selectedSpatialPresetIndex = MutableStateFlow(preferences.selectedSpatialPresetIndex)
-    val selectedSpatialPresetIndex: StateFlow<Int> = _selectedSpatialPresetIndex.asStateFlow()
-
     // TWS & Bluetooth Audio Device Connection Status
     private val _isTwsConnected = MutableStateFlow(false)
     val isTwsConnected: StateFlow<Boolean> = _isTwsConnected.asStateFlow()
@@ -3588,15 +3354,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                     hqFallbackManager = jioSaavnHQProvider.fallbackManager
                 )
 
-                // Apply restored settings to audio engine
-                eng.setBassBoost(_bassBoost.value)
-                eng.setReverbPreset(_reverbPreset.value)
-                eng.setLoudnessEnhancer(_loudnessGainMb.value)
-                eng.updateSpatialAudioConfig(_spatialConfig.value)
-                eng.updateSpatial360Config(_spatial360Config.value)
-                eng.updateCinematic8dConfig(_cinematic8dConfig.value)
-                eng.updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value)
-                eng.setGlobalEffectsBypass(_globalEffectsBypass.value)
+                // Sync playback speed
                 eng.setPlaybackSpeed(_playbackSpeed.value)
 
                 if (eng.isPrepared || eng.isPlaying) {
@@ -3680,27 +3438,6 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                             syncNotification()
                         }
                     }
-                }
-                collectorScope.launch {
-                    eng.orbitAzimuthRad.collect { _orbitAzimuthRad.value = it }
-                }
-                collectorScope.launch {
-                    eng.spatialTelemetry.collect { _spatialTelemetry.value = it }
-                }
-                collectorScope.launch {
-                    eng.isBassBoostSupported.collect { _isBassBoostSupported.value = it }
-                }
-                collectorScope.launch {
-                    eng.isVirtualizerSupported.collect { _isVirtualizerSupported.value = it }
-                }
-                collectorScope.launch {
-                    eng.isReverbSupported.collect { _isReverbSupported.value = it }
-                }
-                collectorScope.launch {
-                    eng.isLoudnessSupported.collect { _isLoudnessSupported.value = it }
-                }
-                collectorScope.launch {
-                    eng.dspDiagnosticMessage.collect { _dspDiagnosticMessage.value = it }
                 }
             }
 
@@ -3881,6 +3618,24 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
             startupDeferredWorkGate.complete(Unit)
         }
         initOnlineProvidersAsync(application)
+        sleepTimerController.attachPlaybackBridge(viewModelSleepTimerBridge)
+        viewModelScope.launch {
+            var lastNotifiedCompact: String? = null
+            sleepTimerController.state.collect { st ->
+                val compact = st.compactLabel()
+                _playbackInfo.value = _playbackInfo.value.copy(
+                    sleepTimerMinutesRemaining = st.remainingMinutesRoundedUp,
+                    sleepTimerLabel = compact,
+                    sleepTimerCompletionMessage = st.lastCompletionMessage
+                )
+                // Keep playback notification subtext accurate only when label meaningfully changes (minute/mode transition)
+                val coarseKey = st.remainingMinutesRoundedUp?.toString() ?: compact
+                if (coarseKey != lastNotifiedCompact && _currentSong.value != null && _playbackInfo.value.isPlaying) {
+                    lastNotifiedCompact = coarseKey
+                    syncNotification(_currentSong.value, _playbackInfo.value.isPlaying)
+                }
+            }
+        }
         bindMusicService()
         loadLocalSongs()
         observePlaylists()
@@ -3995,6 +3750,14 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 .take(1)
                 .collect { saved ->
                     _motionConfig.value = saved
+                }
+        }
+        viewModelScope.launch {
+            gestureTransitionPrefs.configFlow
+                .catch { e -> Log.w(TAG, "Gesture transition DataStore stream error", e) }
+                .take(1)
+                .collect { saved ->
+                    _gestureTransitionConfig.value = saved
                 }
         }
         viewModelScope.launch {
@@ -4565,6 +4328,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         // Online music and online video playback are completely unlimited for guests.
         videoController.pauseForAudioHandoff()
+        sleepTimerController.onPlaybackStartedOrResumed()
         _trackTransitionDirection.value = transitionDirection
         crossfadeToken++
         isCrossfadingNext = false
@@ -4854,6 +4618,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                 ensureServiceStarted()
                 if (musicService?.requestAudioFocusIfNeeded() == false) return
                 musicService?.notifyUserStartedPlayback()
+                sleepTimerController.onPlaybackStartedOrResumed()
                 engine.play()
                 val resumedPos = engine.currentPosition
                 _playbackInfo.value = _playbackInfo.value.copy(isPlaying = true, currentPositionMs = resumedPos)
@@ -5285,6 +5050,13 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleTrackCompletion() {
         val completedSong = _currentSong.value
+        val sleepHandled = sleepTimerController.onTrackCompleted(
+            isLastInQueue = _queueIndex.value >= _queue.value.lastIndex,
+            repeatMode = _playbackInfo.value.repeatMode,
+            isAutoRadioActive = musicExperienceSettings.value.autoSongRadioEnabled
+        )
+        if (sleepHandled) return
+
         if (_songRadioSession.value.isActive && completedSong != null) {
             _songRadioSession.update {
                 data.online.MusicDiscoveryAndRadioEngine.recordRadioCompletion(it, completedSong)
@@ -5355,6 +5127,14 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                             )
                         }
                     }
+
+                    // Sleep timer track-end fade-out hook (end-of-song, end-of-queue, final track limit)
+                    sleepTimerController.onTrackProgress(
+                        positionMs = pos,
+                        durationMs = dur,
+                        isLastInQueue = _queueIndex.value >= _queue.value.lastIndex,
+                        repeatMode = _playbackInfo.value.repeatMode
+                    )
 
                     // Automix crossfade trigger: when remaining duration reaches crossfade window
                     val crossfadeSec = _crossfadeSeconds.value
@@ -6207,251 +5987,6 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Audio Effects & Spatial Controls ---
-
-    fun setBassBoost(value: Int) {
-        _bassBoost.value = value
-        preferences.bassBoost = value
-        musicService?.audioEngine?.setBassBoost(value)
-    }
-
-    fun setVirtualizer(value: Int) {
-        _virtualizer.value = value
-        preferences.virtualizer = value
-        musicService?.audioEngine?.setVirtualizer(value)
-    }
-
-    fun setReverb(preset: Short) {
-        _reverbPreset.value = preset
-        preferences.reverbPreset = preset
-        musicService?.audioEngine?.setReverbPreset(preset)
-    }
-
-    fun setLoudness(gainMb: Int) {
-        _loudnessGainMb.value = gainMb
-        preferences.loudnessGainMb = gainMb
-        musicService?.audioEngine?.setLoudnessEnhancer(gainMb)
-    }
-
-    fun updateSpatialConfig(config: SpatialAudioConfig) {
-        _spatialConfig.value = config
-        preferences.spatialConfig = config
-        val synced360 = _spatial360Config.value.copy(
-            enabled = config.isEnabled,
-            outputMode = config.mode,
-            spatialIntensity = config.intensity,
-            stereoWidth = config.stereoWidening,
-            depth = config.soundstageWidth
-        ).sanitized()
-        _spatial360Config.value = synced360
-        preferences.spatial360Config = synced360
-        if (config.isEnabled && _cinematic8dConfig.value.enabled) {
-            val disabled8d = _cinematic8dConfig.value.copy(enabled = false)
-            _cinematic8dConfig.value = disabled8d
-            _orbit8dEnabled.value = false
-            preferences.cinematic8dConfig = disabled8d
-        }
-        musicService?.audioEngine?.updateSpatialAudioConfig(config)
-    }
-
-    fun updateHeadphoneSpatialConfig(config: com.example.model.HeadphoneSpatialStudioConfig) {
-        val clean = config.sanitized()
-        _headphoneSpatialConfig.value = clean
-        preferences.headphoneSpatialStudioConfig = clean
-
-        val orbitOn = clean.activeMode == com.example.model.SpatialEngineMode.ORBIT
-        val aroundOn = clean.activeMode == com.example.model.SpatialEngineMode.AROUND
-        _cinematic8dConfig.value = com.example.model.Cinematic8DConfig.fromOrbit(orbitOn, clean.orbit)
-        _spatial360Config.value = com.example.model.Spatial360Config.fromAround(aroundOn, clean.around)
-        _orbit8dEnabled.value = orbitOn
-        _orbit8dSpeed.value = clean.orbit.rotationSpeed
-        _orbit8dDepth.value = clean.orbit.depth
-        _spatialConfig.value = _spatialConfig.value.copy(isEnabled = aroundOn)
-
-        musicService?.audioEngine?.updateHeadphoneSpatialConfig(clean)
-    }
-
-    fun setSpatialModeEnabled(mode: com.example.model.SpatialEngineMode, enabled: Boolean) {
-        val cur = _headphoneSpatialConfig.value
-        val nextActive = when {
-            enabled -> mode
-            cur.activeMode == mode -> com.example.model.SpatialEngineMode.OFF
-            else -> cur.activeMode
-        }
-        updateHeadphoneSpatialConfig(cur.copy(activeMode = nextActive))
-    }
-
-    fun updateOrbitConfig(orbit: com.example.model.OrbitSpatialConfig) {
-        updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value.copy(orbit = orbit))
-    }
-
-    fun toggleOrbitPause() {
-        val cur = _headphoneSpatialConfig.value
-        updateOrbitConfig(cur.orbit.copy(rotationPaused = !cur.orbit.rotationPaused))
-    }
-
-    fun resetOrbitConfig() {
-        updateOrbitConfig(com.example.model.OrbitSpatialConfig())
-    }
-
-    fun updateAroundConfig(around: com.example.model.AroundSpatialConfig) {
-        updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value.copy(around = around))
-    }
-
-    fun resetAroundConfig() {
-        updateAroundConfig(com.example.model.AroundSpatialConfig())
-    }
-
-    fun updateWideConfig(wide: com.example.model.WideSpatialConfig) {
-        updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value.copy(wide = wide))
-    }
-
-    fun resetWideConfig() {
-        updateWideConfig(com.example.model.WideSpatialConfig())
-    }
-
-    fun updateHallConfig(hall: com.example.model.HallSpatialConfig) {
-        updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value.copy(hall = hall))
-    }
-
-    fun resetHallConfig() {
-        updateHallConfig(com.example.model.HallSpatialConfig())
-    }
-
-    fun setAllowSpeakerSpatialPreview(allow: Boolean) {
-        updateHeadphoneSpatialConfig(_headphoneSpatialConfig.value.copy(allowSpeakerPreview = allow))
-    }
-
-    fun updateCinematic8dConfig(config: com.example.model.Cinematic8DConfig) {
-        val clean = config.sanitized()
-        _cinematic8dConfig.value = clean
-        _orbit8dEnabled.value = clean.enabled
-        _orbit8dSpeed.value = clean.rotationSpeed
-        _orbit8dDepth.value = clean.spatialDepth
-        preferences.cinematic8dConfig = clean
-        if (clean.enabled && (_spatial360Config.value.enabled || _spatialConfig.value.isEnabled)) {
-            val disabled360 = _spatial360Config.value.copy(enabled = false)
-            _spatial360Config.value = disabled360
-            preferences.spatial360Config = disabled360
-            val disabledLegacy = _spatialConfig.value.copy(isEnabled = false)
-            _spatialConfig.value = disabledLegacy
-            preferences.spatialConfig = disabledLegacy
-        }
-        musicService?.audioEngine?.updateCinematic8dConfig(clean)
-    }
-
-    fun setCinematic8dEnabled(enabled: Boolean) {
-        updateCinematic8dConfig(_cinematic8dConfig.value.copy(enabled = enabled))
-    }
-
-    fun toggleCinematic8dPause() {
-        val cur = _cinematic8dConfig.value
-        updateCinematic8dConfig(cur.copy(rotationPaused = !cur.rotationPaused))
-    }
-
-    fun resetCinematic8d() {
-        val wasEnabled = _cinematic8dConfig.value.enabled
-        updateCinematic8dConfig(com.example.model.Cinematic8DConfig(enabled = wasEnabled))
-    }
-
-    fun updateSpatial360Config(config: com.example.model.Spatial360Config) {
-        val clean = config.sanitized()
-        _spatial360Config.value = clean
-        preferences.spatial360Config = clean
-        val syncedLegacy = _spatialConfig.value.copy(
-            isEnabled = clean.enabled,
-            mode = clean.outputMode,
-            intensity = clean.spatialIntensity,
-            soundstageWidth = clean.depth,
-            stereoWidening = clean.stereoWidth,
-            virtualSurround = clean.surroundIntensity > 0.1f
-        )
-        _spatialConfig.value = syncedLegacy
-        preferences.spatialConfig = syncedLegacy
-        if (clean.enabled && _cinematic8dConfig.value.enabled) {
-            val disabled8d = _cinematic8dConfig.value.copy(enabled = false)
-            _cinematic8dConfig.value = disabled8d
-            _orbit8dEnabled.value = false
-            preferences.cinematic8dConfig = disabled8d
-        }
-        musicService?.audioEngine?.updateSpatial360Config(clean)
-    }
-
-    fun setSpatial360Enabled(enabled: Boolean) {
-        updateSpatial360Config(_spatial360Config.value.copy(enabled = enabled))
-    }
-
-    fun resetSpatial360() {
-        val wasEnabled = _spatial360Config.value.enabled
-        updateSpatial360Config(com.example.model.Spatial360Config(enabled = wasEnabled))
-    }
-
-    fun setSpatialProfile(profile: com.example.model.SpatialProfile) {
-        val updated = _spatialConfig.value.copy(spatialProfile = profile, isEnabled = true)
-        updateSpatialConfig(updated)
-    }
-
-    fun setSpatialIntensity(intensity: com.example.model.SpatialIntensity) {
-        val updated = _spatialConfig.value.copy(spatialIntensity = intensity)
-        updateSpatialConfig(updated)
-    }
-
-    fun selectSpatialPreset(index: Int) {
-        if (index !in spatialPresets.indices) return
-        _selectedSpatialPresetIndex.value = index
-        preferences.selectedSpatialPresetIndex = index
-        val p = spatialPresets[index]
-        val updatedConfig = _spatialConfig.value.copy(
-            isEnabled = true,
-            mode = p.mode,
-            intensity = p.intensity,
-            soundstageWidth = p.soundstageWidth,
-            stereoWidening = p.stereoWidening,
-            listenerX = p.listenerX,
-            listenerY = p.listenerY,
-            spatialProfile = p.profile
-        )
-        updateSpatialConfig(updatedConfig)
-        if (p.reverbPreset != PresetReverb.PRESET_NONE) {
-            setReverb(p.reverbPreset)
-        }
-    }
-
-    fun toggleTwsWideStereo(enabled: Boolean) {
-        val updated = _spatialConfig.value.copy(twsWideStereoEnabled = enabled)
-        updateSpatialConfig(updated)
-    }
-
-    fun setTwsStereoBoost(boost: Float) {
-        val updated = _spatialConfig.value.copy(twsStereoBoost = boost.coerceIn(0.5f, 1.5f))
-        updateSpatialConfig(updated)
-    }
-
-    fun forceBalanceDualEarbuds() {
-        val updated = _spatialConfig.value.copy(
-            channelBalance = 0.0f,
-            listenerX = 0.0f
-        )
-        updateSpatialConfig(updated)
-        musicService?.audioEngine?.forceSymmetricalDualEarbudBalance()
-    }
-
-    fun setGlobalEffectsBypass(bypass: Boolean) {
-        _globalEffectsBypass.value = bypass
-        preferences.globalEffectsBypass = bypass
-        musicService?.audioEngine?.setGlobalEffectsBypass(bypass)
-    }
-
-    fun setOrbit8dConfig(enabled: Boolean, speed: Float = _orbit8dSpeed.value, depth: Float = _orbit8dDepth.value) {
-        updateCinematic8dConfig(
-            _cinematic8dConfig.value.copy(
-                enabled = enabled,
-                rotationSpeed = speed.coerceIn(0.05f, 2.0f),
-                spatialDepth = depth.coerceIn(0.0f, 1.0f)
-            )
-        )
-    }
-
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         _playbackSpeed.value = clamped
@@ -6595,24 +6130,27 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSleepTimer(minutes: Int) {
-        sleepTimerJob?.cancel()
         if (minutes <= 0) {
-            _playbackInfo.value = _playbackInfo.value.copy(sleepTimerMinutesRemaining = null)
-            return
-        }
-
-        _playbackInfo.value = _playbackInfo.value.copy(sleepTimerMinutesRemaining = minutes)
-        sleepTimerJob = viewModelScope.launch {
-            var remaining = minutes
-            while (remaining > 0) {
-                delay(60000L)
-                remaining--
-                _playbackInfo.value = _playbackInfo.value.copy(sleepTimerMinutesRemaining = if (remaining > 0) remaining else null)
+            sleepTimerController.cancelTimer()
+        } else {
+            sleepTimerController.updateConfig {
+                it.copy(selectedMode = com.example.sleeptimer.SleepTimerMode.COUNTDOWN, countdownMinutes = minutes)
             }
-            // Timer expired -> pause playback cleanly
-            pausePlayback()
-            _playbackInfo.value = _playbackInfo.value.copy(sleepTimerMinutesRemaining = null)
+            sleepTimerController.startCountdown(minutes * 60_000L)
         }
+    }
+
+    fun dismissSleepTimerMessage() {
+        sleepTimerController.dismissCompletionMessage()
+        _playbackInfo.value = _playbackInfo.value.copy(sleepTimerCompletionMessage = null)
+    }
+
+    private fun clearQueueForSleepTimer() {
+        _queue.value = emptyList()
+        _queuedItems.value = emptyList()
+        _queueIndex.value = 0
+        musicService?.updateQueueSnapshot(emptyList(), 0)
+        persistUnlimitedQueueAsync()
     }
 
     fun updateSongMetadata(
@@ -8706,6 +8244,7 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         serviceCollectorsJob?.cancel()
         progressTrackingJob?.cancel()
         sleepTimerJob?.cancel()
+        sleepTimerController.attachPlaybackBridge(null)
         musicService?.let { svc ->
             if (svc.playbackCallback === servicePlaybackCallback) {
                 svc.setPlaybackCallback(null)

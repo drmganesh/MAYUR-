@@ -350,7 +350,10 @@ fun StoryAnimationControls(
             item {
                 PillFilter("All", selectedCategory == null, accentColor, colors) { selectedCategory = null }
             }
-            items(LyricsAnimationCategory.entries) { cat ->
+            items(
+                items = LyricsAnimationCategory.entries,
+                key = { it.name }
+            ) { cat ->
                 PillFilter(cat.displayName, selectedCategory == cat, accentColor, colors) { selectedCategory = cat }
             }
         }
@@ -359,7 +362,10 @@ fun StoryAnimationControls(
             contentPadding = PaddingValues(end = 4.dp),
             modifier = Modifier.testTag("story_animation_styles_row")
         ) {
-            items(styles) { style ->
+            items(
+                items = styles,
+                key = { it.name }
+            ) { style ->
                 val selected = project.animationStyle == style
                 Surface(
                     onClick = { onUpdateProject { it.copy(animationStyle = style) } },
@@ -422,7 +428,10 @@ fun StoryStyleControls(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.testTag("story_font_pairs_row")
         ) {
-            items(LyricsFontPairId.entries) { pair ->
+            items(
+                items = LyricsFontPairId.entries,
+                key = { it.name }
+            ) { pair ->
                 val selected = typo.fontPair == pair
                 Surface(
                     onClick = { onUpdateProject { it.copy(typography = it.typography.copy(fontPair = pair, useFontPair = true)) } },
@@ -474,7 +483,10 @@ fun StoryStyleControls(
         }
         if (typo.gradientMode == LyricsGradientMode.LINEAR) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(LyricsGradientDirection.entries) { dir ->
+                items(
+                    items = LyricsGradientDirection.entries,
+                    key = { it.name }
+                ) { dir ->
                     PillFilter(dir.displayName, typo.gradientDirection == dir, accentColor, colors) {
                         onUpdateProject { it.copy(typography = it.typography.copy(gradientDirection = dir)) }
                     }
@@ -713,7 +725,10 @@ private fun ColorSwatchRow(
     ) {
         Text(label, fontFamily = PlusJakartaFontFamily, fontSize = 11.5.sp, color = colors.textSecondary, modifier = Modifier.width(68.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(StoryColorSwatches) { argb ->
+            items(
+                items = StoryColorSwatches,
+                key = { it }
+            ) { argb ->
                 val selected = selectedArgb == argb
                 Box(
                     modifier = Modifier

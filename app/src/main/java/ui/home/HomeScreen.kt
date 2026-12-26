@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,8 +124,14 @@ import ui.online.OnlineQualitySelectorSheet
 import ui.online.OnlineRegionSheet
 import ui.online.OnlineTrackOptionsSheet
 import ui.online.buildArtistExploreTrack
+import ui.motion.LocalAdaptiveGestureController
+import ui.motion.LocalAdaptiveGestureState
 import ui.motion.LocalEffectiveMotionState
+import ui.motion.LocalGestureTransitionConfig
+import ui.motion.MonitorGestureFramePacing
+import ui.motion.SonoraGestureTransitions
 import ui.motion.SonoraTransitions
+import ui.motion.applyGestureTransitionTransform
 import ui.motion.carouselItemDepthEffect
 import ui.motion.horizontalSwipeNavigation
 import ui.profile.UserProfileSheet
@@ -162,10 +167,9 @@ fun HomeScreen(
     onNavigateToLibrary: () -> Unit,
     onOpenOnlineMusic: () -> Unit = {},
     onOpenNowPlaying: () -> Unit,
-    onOpenEqualizer: () -> Unit = {},
-    onOpenAudioStudio: () -> Unit = {},
     onOpenPlaylists: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
+    onOpenMayurEq: (() -> Unit)? = null,
     onOpenDynamicColors: () -> Unit = {},
     onOpenPlayerStyles: () -> Unit = {},
     onOpenMusicAnalytics: () -> Unit = {},
@@ -515,7 +519,11 @@ fun HomeScreen(
 
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = ui.layout.LocalResponsiveWindowMetrics.current.contentMaxWidthDp.dp)
+                .padding(
+                    start = ui.layout.LocalResponsiveWindowMetrics.current.cutoutStartDp.dp,
+                    end = ui.layout.LocalResponsiveWindowMetrics.current.cutoutEndDp.dp
+                )
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
@@ -551,6 +559,65 @@ fun HomeScreen(
                 }
             }
 
+            val homeGestureConfig = LocalGestureTransitionConfig.current
+            val homeAdaptiveController = LocalAdaptiveGestureController.current
+            val homeAdaptiveState = LocalAdaptiveGestureState.current
+            val homeLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            var homeContentSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize(1, 1)) }
+            var homeDragProgress by remember { mutableStateOf(0f) }
+            var homeDragOriginX by remember { mutableStateOf(0.5f) }
+            var homeDragOriginY by remember { mutableStateOf(0.5f) }
+            val homeSettleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+            var homeSettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            val homeTransitionStyle = remember(homeGestureConfig, motionState, homeAdaptiveState.maxAllowedTier) {
+                homeGestureConfig.effectiveStyleFor(
+                    category = domain.motion.GestureTransitionCategory.BOTTOM_NAVIGATION,
+                    motion = motionState,
+                    supportsApi31Blur = motionState.allowRealTimeBlur && homeAdaptiveState.blurBudgetScale > 0.1f,
+                    maxAllowedTier = homeAdaptiveState.maxAllowedTier
+                )
+            }
+            MonitorGestureFramePacing(
+                isActive = kotlin.math.abs(homeDragProgress) > 0.002f || homeSettleAnim.isRunning,
+                controller = homeAdaptiveController
+            )
+            androidx.compose.runtime.DisposableEffect(homeLifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                        homeSettleJob?.cancel()
+                        homeSettleJob = null
+                        homeDragProgress = 0f
+                    }
+                }
+                homeLifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    homeLifecycleOwner.lifecycle.removeObserver(observer)
+                    homeSettleJob?.cancel()
+                    homeSettleJob = null
+                }
+            }
+            val homeDragTransform = if (kotlin.math.abs(homeDragProgress) <= 0.002f) {
+                domain.motion.GestureLayerTransform.IDENTITY
+            } else {
+                domain.motion.GestureTransitionMath.computeTransform(
+                    style = homeTransitionStyle,
+                    progress = homeDragProgress,
+                    isIncoming = false,
+                    widthPx = homeContentSize.width.toFloat().coerceAtLeast(1f),
+                    heightPx = homeContentSize.height.toFloat().coerceAtLeast(1f),
+                    axis = domain.motion.GestureTransitionAxis.HORIZONTAL,
+                    config = homeGestureConfig,
+                    originX = homeDragOriginX,
+                    originY = homeDragOriginY
+                ).let { raw ->
+                    val maxDrag = homeContentSize.width.toFloat().coerceAtLeast(1f) * 0.28f
+                    raw.copy(
+                        translationX = raw.translationX.coerceIn(-maxDrag, maxDrag),
+                        alpha = raw.alpha.coerceIn(0.45f, 1f)
+                    )
+                }
+            }
+
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
@@ -573,6 +640,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .onSizeChanged { homeContentSize = it }
                     .horizontalSwipeNavigation(
                         enabled = screenVisible,
                         motion = motionState,
@@ -589,6 +657,47 @@ fun HomeScreen(
                                 HomeMusicMode.ONLINE -> viewModel.setHomeMusicMode(HomeMusicMode.OFFLINE)
                                 HomeMusicMode.OFFLINE -> Unit
                             }
+                        },
+                        onDragOrigin = { ox, oy ->
+                            homeDragOriginX = ox
+                            homeDragOriginY = oy
+                        },
+                        onDragProgress = { progress ->
+                            homeSettleJob?.cancel()
+                            homeSettleJob = null
+                            val canMove = (progress > 0f) || (progress < 0f && homeMusicMode != HomeMusicMode.OFFLINE)
+                            homeDragProgress = if (canMove) {
+                                (progress * 0.65f).coerceIn(-0.65f, 0.65f)
+                            } else {
+                                domain.motion.GestureTransitionMath.applyElasticResistance(
+                                    signedDistancePx = progress * 0.22f,
+                                    maxSpanPx = 0.20f,
+                                    elasticity = homeGestureConfig.elasticity
+                                ).coerceIn(-0.18f, 0.18f)
+                            }
+                        },
+                        onDragEnd = { _, _, _ ->
+                            val startVal = homeDragProgress
+                            if (kotlin.math.abs(startVal) > 0.002f) {
+                                homeSettleJob?.cancel()
+                                if (!motionState.animationsEnabled) {
+                                    homeDragProgress = 0f
+                                } else {
+                                    homeSettleJob = scope.launch {
+                                        homeSettleAnim.snapTo(startVal)
+                                        homeSettleAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = SonoraGestureTransitions.settleSpring(
+                                                style = homeTransitionStyle,
+                                                config = homeGestureConfig
+                                            )
+                                        ) {
+                                            homeDragProgress = value
+                                        }
+                                        homeDragProgress = 0f
+                                    }
+                                }
+                            }
                         }
                     )
             ) {
@@ -601,7 +710,15 @@ fun HomeScreen(
                         )
                     },
                     label = "home_music_mode_transition",
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .applyGestureTransitionTransform(
+                            transform = homeDragTransform,
+                            axis = domain.motion.GestureTransitionAxis.HORIZONTAL,
+                            supportsBlur = motionState.allowRealTimeBlur && homeAdaptiveState.blurBudgetScale > 0.1f,
+                            simplifyPerspective = homeAdaptiveState.shouldSimplifyPerspective,
+                            blurBudgetScale = homeAdaptiveState.blurBudgetScale
+                        )
                 ) { mode ->
                     when (mode) {
                         HomeMusicMode.OFFLINE -> {
@@ -724,15 +841,14 @@ fun HomeScreen(
                                             )
                                         }
 
-                                        // Quick Studio & Queue Pills (EQ, Audio Studio, Playlists, Queue)
+                                        // Quick Playlist & Queue Pills
                                         item(key = "quick_tools_strip", contentType = "quick_tools") {
                                             QuickToolsEditorialStrip(
                                                 playlistCount = playlists.size,
                                                 colors = colors,
-                                                onOpenEqualizer = onOpenEqualizer,
-                                                onOpenAudioStudio = onOpenAudioStudio,
                                                 onOpenPlaylists = onOpenPlaylists,
-                                                onOpenQueue = onOpenQueue
+                                                onOpenQueue = onOpenQueue,
+                                                onOpenMayurEq = onOpenMayurEq
                                             )
                                         }
 
@@ -1083,6 +1199,7 @@ fun HomeScreen(
             }
         )
     }
+
 
     // Add to Playlist Picker (supports both local and online songs)
     playlistPickerSong?.let { target ->
@@ -2206,7 +2323,10 @@ private fun DiscoveryAndThemeSheet(
                     }
                 }
 
-                items(EditorialAccentSwatches.presets) { (name, argb) ->
+                items(
+                    items = EditorialAccentSwatches.presets,
+                    key = { it.first }
+                ) { (name, argb) ->
                     val isPicked = customAccentArgb == argb
                     Box(
                         modifier = Modifier
@@ -2401,24 +2521,27 @@ private fun LocalStatPill(
 private fun QuickToolsEditorialStrip(
     playlistCount: Int,
     colors: EditorialColors,
-    onOpenEqualizer: () -> Unit,
-    onOpenAudioStudio: () -> Unit,
     onOpenPlaylists: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    onOpenMayurEq: (() -> Unit)? = null
 ) {
-    val entries = listOf(
-        Triple("15-Band EQ", Icons.Rounded.Tune, onOpenEqualizer),
-        Triple("Audio Studio", Icons.Rounded.SpatialAudio, onOpenAudioStudio),
-        Triple("Playlists ($playlistCount)", Icons.Rounded.LibraryMusic, onOpenPlaylists),
-        Triple("Up Next Queue", Icons.AutoMirrored.Rounded.QueueMusic, onOpenQueue)
-    )
+    val entries = buildList {
+        if (onOpenMayurEq != null) {
+            add(Triple("Equalizer", Icons.Rounded.GraphicEq, onOpenMayurEq))
+        }
+        add(Triple("Playlists ($playlistCount)", Icons.Rounded.LibraryMusic, onOpenPlaylists))
+        add(Triple("Up Next Queue", Icons.AutoMirrored.Rounded.QueueMusic, onOpenQueue))
+    }
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.testTag("home_quick_tools_strip")
     ) {
-        items(entries) { (label, icon, onClick) ->
+        items(
+            items = entries,
+            key = { it.first }
+        ) { (label, icon, onClick) ->
             Surface(
                 onClick = onClick,
                 shape = RoundedCornerShape(22.dp),

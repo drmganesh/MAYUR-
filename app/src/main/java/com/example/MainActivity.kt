@@ -525,6 +525,7 @@ class MainActivity : ComponentActivity() {
             if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
             ) {
+                ui.motion.GestureRenderEffectCache.clear()
                 coil.Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level)
             }
         }

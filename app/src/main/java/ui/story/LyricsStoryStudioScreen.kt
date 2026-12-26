@@ -541,7 +541,33 @@ private suspend fun loadSongArtworkBitmap(context: android.content.Context, song
 
     return runCatching {
         if (artUri != null) {
-            context.contentResolver.openInputStream(artUri)?.use { BitmapFactory.decodeStream(it) }
+            decodeSampledBitmapFromUri(context, artUri, maxDimension = 1080)
         } else null
     }.getOrNull()
+}
+
+private fun decodeSampledBitmapFromUri(
+    context: android.content.Context,
+    uri: Uri,
+    maxDimension: Int
+): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    } ?: return null
+
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > maxDimension) {
+        sampleSize *= 2
+    }
+
+    val decodeOptions = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    return context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, decodeOptions)
+    }
 }

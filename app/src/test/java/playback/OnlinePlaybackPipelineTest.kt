@@ -522,7 +522,6 @@ class OnlinePlaybackPipelineTest {
 
         assertEquals("Cancelled Song A must never invoke onPrepared", 0, songAPrepared)
         assertEquals("Superseded Song A must never leak stale onError", 0, songAErrors)
-        assertNotNull("DSP equalizer instance remains intact across switches", audioEngine.adaptiveEqualizer)
         assertTrue(
             "Consuming preloaded Track C must jump directly to PREPARING_PLAYER instead of RESOLVING_STREAM",
             trackCStages.firstOrNull() == OnlinePlaybackStage.PREPARING_PLAYER

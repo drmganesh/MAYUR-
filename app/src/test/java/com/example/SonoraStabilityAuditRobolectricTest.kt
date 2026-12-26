@@ -231,75 +231,23 @@ class SonoraStabilityAuditRobolectricTest {
     }
 
     @Test
-    fun `preferences recover legacy String spatial_intensity collision and persist Float plus preset cleanly`() {
+    fun `preferences cleanly remove obsolete legacy spatial and equalizer keys without affecting other settings`() {
         val rawPrefs = context.getSharedPreferences("sonora_app_settings", Context.MODE_PRIVATE)
         rawPrefs.edit()
             .clear()
-            .putString("spatial_intensity", com.example.model.SpatialIntensity.IMMERSIVE.id)
+            .putString("spatial_intensity", "immersive")
+            .putBoolean("orbit_8d_enabled", true)
+            .putBoolean("s360_enabled", true)
+            .putBoolean("equalizer_enabled", true)
+            .putFloat("playback_speed", 1.25f)
             .commit()
 
         val prefs = com.example.data.SonoraPreferences(context)
-        val migrated = prefs.spatialConfig
-        assertEquals(com.example.model.SpatialIntensity.IMMERSIVE, migrated.spatialIntensity)
-        assertEquals(0.75f, migrated.intensity, 0.01f)
-
-        val updated = com.example.model.SpatialAudioConfig(
-            isEnabled = true,
-            mode = com.example.model.SpatialMode.CINEMA_360,
-            intensity = 0.88f,
-            spatialProfile = com.example.model.SpatialProfile.CINEMATIC,
-            spatialIntensity = com.example.model.SpatialIntensity.SUBTLE
-        )
-        prefs.spatialConfig = updated
-
-        val reloaded = com.example.data.SonoraPreferences(context).spatialConfig
-        assertEquals(0.88f, reloaded.intensity, 0.01f)
-        assertEquals(com.example.model.SpatialIntensity.SUBTLE, reloaded.spatialIntensity)
-        assertEquals(com.example.model.SpatialProfile.CINEMATIC, reloaded.spatialProfile)
-        assertEquals(com.example.model.SpatialMode.CINEMA_360, reloaded.mode)
-    }
-
-    @Test
-    fun `dsp processor renders 15 band EQ 8D orbit and reverb without NaN Inf or silent drop across sample rates`() {
-        val dsp = com.example.audio.SonoraDspProcessor()
-        val gains = FloatArray(15) { idx -> if (idx < 4) 6.5f else if (idx > 11) 4.0f else -1.5f }
-        dsp.updateSnapshot(
-            com.example.audio.SonoraDspSnapshot(
-                globalBypass = false,
-                eqEnabled = true,
-                eqGainsDb = gains,
-                bassBoostStrength = 700,
-                virtualizerStrength = 800,
-                reverbPreset = android.media.audiofx.PresetReverb.PRESET_MEDIUMROOM,
-                spatialConfig = com.example.model.SpatialAudioConfig(
-                    isEnabled = true,
-                    mode = com.example.model.SpatialMode.CINEMA_360,
-                    spatialProfile = com.example.model.SpatialProfile.DYNAMIC_360
-                ),
-                orbit8dEnabled = true,
-                orbit8dSpeed = 0.6f,
-                orbit8dDepth = 0.85f,
-                volumeScale = 1.0f
-            )
-        )
-
-        for (sr in listOf(44100, 48000, 96000)) {
-            dsp.configureSampleRate(sr)
-            val frames = 1024
-            val pcm = FloatArray(frames * 2) { i ->
-                val sampleIdx = i / 2
-                0.35f * kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * sampleIdx / sr).toFloat()
-            }
-            dsp.processStereoBuffer(pcm, frames)
-            assertFalse("DSP must not trigger safety bypass on valid PCM at $sr Hz", dsp.isSafetyBypassed)
-            var peak = 0f
-            for (s in pcm) {
-                assertTrue("DSP sample must stay finite at $sr Hz", s.isFinite())
-                val a = kotlin.math.abs(s)
-                if (a > peak) peak = a
-            }
-            assertTrue("DSP output peak must remain audible at $sr Hz", peak > 0.05f)
-        }
+        assertEquals(1.25f, prefs.playbackSpeed, 0.001f)
+        assertFalse(rawPrefs.contains("spatial_intensity"))
+        assertFalse(rawPrefs.contains("orbit_8d_enabled"))
+        assertFalse(rawPrefs.contains("s360_enabled"))
+        assertFalse(rawPrefs.contains("equalizer_enabled"))
     }
 
     @Test

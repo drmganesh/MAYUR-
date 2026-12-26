@@ -82,13 +82,17 @@ fun FloatingBottomNavigation(
     val pillShape = remember { RoundedCornerShape(36.dp) }
     val itemPillShape = remember { RoundedCornerShape(28.dp) }
     val motionState = LocalEffectiveMotionState.current
+    val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
     val triggerHaptic = rememberMotionAwareHaptic()
     val labelDuration = motionState.durationMillis(SonoraMotionSpecs.SELECTION_MS, essential = true)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(
+                horizontal = responsiveMetrics.bottomNavHorizontalPaddingDp.dp,
+                vertical = responsiveMetrics.bottomNavVerticalPaddingDp.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -97,14 +101,14 @@ fun FloatingBottomNavigation(
             border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.85f)),
             shadowElevation = 10.dp,
             modifier = Modifier
-                .widthIn(max = 460.dp)
+                .widthIn(max = responsiveMetrics.bottomNavMaxWidthDp.dp)
                 .fillMaxWidth()
                 .testTag("floating_bottom_navigation")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = if (responsiveMetrics.isNarrowScreen) 6.dp else 8.dp, vertical = if (responsiveMetrics.isUltraShortScreen) 4.dp else 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -128,14 +132,21 @@ fun FloatingBottomNavigation(
 
                     Box(
                         modifier = Modifier
-                            .height(50.dp)
+                            .height(responsiveMetrics.bottomNavItemHeightDp.dp)
                             .clip(itemPillShape)
                             .background(pillColor, itemPillShape)
                             .clickable {
                                 if (!isSelected) triggerHaptic(HapticFeedbackType.TextHandleMove)
                                 onSelectTab(tab.index)
                             }
-                            .padding(horizontal = if (isSelected) 14.dp else 12.dp)
+                            .padding(
+                                horizontal = when {
+                                    isSelected && responsiveMetrics.isNarrowScreen -> 11.dp
+                                    isSelected -> 14.dp
+                                    responsiveMetrics.isNarrowScreen -> 10.dp
+                                    else -> 12.dp
+                                }
+                            )
                             .testTag("nav_tab_${tab.label.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -148,7 +159,7 @@ fun FloatingBottomNavigation(
                                 contentDescription = tab.label,
                                 tint = contentTint,
                                 modifier = Modifier
-                                    .size(21.dp)
+                                    .size(responsiveMetrics.bottomNavIconSizeDp.dp)
                                     .graphicsLayer {
                                         val s = iconScale.value
                                         scaleX = s

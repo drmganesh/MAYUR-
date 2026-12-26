@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -268,8 +269,14 @@ fun Recap2026FinalSharingScreen(
                         letterSpacing = 1.sp,
                         color = textSecondary
                     )
+                    val shareableCards = remember {
+                        Recap2026CardType.entries.filter { it != Recap2026CardType.SUMMARY }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(Recap2026CardType.entries.filter { it != Recap2026CardType.SUMMARY }) { cardType ->
+                        items(
+                            items = shareableCards,
+                            key = { it.name }
+                        ) { cardType ->
                             Surface(
                                 onClick = { onShareCard(cardType) },
                                 shape = RoundedCornerShape(18.dp),
@@ -461,7 +468,11 @@ fun Recap2026FinalSharingScreen(
                         color = textSecondary
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(slides.mapIndexed { index, slide -> index to slide }) { (idx, slide) ->
+                        items(
+                            count = slides.size,
+                            key = { idx -> "chapter_${slides[idx].chapterNumber}_$idx" }
+                        ) { idx ->
+                            val slide = slides[idx]
                             Surface(
                                 onClick = { onJumpToSlide(idx) },
                                 shape = RoundedCornerShape(12.dp),

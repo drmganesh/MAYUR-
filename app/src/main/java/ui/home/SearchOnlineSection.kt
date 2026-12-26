@@ -539,8 +539,11 @@ fun LazyListScope.onlineSearchLazyContent(
                     }
                 }
             } else {
-                val playableTracks = searchState.items.filter { it.kind == OnlineItemKind.TRACK }
-                items(searchState.items, key = { "inline_res_${it.stableId}_${it.contentUrl}" }) { item ->
+                items(
+                    items = searchState.items,
+                    key = { "inline_res_${it.stableId}_${it.contentUrl}" },
+                    contentType = { it.kind.name }
+                ) { item ->
                     val isCurrent = currentSong?.id == item.stableId
                     OnlineResultRow(
                         track = item,
@@ -552,6 +555,7 @@ fun LazyListScope.onlineSearchLazyContent(
                         colors = colors,
                         onClick = {
                             if (item.kind == OnlineItemKind.TRACK) {
+                                val playableTracks = searchState.items.filter { it.kind == OnlineItemKind.TRACK }
                                 onPlayTrack(item, playableTracks)
                             } else {
                                 onOpenCollection(item)

@@ -16,7 +16,6 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.core.app.ApplicationProvider
-import com.example.audio.SonoraDspProcessor
 import data.cache.CacheManagementPreferences
 import data.cache.SonoraMediaCacheManager
 import domain.online.OnlineAudioStreamOption
@@ -71,9 +70,6 @@ class OnlineStreamMediaItemResolutionTest {
         )
         handler = OnlinePlaybackHandler(
             context = context,
-            dspProcessor = SonoraDspProcessor(),
-            onVisualizerFrame = { _, _ -> },
-            onAzimuthChanged = {},
             onBufferingChanged = {},
             cacheManager = cacheManager
         )

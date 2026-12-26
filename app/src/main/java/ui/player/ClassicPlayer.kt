@@ -48,8 +48,6 @@ fun ClassicPlayer(
     onArtworkLongPress: () -> Unit,
     seekbarStyle: SeekbarStyle = SeekbarStyle.DEFAULT,
     onToggleFavorite: (() -> Unit)? = null,
-    onOpenAudioEffects: (() -> Unit)? = null,
-    onOpenEqualizer: (() -> Unit)? = null,
     onOpenOutputDevice: (() -> Unit)? = null,
     onToggleFocusMode: (() -> Unit)? = null,
     isVisualizerActive: Boolean = false,
@@ -66,24 +64,34 @@ fun ClassicPlayer(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalEditorialColors.current
+    val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
     val duration = (playbackInfo.durationMs).coerceAtLeast(song?.durationMs ?: 0L)
-    val artworkFraction = if (isVisualizerActive) {
-        (appearance.artworkSize.fraction * 0.78f).coerceIn(0.55f, 0.78f)
+    val baseFraction = if (isVisualizerActive) {
+        (appearance.artworkSize.fraction * 0.78f).coerceIn(0.50f, 0.78f)
     } else {
         appearance.artworkSize.fraction
     }
+    val artworkFraction = baseFraction.coerceAtMost(responsiveMetrics.playerArtworkFraction + 0.08f)
+        .coerceIn(0.46f, 0.90f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .padding(
+                start = responsiveMetrics.cutoutStartDp.dp,
+                end = responsiveMetrics.cutoutEndDp.dp
+            )
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .widthIn(max = responsiveMetrics.playerMaxContentWidthDp.dp)
+                .padding(
+                    horizontal = responsiveMetrics.playerHorizontalPaddingDp.dp,
+                    vertical = responsiveMetrics.playerVerticalGapDp.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -96,8 +104,6 @@ fun ClassicPlayer(
                 onOpenStyleWheel = onArtworkLongPress,
                 onToggleVisualizer = { onToggleVisualizer?.invoke() },
                 isVisualizerActive = isVisualizerActive,
-                onOpenEqualizer = onOpenEqualizer,
-                onOpenAudioStudio = onOpenAudioEffects,
                 onOpenOutputDevice = onOpenOutputDevice,
                 onToggleFocusMode = onToggleFocusMode,
                 onOpenCustomization = onOpenCustomization
@@ -159,10 +165,9 @@ fun ClassicPlayer(
                     )
 
                     AudioShortcutsRow(
-                        onOpenAudioEffects = { onOpenAudioEffects?.invoke() },
-                        onOpenEqualizer = onOpenEqualizer,
                         onOpenLyrics = onOpenLyrics,
-                        onOpenSleepTimer = onOpenSleepTimer
+                        onOpenSleepTimer = onOpenSleepTimer,
+                        activeTimerLabel = playbackInfo.sleepTimerLabel
                     )
 
                     PlaybackControls(

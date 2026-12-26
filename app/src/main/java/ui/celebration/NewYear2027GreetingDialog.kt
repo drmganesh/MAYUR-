@@ -445,8 +445,9 @@ fun NewYear2027GreetingDialog(
                         .padding(horizontal = 22.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
                     Surface(
-                        shape = RoundedCornerShape(30.dp),
+                        shape = RoundedCornerShape(responsiveMetrics.cardCornerRadiusDp.dp.coerceAtLeast(22.dp)),
                         color = Color(0x660B0F28),
                         border = BorderStroke(
                             width = 1.2.dp,
@@ -459,7 +460,7 @@ fun NewYear2027GreetingDialog(
                             )
                         ),
                         modifier = Modifier
-                            .widthIn(max = 520.dp)
+                            .widthIn(max = responsiveMetrics.dialogMaxWidthDp.dp)
                             .fillMaxWidth()
                             .graphicsLayer {
                                 scaleX = cardScale
@@ -469,7 +470,10 @@ fun NewYear2027GreetingDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                                .padding(
+                                    horizontal = if (responsiveMetrics.isNarrowScreen) 18.dp else 24.dp,
+                                    vertical = if (responsiveMetrics.isUltraShortScreen) 18.dp else 28.dp
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             // Animated MAYUR harmonic crest
@@ -584,14 +588,15 @@ fun NewYear2027GreetingDialog(
                 }
 
                 // Bottom CTA Buttons
+                val ctaResponsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 520.dp)
+                        .widthIn(max = ctaResponsiveMetrics.dialogMaxWidthDp.dp)
                         .fillMaxWidth()
                         .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 22.dp, top = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = ctaResponsiveMetrics.horizontalPaddingDp.dp)
+                        .padding(bottom = if (ctaResponsiveMetrics.isUltraShortScreen) 12.dp else 22.dp, top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (ctaResponsiveMetrics.isUltraShortScreen) 6.dp else 10.dp)
                 ) {
                     Button(
                         onClick = triggerDismiss,

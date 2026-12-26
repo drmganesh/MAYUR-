@@ -226,7 +226,7 @@ fun HomeModeSwitcherSheet(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ModeOptionDetailCard(
                     title = "Offline Music",
-                    subtitle = "$localTrackCount local tracks • Albums, Daily Mixes & 15-Band Audio Studio",
+                    subtitle = "$localTrackCount local tracks • Albums, Daily Mixes & Parametric Audio Studio",
                     badgeText = "OFFLINE",
                     icon = Icons.Rounded.Storage,
                     isSelected = currentMode == HomeMusicMode.OFFLINE,

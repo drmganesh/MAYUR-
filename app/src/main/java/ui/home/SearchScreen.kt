@@ -641,6 +641,7 @@ fun SearchScreen(
         )
     }
 
+
     onlineOptionsTarget?.let { target ->
         val artistUrl = if (target.kind == OnlineItemKind.ARTIST) target.contentUrl else target.artistUrl.orEmpty()
         val isArtistFollowed = artistUrl.isNotBlank() &&

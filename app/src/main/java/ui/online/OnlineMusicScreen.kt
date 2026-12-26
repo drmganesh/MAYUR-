@@ -164,20 +164,25 @@ fun OnlineMusicScreen(
                 modifier = Modifier.fillMaxSize()
             )
         val onlineMusicListState = rememberLazyListState()
+        val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
         LazyColumn(
             state = onlineMusicListState,
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = responsiveMetrics.contentMaxWidthDp.dp)
                 .fillMaxSize()
+                .padding(
+                    start = responsiveMetrics.cutoutStartDp.dp,
+                    end = responsiveMetrics.cutoutEndDp.dp
+                )
                 .statusBarsPadding(),
             contentPadding = PaddingValues(
-                top = 8.dp,
+                top = if (responsiveMetrics.isUltraShortScreen) 4.dp else 8.dp,
                 bottom = domain.player.MusicMiniPlayerVisibilityPolicy.listBottomContentPadding(
                     isMusicMiniPlayerVisible = currentSong != null,
                     isVideoMiniPlayerVisible = false
                 )
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(responsiveMetrics.verticalSectionSpacingDp.dp)
         ) {
             // Editorial Header — responsive across narrow phones, large font scales, and wide screens
             item(key = "online_header") {
@@ -690,6 +695,7 @@ fun OnlineMusicScreen(
             onDismiss = { optionsTarget = null }
         )
     }
+
 
     playlistPickerSong?.let { songTarget ->
         EditorialPlaylistPickerDialog(

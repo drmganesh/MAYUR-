@@ -185,8 +185,6 @@ class SonoraPlayerStylesExpansionTest {
             onClose = {},
             onArtworkLongPress = {},
             onToggleFavorite = {},
-            onOpenAudioEffects = {},
-            onOpenEqualizer = {},
             onOpenOutputDevice = {},
             onToggleFocusMode = {},
             onOpenCustomization = {},

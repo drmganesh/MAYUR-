@@ -52,8 +52,7 @@ import java.util.concurrent.TimeUnit
  *
  * Architectural Guarantees:
  * - Maintains a completely separate playback configuration from [OnlinePlaybackHandler] and
- *   [com.example.audio.SonoraAudioEngine] so the 15-band Equalizer and Audio Studio DSP pipeline
- *   are never altered or disrupted by video playback.
+ *   [com.example.audio.SonoraAudioEngine] so audio playback is never altered or disrupted by video playback.
  * - Single reusable [ExoPlayer] instance across video-to-video transitions and orientation changes.
  * - Supports muxed progressive streams, adaptive video-only + audio [MergingMediaSource], HLS/DASH,
  *   external VTT/TTML/SRT subtitles with live [CueGroup] emission, speed control, and clean surface

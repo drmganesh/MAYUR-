@@ -5,10 +5,13 @@ import domain.lyrics.WordAlignmentValidator
 import domain.lyrics.WordJsonLyricsParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -26,20 +29,18 @@ import java.util.concurrent.TimeUnit
  *   - `GET /api/songs/{video_id}`
  */
 class SingAlongSyncClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
     /**
      * Checks whether a user-hosted SingAlongSync server is reachable at [serverBaseUrl].
      */
     suspend fun checkHealth(serverBaseUrl: String): Boolean = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(serverBaseUrl) ?: return@withContext false
+        val isLocal = isLoopbackOrLan(base)
         val safeUrl = util.SecureUrlValidator.parseSafeHttpUrl(
             rawUrl = "$base/api/health",
-            allowHttp = isLoopbackOrLan(base),
-            allowPrivateHosts = isLoopbackOrLan(base)
+            allowHttp = isLocal,
+            allowPrivateHosts = isLocal
         ) ?: return@withContext false
         runCatching {
             val req = Request.Builder().url(safeUrl).get().build()
@@ -62,10 +63,11 @@ class SingAlongSyncClient(
         if (safeVideoId.isEmpty()) {
             return@withContext WordAlignmentResult.Unavailable("Invalid song identifier.")
         }
+        val isLocal = isLoopbackOrLan(base)
         val safeUrl = util.SecureUrlValidator.parseSafeHttpUrl(
             rawUrl = "$base/api/songs/$safeVideoId",
-            allowHttp = isLoopbackOrLan(base),
-            allowPrivateHosts = isLoopbackOrLan(base)
+            allowHttp = isLocal,
+            allowPrivateHosts = isLocal
         ) ?: return@withContext WordAlignmentResult.Unavailable("Server URL blocked by security policy.")
 
         val body = try {
@@ -90,6 +92,30 @@ class SingAlongSyncClient(
     }
 
     companion object {
+        private val IPV4_LITERAL_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
+        fun defaultHttpClient(): OkHttpClient {
+            val urlGuard = okhttp3.Interceptor { chain ->
+                val url = chain.request().url.toString()
+                val isLocal = isLoopbackOrLan(url)
+                util.SecureUrlValidator.parseSafeHttpUrl(
+                    rawUrl = url,
+                    allowHttp = isLocal,
+                    allowPrivateHosts = isLocal
+                ) ?: throw IOException("Blocked unsafe SingAlongSync request")
+                chain.proceed(chain.request())
+            }
+            return OkHttpClient.Builder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(util.SecureUrlValidator.createClosedAppGuardInterceptor())
+                .addInterceptor(urlGuard)
+                .addNetworkInterceptor(urlGuard)
+                .build()
+        }
+
         /**
          * Parses either:
          * - Raw SingAlongSync `karaoke.json` top-level array: `[{"line": ..., "start": ..., "end": ..., "words": [...]}]`
@@ -125,16 +151,27 @@ class SingAlongSyncClient(
 
         private fun normalizeBaseUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')
-            return trimmed.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+            val parsed = trimmed.toHttpUrlOrNull() ?: return null
+            val scheme = parsed.scheme.lowercase(Locale.ROOT)
+            if (scheme != "https" && scheme != "http") return null
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+            return trimmed
         }
 
-        private fun isLoopbackOrLan(url: String): Boolean {
-            val host = url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
-            return host == "localhost" ||
-                host == "127.0.0.1" ||
-                host == "10.0.2.2" ||
-                host.startsWith("192.168.") ||
-                host.startsWith("10.")
+        internal fun isLoopbackOrLan(url: String): Boolean {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return false
+            val host = parsed.host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.')
+            if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1") {
+                return true
+            }
+            val match = IPV4_LITERAL_REGEX.matchEntire(host) ?: return false
+            val octets = (1..4).mapNotNull { match.groupValues[it].toIntOrNull() }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+            val (a, b) = octets
+            return a == 127 ||
+                a == 10 ||
+                (a == 192 && b == 168) ||
+                (a == 172 && b in 16..31)
         }
     }
 }

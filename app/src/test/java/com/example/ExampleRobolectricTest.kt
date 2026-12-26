@@ -3,10 +3,6 @@ package com.example
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.example.equalizer.AdaptiveEqualizerSettings
-import com.example.equalizer.EqualizerMode
-import com.example.equalizer.EqualizerPreferences
-import com.example.equalizer.MacroProfile
 import com.example.model.Song
 import com.example.service.SonoraNotificationManager
 import domain.filter.MusicFolderFilter
@@ -109,36 +105,6 @@ class ExampleRobolectricTest {
         assertTrue(filteredIds.contains(10L))
         assertTrue(filteredIds.contains(11L))
         assertFalse(filteredIds.contains(12L))
-    }
-
-    @Test
-    fun `equalizer preferences persist and restore 15-band settings cleanly`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = EqualizerPreferences(context)
-
-        val bands = FloatArray(15) { i -> (i - 7) * 0.5f }
-        val expected = AdaptiveEqualizerSettings(
-            isEnabled = false,
-            mode = EqualizerMode.MANUAL,
-            tilt = -0.35f,
-            contour = 0.65f,
-            macroProfile = MacroProfile.FOCUSED,
-            selectedProfileId = "forward",
-            manualBands = bands,
-            volumeBoostDb = 4.2f
-        )
-
-        prefs.saveSettings(expected)
-        val restored = prefs.loadSettings()
-
-        assertEquals(expected.isEnabled, restored.isEnabled)
-        assertEquals(expected.mode, restored.mode)
-        assertEquals(expected.tilt, restored.tilt, 0.001f)
-        assertEquals(expected.contour, restored.contour, 0.001f)
-        assertEquals(expected.macroProfile, restored.macroProfile)
-        assertEquals(expected.selectedProfileId, restored.selectedProfileId)
-        assertEquals(expected.volumeBoostDb, restored.volumeBoostDb, 0.001f)
-        assertTrue(expected.manualBands.contentEquals(restored.manualBands))
     }
 
     @Test

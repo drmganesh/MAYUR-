@@ -344,13 +344,34 @@ fun LibraryScreen(
                     runCatching {
                         val coversDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
                         val targetFile = File(coversDir, "online_pl_${targetId}_${System.currentTimeMillis()}.jpg")
-                        context.contentResolver.openInputStream(selectedUri)?.use { input ->
-                            targetFile.outputStream().use { output -> input.copyTo(output) }
+                        val coversCanonical = coversDir.canonicalPath
+                        val targetCanonical = targetFile.canonicalPath
+                        if (!targetCanonical.startsWith(coversCanonical + File.separator)) {
+                            return@runCatching null
                         }
-                        if (targetFile.exists() && targetFile.length() > 0L) {
-                            targetFile.toURI().toString()
-                        } else {
+                        val maxBytes = 5L * 1024L * 1024L
+                        var exceeded = false
+                        context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                            targetFile.outputStream().use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    total += read
+                                    if (total > maxBytes) {
+                                        exceeded = true
+                                        break
+                                    }
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                        }
+                        if (exceeded || !targetFile.exists() || targetFile.length() <= 0L) {
+                            runCatching { targetFile.delete() }
                             null
+                        } else {
+                            targetFile.toURI().toString()
                         }
                     }.getOrNull()
                 }
@@ -541,7 +562,11 @@ fun LibraryScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp)
+                .widthIn(max = ui.layout.LocalResponsiveWindowMetrics.current.contentMaxWidthDp.dp)
+                .padding(
+                    start = ui.layout.LocalResponsiveWindowMetrics.current.cutoutStartDp.dp,
+                    end = ui.layout.LocalResponsiveWindowMetrics.current.cutoutEndDp.dp
+                )
                 .statusBarsPadding()
         ) {
             // Editorial Library Top Header
@@ -1263,60 +1288,71 @@ fun LibraryScreen(
                                 OfflineLibraryCategory.ALBUMS -> {
                                     if (displayedAlbums.isEmpty()) {
                                         LibraryEmptyState("No local albums match your filter", colors)
-                                    } else if (isGridView) {
-                                        LazyVerticalGrid(
-                                            columns = GridCells.Adaptive(156.dp),
-                                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            items(displayedAlbums, key = { "${it.id}_${it.title}" }) { album ->
-                                                val repSong = remember(album, allLibrarySongs) {
-                                                    allLibrarySongs.firstOrNull { it.album == album.title }
+                                    } else {
+                                        val repSongByAlbum = remember(allLibrarySongs) {
+                                            buildMap<String, Song>(allLibrarySongs.size.coerceAtMost(256)) {
+                                                for (song in allLibrarySongs) {
+                                                    if (!containsKey(song.album)) put(song.album, song)
                                                 }
-                                                EditorialArtworkCard(
-                                                    song = repSong,
-                                                    title = album.title,
-                                                    subtitle = "${album.artist} • ${album.songCount} tracks",
-                                                    colors = colors,
-                                                    artworkSize = 152.dp,
-                                                    cornerRadius = 24.dp,
-                                                    showPlayBadge = true,
-                                                    onClick = {
-                                                        val albumSongs = allLibrarySongs.filter { it.album == album.title }
-                                                        activeDetailCollection = LibraryDetailCollection(
-                                                            title = album.title,
-                                                            subtitle = album.artist,
-                                                            songs = albumSongs
-                                                        )
-                                                    }
-                                                )
                                             }
                                         }
-                                    } else {
-                                        LazyColumn(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 152.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            items(displayedAlbums, key = { "${it.id}_${it.title}" }) { album ->
-                                                val repSong = remember(album, allLibrarySongs) {
-                                                    allLibrarySongs.firstOrNull { it.album == album.title }
+                                        if (isGridView) {
+                                            LazyVerticalGrid(
+                                                columns = GridCells.Adaptive(156.dp),
+                                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                items(
+                                                    items = displayedAlbums,
+                                                    key = { "${it.id}_${it.title}" },
+                                                    contentType = { "album_grid_card" }
+                                                ) { album ->
+                                                    EditorialArtworkCard(
+                                                        song = repSongByAlbum[album.title],
+                                                        title = album.title,
+                                                        subtitle = "${album.artist} • ${album.songCount} tracks",
+                                                        colors = colors,
+                                                        artworkSize = 152.dp,
+                                                        cornerRadius = 24.dp,
+                                                        showPlayBadge = true,
+                                                        onClick = {
+                                                            val albumSongs = allLibrarySongs.filter { it.album == album.title }
+                                                            activeDetailCollection = LibraryDetailCollection(
+                                                                title = album.title,
+                                                                subtitle = album.artist,
+                                                                songs = albumSongs
+                                                            )
+                                                        }
+                                                    )
                                                 }
-                                                EditorialAlbumRow(
-                                                    album = album,
-                                                    repSong = repSong,
-                                                    colors = colors,
-                                                    onClick = {
-                                                        val albumSongs = allLibrarySongs.filter { it.album == album.title }
-                                                        activeDetailCollection = LibraryDetailCollection(
-                                                            title = album.title,
-                                                            subtitle = album.artist,
-                                                            songs = albumSongs
-                                                        )
-                                                    }
-                                                )
+                                            }
+                                        } else {
+                                            LazyColumn(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 152.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                items(
+                                                    items = displayedAlbums,
+                                                    key = { "${it.id}_${it.title}" },
+                                                    contentType = { "album_list_row" }
+                                                ) { album ->
+                                                    EditorialAlbumRow(
+                                                        album = album,
+                                                        repSong = repSongByAlbum[album.title],
+                                                        colors = colors,
+                                                        onClick = {
+                                                            val albumSongs = allLibrarySongs.filter { it.album == album.title }
+                                                            activeDetailCollection = LibraryDetailCollection(
+                                                                title = album.title,
+                                                                subtitle = album.artist,
+                                                                songs = albumSongs
+                                                            )
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1326,18 +1362,26 @@ fun LibraryScreen(
                                     if (displayedArtists.isEmpty()) {
                                         LibraryEmptyState("No local artists match your filter", colors)
                                     } else {
+                                        val repSongByArtist = remember(allLibrarySongs) {
+                                            buildMap<String, Song>(allLibrarySongs.size.coerceAtMost(256)) {
+                                                for (song in allLibrarySongs) {
+                                                    if (!containsKey(song.artist)) put(song.artist, song)
+                                                }
+                                            }
+                                        }
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
                                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 152.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            items(displayedArtists, key = { it.name }) { artist ->
-                                                val repSong = remember(artist, allLibrarySongs) {
-                                                    allLibrarySongs.firstOrNull { it.artist == artist.name }
-                                                }
+                                            items(
+                                                items = displayedArtists,
+                                                key = { it.name },
+                                                contentType = { "artist_list_row" }
+                                            ) { artist ->
                                                 EditorialArtistRow(
                                                     artist = artist,
-                                                    repSong = repSong,
+                                                    repSong = repSongByArtist[artist.name],
                                                     colors = colors,
                                                     onClick = {
                                                         val artistSongs = allLibrarySongs.filter { it.artist == artist.name }
@@ -1364,7 +1408,11 @@ fun LibraryScreen(
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier.fillMaxSize()
                                         ) {
-                                            items(genres, key = { it.name }) { genre ->
+                                            items(
+                                                items = genres,
+                                                key = { it.name },
+                                                contentType = { "genre_grid_card" }
+                                            ) { genre ->
                                                 EditorialGenreCard(
                                                     genre = genre,
                                                     colors = colors,
@@ -1530,7 +1578,11 @@ fun LibraryScreen(
                                                     }
                                                 }
 
-                                                items(displayedFolders, key = { it.path }) { folder ->
+                                                items(
+                                                    items = displayedFolders,
+                                                    key = { it.path },
+                                                    contentType = { "folder_list_row" }
+                                                ) { folder ->
                                                     EditorialFolderRow(
                                                         folder = folder,
                                                         colors = colors,
@@ -1766,6 +1818,7 @@ fun LibraryScreen(
             }
         )
     }
+
 
     // --- Single song local playlist picker ---
     singleSongForPlaylist?.let { s ->
@@ -2417,7 +2470,11 @@ private fun SongsCollectionContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(songs, key = { it.id }) { song ->
+                items(
+                    items = songs,
+                    key = { it.id },
+                    contentType = { "song_grid_card" }
+                ) { song ->
                     val selected = song.id in selectedIds
                     EditorialArtworkCard(
                         song = song,
@@ -2434,16 +2491,21 @@ private fun SongsCollectionContent(
                 }
             }
         } else {
+            val songRowShape = remember { RoundedCornerShape(18.dp) }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 152.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(songs, key = { it.id }) { song ->
+                items(
+                    items = songs,
+                    key = { it.id },
+                    contentType = { "song_list_row" }
+                ) { song ->
                     val isCurrent = currentSongId == song.id
                     val selected = song.id in selectedIds
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = songRowShape,
                         color = when {
                             selected -> colors.accentPill.copy(alpha = 0.52f)
                             isCurrent -> colors.accentPill.copy(alpha = 0.36f)
@@ -2454,9 +2516,9 @@ private fun SongsCollectionContent(
                             .border(
                                 0.75.dp,
                                 if (isCurrent || selected) colors.accentStrong.copy(alpha = 0.45f) else colors.cardBorder,
-                                RoundedCornerShape(18.dp)
+                                songRowShape
                             )
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(songRowShape)
                             .combinedClickable(
                                 onClick = { onSongClick(song) },
                                 onLongClick = { onSongLongClick(song) }
@@ -2828,7 +2890,11 @@ private fun BatchAddToPlaylistDialog(
                 )
             } else {
                 LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                    items(playlists, key = { it.id }) { p ->
+                    items(
+                        items = playlists,
+                        key = { it.id },
+                        contentType = { "playlist_picker_row" }
+                    ) { p ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

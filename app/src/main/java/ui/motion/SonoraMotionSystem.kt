@@ -891,17 +891,29 @@ fun Modifier.horizontalSwipeNavigation(
     enabled: Boolean,
     motion: EffectiveMotionState,
     onSwipeLeft: () -> Unit,
-    onSwipeRight: () -> Unit
+    onSwipeRight: () -> Unit,
+    onDragProgress: ((Float) -> Unit)? = null,
+    onDragOrigin: ((originX: Float, originY: Float) -> Unit)? = null,
+    onDragEnd: ((committed: Boolean, direction: Int, velocityPxPerSec: Float) -> Unit)? = null
 ): Modifier {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val thresholdPx = remember(density, motion.swipeThresholdDp) {
-        with(density) { motion.swipeThresholdDp.dp.toPx() }
+    val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
+    val effectiveThresholdDp = remember(motion.swipeThresholdDp, responsiveMetrics.swipeThresholdDp) {
+        motion.swipeThresholdDp.toFloat().coerceIn(
+            minimumValue = (responsiveMetrics.swipeThresholdDp * 0.72f).coerceAtLeast(40f),
+            maximumValue = (responsiveMetrics.swipeThresholdDp * 1.35f).coerceAtLeast(56f)
+        )
+    }
+    val thresholdPx = remember(density, effectiveThresholdDp) {
+        with(density) { effectiveThresholdDp.dp.toPx() }
     }
     val velocityThresholdPx = remember(density, motion.velocityThresholdDpPerSec) {
         with(density) { motion.velocityThresholdDpPerSec.dp.toPx() }
     }
-    val edgeExclusionPx = remember(density) { with(density) { 24.dp.toPx() } }
+    val edgeExclusionPx = remember(density, responsiveMetrics.edgeGestureExclusionDp) {
+        with(density) { responsiveMetrics.edgeGestureExclusionDp.dp.toPx() }
+    }
 
     val latestEnabled by rememberUpdatedState(enabled && motion.swipeNavigationEnabled)
     val latestMotion by rememberUpdatedState(motion)
@@ -911,6 +923,9 @@ fun Modifier.horizontalSwipeNavigation(
     val latestHapticEnabled by rememberUpdatedState(motion.hapticEnabled)
     val latestOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val latestOnSwipeRight by rememberUpdatedState(onSwipeRight)
+    val latestOnDragProgress by rememberUpdatedState(onDragProgress)
+    val latestOnDragOrigin by rememberUpdatedState(onDragOrigin)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
 
     return this.pointerInput(Unit) {
         val touchSlop = viewConfiguration.touchSlop
@@ -921,7 +936,7 @@ fun Modifier.horizontalSwipeNavigation(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (!latestEnabled) return@awaitEachGesture
-            val width = size.width.toFloat()
+            val width = size.width.toFloat().coerceAtLeast(1f)
             val edgePx = latestEdgeExclusionPx
             if (down.position.x < edgePx || down.position.x > (width - edgePx)) {
                 return@awaitEachGesture
@@ -929,58 +944,80 @@ fun Modifier.horizontalSwipeNavigation(
 
             var totalDx = 0f
             var totalDy = 0f
+            var lockOriginDx = 0f
             var lockedHorizontal = false
             var cancelled = false
             var lastEventUptimeMs = down.uptimeMillis
             velocityTracker.resetTracking()
             velocityTracker.addPosition(down.uptimeMillis, androidx.compose.ui.geometry.Offset.Zero)
 
-            while (true) {
-                val event = awaitPointerEvent()
-                val pressedCount = event.changes.count { it.pressed }
-                if (pressedCount >= 2) {
-                    cancelled = true
-                    break
-                }
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                lastEventUptimeMs = change.uptimeMillis
-                if (!change.pressed) break
-                if (change.isConsumed) {
-                    cancelled = true
-                    break
-                }
-                val delta = change.positionChange()
-                totalDx += delta.x
-                totalDy += delta.y
-
-                if (!lockedHorizontal) {
-                    val absX = abs(totalDx)
-                    val absY = abs(totalDy)
-                    if (absY > verticalYieldSlop && absY >= absX) {
-                        // Vertical scroll wins immediately with zero touch-start delay
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (!latestEnabled) {
                         cancelled = true
                         break
                     }
-                    if (absX > touchSlop && absX > absY * 1.40f) {
-                        lockedHorizontal = true
+                    val pressedCount = event.changes.count { it.pressed }
+                    if (pressedCount >= 2) {
+                        cancelled = true
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    lastEventUptimeMs = change.uptimeMillis
+                    if (!change.pressed) break
+                    if (change.isConsumed && !lockedHorizontal) {
+                        cancelled = true
+                        break
+                    }
+                    val delta = change.positionChange()
+                    totalDx += delta.x
+                    totalDy += delta.y
+
+                    if (!lockedHorizontal) {
+                        val absX = abs(totalDx)
+                        val absY = abs(totalDy)
+                        if (absY > verticalYieldSlop && absY >= absX) {
+                            // Vertical scroll wins immediately with zero touch-start delay
+                            cancelled = true
+                            break
+                        }
+                        if (absX > touchSlop && absX > absY * 1.40f) {
+                            lockedHorizontal = true
+                            // Subtract only touchSlop so slow drags have zero jump AND fast single-frame flicks keep full distance
+                            lockOriginDx = totalDx.coerceIn(-touchSlop, touchSlop)
+                        }
+                    }
+
+                    if (lockedHorizontal) {
+                        change.consume()
+                        val adjustedDx = totalDx - lockOriginDx
+                        val progress = (-adjustedDx / (width * 0.85f)).coerceIn(-1f, 1f)
+                        val heightSafe = size.height.toFloat().coerceAtLeast(1f)
+                        latestOnDragOrigin?.invoke(
+                            (change.position.x / width).coerceIn(0f, 1f),
+                            (change.position.y / heightSafe).coerceIn(0f, 1f)
+                        )
+                        latestOnDragProgress?.invoke(progress)
+                        velocityTracker.addPosition(
+                            change.uptimeMillis,
+                            androidx.compose.ui.geometry.Offset(totalDx, totalDy)
+                        )
                     }
                 }
-
-                if (lockedHorizontal) {
-                    change.consume()
-                    velocityTracker.addPosition(
-                        change.uptimeMillis,
-                        androidx.compose.ui.geometry.Offset(totalDx, totalDy)
-                    )
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                latestOnDragProgress?.invoke(0f)
+                latestOnDragEnd?.invoke(false, 0, 0f)
+                throw e
             }
 
             if (!cancelled && lockedHorizontal && latestEnabled) {
                 val velocityX = velocityTracker.calculateVelocity().x
                 val curThresholdPx = latestThresholdPx
                 val curVelocityThresholdPx = latestVelocityThresholdPx
+                val adjustedDx = totalDx - lockOriginDx
                 val triggered = latestMotion.shouldTriggerSwipe(
-                    dragPx = totalDx,
+                    dragPx = adjustedDx,
                     velocityPxPerSec = velocityX,
                     thresholdPx = curThresholdPx,
                     velocityPxThreshold = curVelocityThresholdPx
@@ -989,11 +1026,19 @@ fun Modifier.horizontalSwipeNavigation(
                     (lastEventUptimeMs - lastTriggerUptimeMs) >= 160L
                 if (triggered && cooldownElapsed) {
                     lastTriggerUptimeMs = lastEventUptimeMs
-                    val goingLeft = if (abs(totalDx) > curThresholdPx * 0.45f) totalDx < 0f else velocityX < 0f
+                    val goingLeft = if (abs(adjustedDx) > curThresholdPx * 0.45f) adjustedDx < 0f else velocityX < 0f
+                    latestOnDragEnd?.invoke(true, if (goingLeft) 1 else -1, -velocityX)
                     if (latestHapticEnabled) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     if (goingLeft) latestOnSwipeLeft() else latestOnSwipeRight()
+                } else {
+                    latestOnDragEnd?.invoke(false, 0, -velocityX)
+                }
+            } else {
+                latestOnDragEnd?.invoke(false, 0, 0f)
+                if (lockedHorizontal) {
+                    latestOnDragProgress?.invoke(0f)
                 }
             }
         }

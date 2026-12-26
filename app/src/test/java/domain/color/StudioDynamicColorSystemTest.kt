@@ -15,15 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.core.graphics.ColorUtils
-import com.example.equalizer.AdaptiveEqualizerSettings
-import com.example.equalizer.autoeq.AutoEqCatalog
-import com.example.equalizer.autoeq.AutoEqState
-import com.example.model.Cinematic8DConfig
 import com.example.model.Song
-import com.example.model.Spatial360Config
-import com.example.model.SpatialAudioConfig
-import com.example.model.SpatialTelemetry
-import com.example.ui.equalizer.EqualizerConsoleScaffold
 import data.cache.AlbumColorCache
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -38,7 +30,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import ui.audiostudio.SpatialAudioConsoleScaffold
 import ui.theme.LocalStudioDynamicColors
 import ui.theme.ProvideStudioDynamicColors
 
@@ -219,7 +210,7 @@ class StudioDynamicColorSystemTest {
     }
 
     @Test
-    fun equalizerAndAudioStudioShareExactPaletteAcrossTrackChangesWithoutAffectingDsp() {
+    fun provideStudioDynamicColorsUpdatesAcrossTrackChangesAndFallsBackCleanly() {
         val redBmp = createArtworkBitmap(0xFFE53935.toInt(), 0xFFFF9800.toInt())
         val cyanBmp = createArtworkBitmap(0xFF0284C7.toInt(), 0xFF14B8A6.toInt())
         val redPalette = runBlocking { StudioDynamicColorRepository.extractFromBitmap(redBmp, "track_red") }
@@ -227,165 +218,36 @@ class StudioDynamicColorSystemTest {
         val defaultPalette = StudioDynamicColorPalette.default()
 
         var activePalette by mutableStateOf(redPalette)
-        val initialBands = floatArrayOf(3f, 2f, 1f, 0f, -1f, 0f, 1.5f, 2.5f, 3f, 1f)
-        var eqSettings by mutableStateOf(
-            AdaptiveEqualizerSettings(
-                isEnabled = true,
-                customBands = initialBands.copyOf(),
-                bassDb = 4.5f,
-                trebleDb = 2.0f,
-                compressorEnabled = true
-            )
-        )
-        var c8dConfig by mutableStateOf(Cinematic8DConfig(enabled = true, rotationSpeed = 0.65f))
-        var s360Config by mutableStateOf(Spatial360Config(enabled = false, spatialIntensity = 0.8f))
-
-        var eqObservedPalette: StudioDynamicColorPalette? = null
-        var studioObservedPalette: StudioDynamicColorPalette? = null
+        var firstObservedPalette: StudioDynamicColorPalette? = null
+        var secondObservedPalette: StudioDynamicColorPalette? = null
 
         composeRule.setContent {
             ProvideStudioDynamicColors(palette = activePalette, animationDurationMs = 150) {
                 Column {
-                    eqObservedPalette = LocalStudioDynamicColors.current
-                    EqualizerConsoleScaffold(
-                        settings = eqSettings,
-                        responseCurve = FloatArray(64),
-                        autoEqResponseCurve = FloatArray(64),
-                        autoEqState = AutoEqState(),
-                        autoEqCatalog = AutoEqCatalog(
-                            schemaVersion = 1,
-                            repositoryUrl = "",
-                            commitSha = "test1234",
-                            commitDate = "2026-01-01",
-                            licenseNotice = "",
-                            profiles = emptyList()
-                        ),
-                        autoHeadroomDb = 0f,
-                        dynamicOffsets = FloatArray(10),
-                        compressorGrDb = 0f,
-                        limiterGrDb = 0f,
-                        customPresets = emptyList(),
-                        playbackSpeed = 1f,
-                        connectedDevice = "Headphones",
-                        globalBypass = false,
-                        onBack = {},
-                        onMasterEnabledChange = { eqSettings = eqSettings.copy(isEnabled = it) },
-                        onModeChange = {},
-                        onBandChange = { idx, gain ->
-                            val next = eqSettings.customBands.copyOf()
-                            next[idx] = gain
-                            eqSettings = eqSettings.copy(customBands = next)
-                        },
-                        onPreampChange = {},
-                        onBassChange = { eqSettings = eqSettings.copy(bassDb = it) },
-                        onTrebleChange = { eqSettings = eqSettings.copy(trebleDb = it) },
-                        onDynamicPadChange = { _, _ -> },
-                        onMacroProfileChange = {},
-                        onSelectPreset = {},
-                        onSelectCustom = {},
-                        onSaveCustomPreset = {},
-                        onApplyCustomPreset = {},
-                        onDeleteCustomPreset = {},
-                        onResetFlat = {},
-                        onResetAllEffects = {},
-                        onPlaybackSpeedChange = {},
-                        onAutoEqEnabledChange = {},
-                        onSelectAutoEqProfile = {},
-                        onSelectAutoEqTarget = {},
-                        onResetAutoEq = {},
-                        onSearchAutoEqProfiles = { _, _ -> emptyList() },
-                        onCompressorEnabledChange = {},
-                        onCompressorAttackChange = {},
-                        onCompressorReleaseChange = {},
-                        onCompressorRatioChange = {},
-                        onCompressorSidechainFreqChange = {},
-                        onCompressorThresholdChange = {},
-                        onCompressorGainChange = {},
-                        onResetCompressor = {},
-                        onBalanceChange = {},
-                        onOutputVolumeChange = {},
-                        onResetBalanceAndVolume = {},
-                        onFilterEnabledChange = {},
-                        onFilterTypeChange = {},
-                        onFilterCutoffChange = {},
-                        onFilterQChange = {},
-                        onFilterDampingChange = {},
-                        onResetFilter = {},
-                        onReverbEnabledChange = {},
-                        onReverbRoomSizeChange = {},
-                        onReverbPreDelayMsChange = {},
-                        onReverbPreDelayMixChange = {},
-                        onReverbMixChange = {},
-                        onReverbDampingChange = {},
-                        onStereoExpansionChange = {},
-                        onResetReverbSpatial = {},
-                        onEffectFadeMsChange = {},
-                        onLimiterEnabledChange = {},
-                        onLimiterThresholdChange = {},
-                        onLimiterAttackChange = {},
-                        onLimiterReleaseChange = {},
-                        onResetLimiter = {}
-                    )
-
-                    studioObservedPalette = LocalStudioDynamicColors.current
-                    SpatialAudioConsoleScaffold(
-                        globalBypass = false,
-                        cinematic8dConfig = c8dConfig,
-                        spatial360Config = s360Config,
-                        spatialTelemetry = SpatialTelemetry(),
-                        legacySpatialConfig = SpatialAudioConfig(),
-                        bassBoost = 350,
-                        reverbPreset = 0,
-                        connectedDevice = "Headphones",
-                        isTws = true,
-                        dspDiagnostic = null,
-                        onToggleGlobalBypass = {},
-                        onUpdateCinematic8d = { c8dConfig = it },
-                        onToggleCinematic8dPause = {},
-                        onResetCinematic8d = {},
-                        onUpdateSpatial360 = { s360Config = it },
-                        onResetSpatial360 = {},
-                        onUpdateLegacyBalance = {},
-                        onResetDualEarbudBalance = {},
-                        onSetBassBoost = {},
-                        onSetReverbPreset = {},
-                        onOpenEqualizer = {},
-                        onBack = {}
-                    )
+                    firstObservedPalette = LocalStudioDynamicColors.current
+                    secondObservedPalette = LocalStudioDynamicColors.current
                 }
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("eq_console_root").assertIsDisplayed()
-        assertEquals(eqObservedPalette, studioObservedPalette)
-        assertEquals("track_red", eqObservedPalette?.artworkKey)
-        assertEquals(redPalette.primaryAccent, eqObservedPalette?.primaryAccent)
+        assertEquals(firstObservedPalette, secondObservedPalette)
+        assertEquals("track_red", firstObservedPalette?.artworkKey)
+        assertEquals(redPalette.primaryAccent, firstObservedPalette?.primaryAccent)
 
-        // Track changes to Cyan artwork -> both screens smoothly transition to exact same palette
         activePalette = cyanPalette
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        assertEquals(eqObservedPalette, studioObservedPalette)
-        assertEquals("track_cyan", eqObservedPalette?.artworkKey)
-        assertEquals(cyanPalette.primaryAccent, eqObservedPalette?.primaryAccent)
+        assertEquals(firstObservedPalette, secondObservedPalette)
+        assertEquals("track_cyan", firstObservedPalette?.artworkKey)
+        assertEquals(cyanPalette.primaryAccent, firstObservedPalette?.primaryAccent)
 
-        // Track changes to missing artwork -> both screens gracefully revert to MAYUR default palette
         activePalette = defaultPalette
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        assertEquals(eqObservedPalette, studioObservedPalette)
-        assertTrue(eqObservedPalette?.isFallback == true)
-        assertEquals(StudioDynamicColorPalette.DefaultPrimary, eqObservedPalette?.primaryAccent)
-
-        // Verify ZERO audio/DSP parameter side effects across all palette changes
-        assertTrue(eqSettings.customBands.contentEquals(initialBands))
-        assertEquals(4.5f, eqSettings.bassDb, 0.001f)
-        assertEquals(2.0f, eqSettings.trebleDb, 0.001f)
-        assertTrue(eqSettings.compressorEnabled)
-        assertTrue(c8dConfig.enabled)
-        assertEquals(0.65f, c8dConfig.rotationSpeed, 0.001f)
-        assertEquals(0.8f, s360Config.spatialIntensity, 0.001f)
+        assertEquals(firstObservedPalette, secondObservedPalette)
+        assertTrue(firstObservedPalette?.isFallback == true)
+        assertEquals(StudioDynamicColorPalette.DefaultPrimary, firstObservedPalette?.primaryAccent)
 
         redBmp.recycle()
         cyanBmp.recycle()

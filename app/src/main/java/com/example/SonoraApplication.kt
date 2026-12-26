@@ -21,6 +21,7 @@ class SonoraApplication : Application(), ImageLoaderFactory {
         const val PLAYBACK_CHANNEL_ID = "sonora_playback_channel"
         const val DOWNLOADS_CHANNEL_ID = "sonora_downloads_channel"
         const val CHANNEL_UPLOADS_CHANNEL_ID = "sonora_channel_uploads"
+        const val SLEEP_TIMER_CHANNEL_ID = "mayur_sleep_timer_channel"
         lateinit var instance: SonoraApplication
             private set
 
@@ -145,9 +146,20 @@ class SonoraApplication : Application(), ImageLoaderFactory {
                     description = "Alerts when channels you follow in ${domain.branding.AppBranding.APP_NAME} publish new videos"
                     setShowBadge(true)
                 }
+                val sleepTimerChannel = NotificationChannel(
+                    SLEEP_TIMER_CHANNEL_ID,
+                    "${domain.branding.AppBranding.APP_NAME} Sleep Timer",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Sleep timer reminders and playback stop notices"
+                    setShowBadge(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                }
                 notificationManager.createNotificationChannel(playbackChannel)
                 notificationManager.createNotificationChannel(downloadsChannel)
                 notificationManager.createNotificationChannel(channelUploadsChannel)
+                notificationManager.createNotificationChannel(sleepTimerChannel)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed creating notification channels", t)
             }

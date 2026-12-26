@@ -156,8 +156,6 @@ fun PlayerStyleRenderer(
             onArtworkLongPress = callbacks.onArtworkLongPress,
             seekbarStyle = state.seekbarStyle,
             onToggleFavorite = callbacks.onToggleFavorite,
-            onOpenAudioEffects = callbacks.onOpenAudioEffects,
-            onOpenEqualizer = callbacks.onOpenEqualizer,
             onOpenOutputDevice = callbacks.onOpenOutputDevice,
             onToggleFocusMode = callbacks.onToggleFocusMode,
             isVisualizerActive = state.isVisualizerActive,

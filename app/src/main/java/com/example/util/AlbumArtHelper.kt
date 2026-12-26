@@ -324,7 +324,8 @@ object AlbumArtHelper {
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    Log.w(TAG, "Failed loading online artwork ($url) for ${song.title}: ${t.message}")
+                    val safeUrl = util.SecureUrlValidator.redactSensitiveForLogs(url)
+                    Log.w(TAG, "Failed loading online artwork ($safeUrl) for ${song.title}: ${t.message}")
                     null
                 }
                 if (loadedRemote != null) break

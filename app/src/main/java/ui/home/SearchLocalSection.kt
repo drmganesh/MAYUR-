@@ -36,8 +36,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,7 +93,7 @@ fun LazyListScope.localSearchLazyContent(
     onSwitchToOnlineSearch: (() -> Unit)? = null
 ) {
     if (showCombinedHeader) {
-        item(key = "combined_local_section_header") {
+        item(key = "combined_local_section_header", contentType = "section_header") {
             Text(
                 text = "Offline Library",
                 fontFamily = OutfitFontFamily,
@@ -108,7 +108,7 @@ fun LazyListScope.localSearchLazyContent(
     }
 
     if (!showCombinedHeader && query.isBlank() && recentSearches.isNotEmpty()) {
-        item(key = "recent_searches_block") {
+        item(key = "recent_searches_block", contentType = "recent_searches_carousel") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -186,7 +186,7 @@ fun LazyListScope.localSearchLazyContent(
     }
 
     if (!showCombinedHeader && query.isBlank() && smartSuggestions.isNotEmpty()) {
-        item(key = "smart_suggestions") {
+        item(key = "smart_suggestions", contentType = "smart_suggestions_carousel") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
@@ -240,7 +240,7 @@ fun LazyListScope.localSearchLazyContent(
     }
 
     if (!showCombinedHeader && query.isBlank() && genres.isNotEmpty()) {
-        item(key = "browse_genres") {
+        item(key = "browse_genres", contentType = "browse_genres_carousel") {
             Text(
                 text = "Browse Genres",
                 fontFamily = OutfitFontFamily,
@@ -293,7 +293,7 @@ fun LazyListScope.localSearchLazyContent(
 
     // Matched Artists
     if ((selectedFilter == 0 || selectedFilter == 3) && matchedArtists.isNotEmpty()) {
-        item(key = "artists_header") {
+        item(key = "artists_header", contentType = "section_header") {
             Text(
                 text = "Artists",
                 fontFamily = OutfitFontFamily,
@@ -303,8 +303,11 @@ fun LazyListScope.localSearchLazyContent(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
             )
         }
-        items(matchedArtists, key = { "sr_art_${it.name}" }) { artist ->
-            val artistSongs = allSongs.filter { it.artist == artist.name }
+        items(
+            items = matchedArtists,
+            key = { "sr_art_${it.name}" },
+            contentType = { "search_artist_row" }
+        ) { artist ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,6 +315,7 @@ fun LazyListScope.localSearchLazyContent(
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.surface)
                     .clickable {
+                        val artistSongs = allSongs.filter { it.artist == artist.name }
                         onOpenModal(
                             SearchCollectionModal(
                                 title = artist.name,
@@ -353,7 +357,12 @@ fun LazyListScope.localSearchLazyContent(
 
     // Matched Albums
     if ((selectedFilter == 0 || selectedFilter == 2) && matchedAlbums.isNotEmpty()) {
-        item(key = "albums_header") {
+        val repSongByAlbum = buildMap<String, Song>(matchedAlbums.size) {
+            for (song in allSongs) {
+                if (!containsKey(song.album)) put(song.album, song)
+            }
+        }
+        item(key = "albums_header", contentType = "section_header") {
             Text(
                 text = "Albums",
                 fontFamily = OutfitFontFamily,
@@ -363,8 +372,11 @@ fun LazyListScope.localSearchLazyContent(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
             )
         }
-        items(matchedAlbums, key = { "sr_alb_${it.id}_${it.title}" }) { album ->
-            val albumSongs = allSongs.filter { it.album == album.title }
+        items(
+            items = matchedAlbums,
+            key = { "sr_alb_${it.id}_${it.title}" },
+            contentType = { "search_album_row" }
+        ) { album ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -372,6 +384,7 @@ fun LazyListScope.localSearchLazyContent(
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.surface)
                     .clickable {
+                        val albumSongs = allSongs.filter { it.album == album.title }
                         onOpenModal(
                             SearchCollectionModal(
                                 title = album.title,
@@ -384,7 +397,7 @@ fun LazyListScope.localSearchLazyContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CircularArtwork(
-                    song = albumSongs.firstOrNull(),
+                    song = repSongByAlbum[album.title],
                     fallbackLabel = album.title,
                     accentColor = colors.accentPill,
                     shadowElevation = 3.dp,
@@ -417,7 +430,7 @@ fun LazyListScope.localSearchLazyContent(
 
     // Matched Playlists
     if ((selectedFilter == 0 || selectedFilter == 4) && matchedPlaylists.isNotEmpty()) {
-        item(key = "playlists_header") {
+        item(key = "playlists_header", contentType = "section_header") {
             Text(
                 text = "Playlists",
                 fontFamily = OutfitFontFamily,
@@ -427,8 +440,12 @@ fun LazyListScope.localSearchLazyContent(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
             )
         }
-        items(matchedPlaylists, key = { "sr_pl_${it.id}" }) { playlist ->
-            val playlistSongs by viewModel.getSongsForPlaylistFlow(playlist.id).collectAsState(initial = emptyList())
+        items(
+            items = matchedPlaylists,
+            key = { "sr_pl_${it.id}" },
+            contentType = { "search_playlist_row" }
+        ) { playlist ->
+            val playlistSongs by viewModel.getSongsForPlaylistFlow(playlist.id).collectAsStateWithLifecycle(initialValue = emptyList())
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -478,7 +495,7 @@ fun LazyListScope.localSearchLazyContent(
 
     // Matched Folders
     if ((selectedFilter == 0 || selectedFilter == 5) && matchedFolders.isNotEmpty()) {
-        item(key = "folders_header") {
+        item(key = "folders_header", contentType = "section_header") {
             Text(
                 text = "Folders",
                 fontFamily = OutfitFontFamily,
@@ -488,8 +505,11 @@ fun LazyListScope.localSearchLazyContent(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
             )
         }
-        items(matchedFolders, key = { "sr_fld_${it.path}" }) { folder ->
-            val folderSongs = allSongs.filter { (File(it.dataPath).parent ?: "/storage") == folder.path }
+        items(
+            items = matchedFolders,
+            key = { "sr_fld_${it.path}" },
+            contentType = { "search_folder_row" }
+        ) { folder ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -498,6 +518,7 @@ fun LazyListScope.localSearchLazyContent(
                     .background(colors.surface)
                     .clickable {
                         if (query.isNotBlank()) viewModel.addRecentSearch(query)
+                        val folderSongs = allSongs.filter { (File(it.dataPath).parent ?: "/storage") == folder.path }
                         onOpenModal(
                             SearchCollectionModal(
                                 title = folder.name,
@@ -543,7 +564,7 @@ fun LazyListScope.localSearchLazyContent(
 
     // Matched Songs
     if ((selectedFilter == 0 || selectedFilter == 1) && matchedSongs.isNotEmpty()) {
-        item(key = "songs_header") {
+        item(key = "songs_header", contentType = "section_header") {
             Text(
                 text = if (query.isBlank()) "Quick Library Picks" else "Songs (${matchedSongs.size})",
                 fontFamily = OutfitFontFamily,
@@ -554,7 +575,11 @@ fun LazyListScope.localSearchLazyContent(
             )
         }
 
-        items(matchedSongs, key = { "sr_song_${it.id}" }) { song ->
+        items(
+            items = matchedSongs,
+            key = { "sr_song_${it.id}" },
+            contentType = { "search_song_row" }
+        ) { song ->
             val isCurrent = currentSong?.id == song.id
             Row(
                 modifier = Modifier
@@ -624,7 +649,7 @@ fun LazyListScope.localSearchLazyContent(
         matchedPlaylists.isEmpty() &&
         matchedFolders.isEmpty()
     ) {
-        item(key = "no_local_results") {
+        item(key = "no_local_results", contentType = "empty_state") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

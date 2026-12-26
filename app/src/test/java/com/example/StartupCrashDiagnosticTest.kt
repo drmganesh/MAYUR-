@@ -130,8 +130,7 @@ class StartupCrashDiagnosticTest {
             action = SonoraMusicService.ACTION_PAUSE
         }
         service.onStartCommand(pauseIntent, 0, 1)
-        assertNotNull(service.audioEngine.adaptiveEqualizer)
-        assertNotNull(service.audioEngine.dspProcessor)
+        assertNotNull(service.audioEngine)
 
         controller.unbind().destroy()
     }

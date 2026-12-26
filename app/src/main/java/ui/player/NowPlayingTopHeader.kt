@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.SpatialAudio
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.compositionLocalOf
@@ -89,7 +88,7 @@ val LocalNowPlayingSongRadioAction = compositionLocalOf<NowPlayingSongRadioActio
  * Unified SONORA AESTHETIC UI Header for Now Playing:
  * - 48dp accessible Collapse, Queue, and Overflow Menu touch targets.
  * - SONORA branding + audio format badge pill.
- * - Overflow menu exposing Download, Equalizer, Audio Studio (8D & FX), Output Device, Focus Mode, Style Wheel, Visualizer, Lyrics, and Sleep Timer.
+ * - Overflow menu exposing Download, Output Device, Focus Mode, Style Wheel, Visualizer, Lyrics, and Sleep Timer.
  */
 @Composable
 fun NowPlayingTopHeader(
@@ -101,8 +100,6 @@ fun NowPlayingTopHeader(
     onOpenStyleWheel: () -> Unit,
     onToggleVisualizer: () -> Unit,
     isVisualizerActive: Boolean,
-    onOpenEqualizer: (() -> Unit)? = null,
-    onOpenAudioStudio: (() -> Unit)? = null,
     onOpenOutputDevice: (() -> Unit)? = null,
     onToggleFocusMode: (() -> Unit)? = null,
     onOpenCustomization: (() -> Unit)? = null,
@@ -372,27 +369,6 @@ fun NowPlayingTopHeader(
                         )
                     }
 
-                    if (onOpenEqualizer != null) {
-                        DropdownMenuItem(
-                            text = { Text("15-Band Equalizer", fontFamily = PlusJakartaFontFamily, color = colors.textPrimary, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, tint = colors.accentStrong, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                showMenu = false
-                                onOpenEqualizer()
-                            }
-                        )
-                    }
-
-                    if (onOpenAudioStudio != null) {
-                        DropdownMenuItem(
-                            text = { Text("Audio Studio (8D & FX)", fontFamily = PlusJakartaFontFamily, color = colors.textPrimary, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.SpatialAudio, contentDescription = null, tint = colors.accentStrong, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                showMenu = false
-                                onOpenAudioStudio()
-                            }
-                        )
-                    }
 
                     if (onOpenOutputDevice != null) {
                         DropdownMenuItem(

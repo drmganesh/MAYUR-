@@ -804,8 +804,6 @@ class SonoraLikedVideosSnowfallSeekTest {
                         onClose = {},
                         onArtworkLongPress = {},
                         onToggleFavorite = {},
-                        onOpenAudioEffects = {},
-                        onOpenEqualizer = {},
                         onOpenOutputDevice = {},
                         onToggleFocusMode = {},
                         onOpenCustomization = {},

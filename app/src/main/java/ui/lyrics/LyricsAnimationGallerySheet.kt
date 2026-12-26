@@ -367,7 +367,10 @@ fun LyricsAnimationSection(
                     onClick = { selectedCategory = null }
                 )
             }
-            items(LyricsAnimationCategory.entries) { category ->
+            items(
+                items = LyricsAnimationCategory.entries,
+                key = { it.name }
+            ) { category ->
                 FilterPillChip(
                     label = category.displayName,
                     selected = selectedCategory == category,

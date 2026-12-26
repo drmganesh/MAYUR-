@@ -189,7 +189,10 @@ internal fun LyricsAppearanceSheetContent(
                 contentPadding = PaddingValues(end = 8.dp),
                 modifier = Modifier.testTag("lyrics_appearance_tabs")
             ) {
-                items(tabs) { (id, label) ->
+                items(
+                    items = tabs,
+                    key = { it.first }
+                ) { (id, label) ->
                     FilterPillChip(
                         label = label,
                         selected = activeTab == id,
@@ -281,7 +284,10 @@ internal fun LyricsAppearanceSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(end = 8.dp)
                     ) {
-                        items(LyricsPreset.entries) { preset ->
+                        items(
+                            items = LyricsPreset.entries,
+                            key = { it.name }
+                        ) { preset ->
                             val selected = config.preset == preset
                             Surface(
                                 onClick = { onApplyPreset(preset) },
@@ -324,7 +330,10 @@ internal fun LyricsAppearanceSheetContent(
                     SectionLabel("FONT FAMILY", colors)
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(LyricsFontFamilyOption.entries) { option ->
+                items(
+                    items = LyricsFontFamilyOption.entries,
+                    key = { it.name }
+                ) { option ->
                     val selected = config.fontFamily == option
                     Surface(
                         onClick = { onUpdateConfig { it.copy(fontFamily = option) } },
@@ -490,7 +499,10 @@ internal fun LyricsAppearanceSheetContent(
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(LyricsHighlightSwatches) { argb ->
+                    items(
+                        items = LyricsHighlightSwatches,
+                        key = { it }
+                    ) { argb ->
                         val swatchColor = Color(argb)
                         val isSelected = !config.useDynamicHighlightColor && config.customHighlightColorArgb == argb
                         Box(

@@ -529,8 +529,6 @@ class AdaptiveTextAndLayoutTest {
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     AudioShortcutsRow(
-                        onOpenAudioEffects = {},
-                        onOpenEqualizer = {},
                         onOpenLyrics = {},
                         onOpenSleepTimer = {}
                     )
@@ -538,16 +536,14 @@ class AdaptiveTextAndLayoutTest {
             }
         }
 
-        val eq = composeRule.onNodeWithTag("shortcut_equalizer_button").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val fx = composeRule.onNodeWithTag("shortcut_audio_studio_button").assertIsDisplayed().getUnclippedBoundsInRoot()
         val lyrics = composeRule.onNodeWithTag("shortcut_lyrics_button").assertIsDisplayed().getUnclippedBoundsInRoot()
         val timer = composeRule.onNodeWithTag("shortcut_timer_button").assertIsDisplayed().getUnclippedBoundsInRoot()
 
-        composeRule.onNodeWithText("Equalizer", useUnmergedTree = true).assertSingleLineTextLayout("Equalizer")
-        composeRule.onNodeWithText("Studio FX", useUnmergedTree = true).assertSingleLineTextLayout("Studio FX")
-        assertTrue("Shortcut cards overlap horizontally", eq.right <= fx.left + 1.dp && fx.right <= lyrics.left + 1.dp && lyrics.right <= timer.left + 1.dp)
+        composeRule.onNodeWithText("Lyrics", useUnmergedTree = true).assertSingleLineTextLayout("Lyrics")
+        composeRule.onNodeWithText("Timer", useUnmergedTree = true).assertSingleLineTextLayout("Timer")
+        assertTrue("Shortcut cards overlap horizontally", lyrics.right <= timer.left + 1.dp)
         assertTrue("Timer card clipped past 320dp (right=${timer.right})", timer.right <= 321.dp)
-        assertTrue("Shortcut card height below 48dp minimum", eq.height >= 48.dp)
+        assertTrue("Shortcut card height below 48dp minimum", lyrics.height >= 48.dp)
     }
 
     @Test

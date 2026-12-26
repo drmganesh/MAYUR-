@@ -149,8 +149,6 @@ fun AmoledMinimalPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -343,8 +341,6 @@ fun PremiumGradientPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -511,8 +507,6 @@ fun LiquidGlassPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -661,8 +655,6 @@ fun NeumorphismPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -854,8 +846,6 @@ fun DynamicColorPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization

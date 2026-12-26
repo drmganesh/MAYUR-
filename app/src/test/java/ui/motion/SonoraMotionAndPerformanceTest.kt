@@ -324,8 +324,6 @@ class SonoraMotionAndPerformanceTest {
                 SettingsScreen(
                     viewModel = vm,
                     onOpenNowPlaying = {},
-                    onOpenEqualizer = {},
-                    onOpenAudioStudio = {},
                     onOpenFolderManagement = {},
                     onOpenDownloadManager = {},
                     onOpenOnlineMusic = {},

@@ -89,6 +89,7 @@ class SonoraNotificationManager(
         get() = isForegroundActive
     private var artworkLoadingJob: Job? = null
     private val prefs by lazy { com.example.data.SonoraPreferences(service) }
+    private val sleepTimerPrefs by lazy { com.example.sleeptimer.SleepTimerController.getInstance(service.applicationContext) }
 
     init {
         setupMediaSession()
@@ -401,7 +402,13 @@ class SonoraNotificationManager(
         val hifiSubtext = if (lockStyle == com.example.model.LockScreenStyle.MINIMAL_PRIVATE) {
             null
         } else {
-            buildHifiSubtext(song, deviceName)
+            val base = buildHifiSubtext(song, deviceName)
+            val sleepLabel = runCatching { sleepTimerPrefs.state.value.compactLabel() }.getOrNull()
+            if (sleepLabel != null) {
+                if (base.isBlank()) "Sleep $sleepLabel" else "$base • Sleep $sleepLabel"
+            } else {
+                base
+            }
         }
         val contentLine = if (lockStyle == com.example.model.LockScreenStyle.MINIMAL_PRIVATE) {
             song.artist

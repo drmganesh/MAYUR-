@@ -78,7 +78,7 @@ fun UserProfileAvatar(
                     else -> null
                 }
             }.onFailure { err ->
-                Log.w("UserProfileAvatar", "Invalid avatar URI ignored: $raw", err)
+                Log.w("UserProfileAvatar", "Invalid avatar URI ignored", err)
             }.getOrNull()
         }
     }
@@ -128,7 +128,7 @@ fun UserProfileAvatar(
                     .crossfade(!reduceAnimations)
                     .listener(
                         onError = { _, result ->
-                            Log.w("UserProfileAvatar", "Failed loading avatar URI: $validAvatarUri", result.throwable)
+                            Log.w("UserProfileAvatar", "Failed loading avatar image", result.throwable)
                         }
                     )
                     .build()

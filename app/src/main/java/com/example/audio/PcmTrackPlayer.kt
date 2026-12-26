@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -27,11 +28,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Single-pipeline real-time PCM decoder + AudioTrack renderer wired through [SonoraDspProcessor].
+ * Single-pipeline real-time PCM decoder + AudioTrack renderer for local music playback.
  *
- * Uses MediaExtractor + MediaCodec -> Stereo Float PCM -> SonoraDspProcessor -> AudioTrack (MODE_STREAM),
- * avoiding Android AudioFlinger offload/Virtualizer/PresetReverb HAL muting bugs while keeping
- * genuine real-time 8D orbit, 360° soundstage, 15-band EQ, reverb, and soft-limiting active.
+ * Uses MediaExtractor + MediaCodec -> Stereo Float PCM -> AudioTrack (MODE_STREAM),
+ * delivering low-overhead playback, seeking, speed/pitch control, and visualizer telemetry on API 26+.
  *
  * Only transitions to [isPrepared] = true once an initialized [AudioTrack] actually writes the
  * first decoded PCM frame, guaranteeing automatic seamless fallback on any codec/extractor/HAL issue
@@ -39,10 +39,9 @@ import kotlin.math.sqrt
  */
 class PcmTrackPlayer(
     private val context: Context,
-    private val dspProcessor: SonoraDspProcessor,
     private val onVisualizerFrame: (fftBins: FloatArray, waveformSamples: FloatArray) -> Unit,
-    private val onAzimuthChanged: (Float) -> Unit,
-    private val onAudioSessionChanged: (Int) -> Unit = {}
+    private val onAudioSessionChanged: (Int) -> Unit = {},
+    private val mayurAudioEngine: com.example.mayureq.dsp.MayurAudioEngine? = null
 ) {
     private val tag = "PcmTrackPlayer"
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -79,6 +78,9 @@ class PcmTrackPlayer(
 
     @Volatile
     private var customPlaybackParamsApplied: Boolean = false
+
+    @Volatile
+    private var volumeScale: Float = 1.0f
 
     private var workerThread: Thread? = null
 
@@ -226,6 +228,7 @@ class PcmTrackPlayer(
                     isPlaying = !isPausedState
                     val sid = track.audioSessionId
                     audioSessionId = sid
+                    mayurAudioEngine?.onTrackDiscontinuity()
                     mainHandler.post {
                         if (activeGeneration.get() == generation && !stopRequested.get()) {
                             onPrepared(sid, durMs)
@@ -237,8 +240,6 @@ class PcmTrackPlayer(
             if (isRawPcm || decoder == null) {
                 val track = createAndStartStereoTrack(initialSampleRate, generation)
                 audioTrack = track
-                dspProcessor.configureSampleRate(initialSampleRate)
-                dspProcessor.resetTransientState()
 
                 streamRawPcmLoop(
                     generation = generation,
@@ -367,7 +368,6 @@ class PcmTrackPlayer(
                 val targetMs = pendingSeekMs.get().coerceAtLeast(0L)
                 extractor.seekTo(targetMs * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                 flushAudioTrack(track)
-                dspProcessor.notifyStreamDiscontinuity()
                 currentPositionAtomicMs.set(targetMs)
             }
 
@@ -396,8 +396,9 @@ class PcmTrackPlayer(
                 if (stereoFloats.size < neededFloats) stereoFloats = FloatArray(neededFloats)
                 if (outShorts.size < neededFloats) outShorts = ShortArray(neededFloats)
 
+                mayurAudioEngine?.onStreamFormatChanged(sampleRate, channelCount.coerceIn(1, 2))
                 decodePcmBytesToStereoFloat(rawBuf, pcmEncoding, channelCount, frameCount, stereoFloats)
-                dspProcessor.processStereoBuffer(stereoFloats, frameCount)
+                mayurAudioEngine?.pipeline?.processStereoFloatInPlace(stereoFloats, frameCount, sampleRate)
                 stereoFloatToShorts(stereoFloats, outShorts, frameCount)
 
                 track = writeToTrackWithRecovery(
@@ -448,7 +449,7 @@ class PcmTrackPlayer(
                 } catch (_: Throwable) {
                 }
                 track?.let { flushAudioTrack(it) }
-                dspProcessor.notifyStreamDiscontinuity()
+                mayurAudioEngine?.onTrackDiscontinuity()
                 sawInputEos = false
                 sawOutputEos = false
                 currentPositionAtomicMs.set(targetMs)
@@ -508,8 +509,6 @@ class PcmTrackPlayer(
                                 val readyTrack = track ?: createAndStartStereoTrack(currentSampleRate, generation).also {
                                     track = it
                                     onTrackAllocated(it)
-                                    dspProcessor.configureSampleRate(currentSampleRate)
-                                    dspProcessor.resetTransientState()
                                 }
 
                                 val neededFloats = frameCount * 2
@@ -517,7 +516,7 @@ class PcmTrackPlayer(
                                 if (outShorts.size < neededFloats) outShorts = ShortArray(neededFloats)
 
                                 decodePcmBytesToStereoFloat(outBuf, currentEncoding, currentChannels, frameCount, stereoFloats)
-                                dspProcessor.processStereoBuffer(stereoFloats, frameCount)
+                                mayurAudioEngine?.pipeline?.processStereoFloatInPlace(stereoFloats, frameCount, currentSampleRate)
                                 stereoFloatToShorts(stereoFloats, outShorts, frameCount)
 
                                 val activeTrack = writeToTrackWithRecovery(
@@ -556,13 +555,13 @@ class PcmTrackPlayer(
                         val currentTrack = track
                         if (currentTrack != null && newSr != currentSampleRate) {
                             currentSampleRate = newSr
-                            dspProcessor.configureSampleRate(newSr)
                             val rebuilt = rebuildAudioTrack(currentTrack, newSr)
                             track = rebuilt
                             onTrackAllocated(rebuilt)
                         } else {
                             currentSampleRate = newSr
                         }
+                        mayurAudioEngine?.onStreamFormatChanged(currentSampleRate, currentChannels.coerceIn(1, 2))
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
                         // Deprecated on API 21+, safe to continue draining
@@ -595,11 +594,12 @@ class PcmTrackPlayer(
             !isPausedState &&
             !seekRequested.get()
         ) {
-            val remaining = sampleCount - written
+            val maxChunkSamples = 512 * 2 // 512 stereo frames (~10.7 ms @ 48 kHz) per blocking write
+            val toWrite = minOf(sampleCount - written, maxChunkSamples)
             val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                currentTrack.write(shorts, written, remaining, AudioTrack.WRITE_BLOCKING)
+                currentTrack.write(shorts, written, toWrite, AudioTrack.WRITE_BLOCKING)
             } else {
-                currentTrack.write(shorts, written, remaining)
+                currentTrack.write(shorts, written, toWrite)
             }
 
             if (result > 0) {
@@ -656,12 +656,26 @@ class PcmTrackPlayer(
         activeAudioTrack = newTrack
         audioSessionId = newTrack.audioSessionId
         customPlaybackParamsApplied = false
+        applyVolumeToTrack(newTrack, volumeScale)
         applyPlaybackParams(newTrack, playbackSpeed, playbackPitch)
         if (!isPausedState && activeGeneration.get() == generation && !stopRequested.get()) {
             newTrack.play()
         }
         mainHandler.post { onAudioSessionChanged(newTrack.audioSessionId) }
         return newTrack
+    }
+
+    private fun isBluetoothAudioConnected(): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+        return outputs.any { dev ->
+            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                        dev.type == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+        }
     }
 
     private fun createStereoAudioTrack(sampleRate: Int): AudioTrack {
@@ -673,7 +687,12 @@ class PcmTrackPlayer(
         if (minBuf <= 0) {
             throw IllegalStateException("AudioTrack rejected sampleRate=$sampleRate (minBuf=$minBuf)")
         }
-        val rawBuf = maxOf(minBuf * 3, 24576)
+        val isBluetoothOutput = isBluetoothAudioConnected()
+        val rawBuf = if (isBluetoothOutput) {
+            maxOf(minBuf * 3, 24576)
+        } else {
+            maxOf(minBuf * 2, 16384)
+        }
         // Align to stereo 16-bit frame boundary (4 bytes per frame)
         val bufferSize = ((rawBuf + 3) / 4) * 4
 
@@ -739,6 +758,7 @@ class PcmTrackPlayer(
         activeAudioTrack = newTrack
         audioSessionId = newTrack.audioSessionId
         customPlaybackParamsApplied = false
+        applyVolumeToTrack(newTrack, volumeScale)
         applyPlaybackParams(newTrack, playbackSpeed, playbackPitch)
         if (!isPausedState && !stopRequested.get()) {
             newTrack.play()
@@ -789,6 +809,20 @@ class PcmTrackPlayer(
         playbackSpeed = speed.coerceIn(0.5f, 2.0f)
         playbackPitch = pitch.coerceIn(0.5f, 2.0f)
         activeAudioTrack?.let { applyPlaybackParams(it, playbackSpeed, playbackPitch) }
+    }
+
+    fun setVolume(volume: Float) {
+        val safe = (if (volume.isFinite()) volume else 1.0f).coerceIn(0f, 1f)
+        volumeScale = safe
+        activeAudioTrack?.let { applyVolumeToTrack(it, safe) }
+    }
+
+    private fun applyVolumeToTrack(track: AudioTrack, volume: Float) {
+        try {
+            track.setVolume(volume.coerceIn(0f, 1f))
+        } catch (t: Throwable) {
+            Log.w(tag, "AudioTrack setVolume warning: ${t.message}")
+        }
     }
 
     private fun applyPlaybackParams(track: AudioTrack, speed: Float, pitch: Float) {
@@ -916,7 +950,7 @@ class PcmTrackPlayer(
         }
 
         onVisualizerFrame(bins, wave)
-        onAzimuthChanged(dspProcessor.currentAzimuthRad)
+        // Telemetry emitted cleanly without 360/8D azimuth updates
         return now
     }
 

@@ -74,11 +74,11 @@ class DownloadStorageHelper(private val context: Context) {
             context.contentResolver.takePersistableUriPermission(uri, flags)
             true
         } catch (t: SecurityException) {
-            Log.w(TAG, "Unable to persist SAF URI permission directly for $uri: ${t.message}")
+            Log.w(TAG, "Unable to persist SAF URI permission directly: ${t.message}")
             // Still verify whether DocumentFile is currently accessible (e.g. Robolectric test trees)
             isTreeUriAccessible(uri.toString(), requirePersistedRecord = false)
         } catch (t: Throwable) {
-            Log.e(TAG, "Unexpected failure persisting SAF permission for $uri", t)
+            Log.e(TAG, "Unexpected failure persisting SAF permission", t)
             false
         }
     }
@@ -226,10 +226,11 @@ class DownloadStorageHelper(private val context: Context) {
     }
 
     fun saveArtworkBytes(downloadedId: Long, bytes: ByteArray?): String? {
-        if (bytes == null || bytes.isEmpty()) return null
+        if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > util.SecureUrlValidator.MAX_IMAGE_BYTES) return null
         return runCatching {
             val artDir = File(context.filesDir, "downloaded_art").apply { if (!exists()) mkdirs() }
             val file = File(artDir, "art_${abs(downloadedId)}.jpg")
+            if (!isInsideDirectory(file, artDir)) return@runCatching null
             file.writeBytes(bytes)
             file.absolutePath
         }.getOrNull()

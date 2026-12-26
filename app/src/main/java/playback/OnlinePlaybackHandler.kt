@@ -28,7 +28,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.example.audio.SonoraDspProcessor
 import com.example.model.OnlinePlaybackStage
 import data.cache.SonoraMediaCacheManager
 import data.online.NetworkConnectivityMonitor
@@ -40,19 +39,16 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Manages the single Media3 [ExoPlayer] instance for online audio streaming, next-track playlist staging,
- * adaptive buffering, seeking, speed/pitch, HTTP error detection, and unified PCM DSP processing
- * through [SonoraMedia3DspProcessor].
+ * adaptive buffering, seeking, speed/pitch, and HTTP error detection.
  */
 @OptIn(UnstableApi::class)
 class OnlinePlaybackHandler(
     private val context: Context,
-    private val dspProcessor: SonoraDspProcessor,
-    private val onVisualizerFrame: (fftBins: FloatArray, waveformSamples: FloatArray) -> Unit,
-    private val onAzimuthChanged: (Float) -> Unit,
     private val onBufferingChanged: (Boolean) -> Unit,
     private val onStageChanged: (OnlinePlaybackStage, String) -> Unit = { _, _ -> },
     private val cacheManager: SonoraMediaCacheManager = SonoraMediaCacheManager.getInstance(context),
-    private val onAudioSessionIdChanged: (Int) -> Unit = {}
+    private val onAudioSessionIdChanged: (Int) -> Unit = {},
+    private val mayurAudioEngine: com.example.mayureq.dsp.MayurAudioEngine? = null
 ) {
 
     private val tag = "OnlinePlaybackHandler"
@@ -158,6 +154,9 @@ class OnlinePlaybackHandler(
     @Volatile
     var activeBufferProfile: OnlineAudioBufferProfile? = null
         private set
+
+    @Volatile
+    private var volumeScale: Float = 1.0f
 
     private val loadErrorHandlingPolicy = OnlineAudioLoadErrorHandlingPolicy()
 
@@ -292,26 +291,22 @@ class OnlinePlaybackHandler(
     private fun ensurePlayerCreated(): ExoPlayer {
         exoPlayer?.let { return it }
 
-        val dspBridge = SonoraMedia3DspProcessor(
-            dspProcessor = dspProcessor,
-            onVisualizerFrame = onVisualizerFrame,
-            onAzimuthChanged = onAzimuthChanged
-        )
-
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean
             ): AudioSink {
-                // Enable 32-bit float PCM path on API 26+ to preserve full dynamic headroom through
-                // SonoraMedia3DspProcessor without unnecessary 16-bit quantization before DSP.
                 val preferFloatOutput = enableFloatOutput || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                return DefaultAudioSink.Builder(context)
+                val builder = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(preferFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
-                    .setAudioProcessors(arrayOf(dspBridge))
-                    .build()
+                if (mayurAudioEngine != null) {
+                    builder.setAudioProcessors(
+                        arrayOf(com.example.mayureq.playback.MayurMedia3AudioProcessor(mayurAudioEngine))
+                    )
+                }
+                return builder.build()
             }
         }
 
@@ -330,6 +325,8 @@ class OnlinePlaybackHandler(
             )
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        player.volume = volumeScale
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -399,7 +396,6 @@ class OnlinePlaybackHandler(
                 activeMusicCacheKeyForStream = promotedCacheKey
                 cacheManager.setActiveMusicCacheKey(promotedCacheKey)
                 preparedNotifiedForCurrentItem = true
-                dspProcessor.notifyStreamDiscontinuity()
 
                 val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                 cachedDurationMs = dur
@@ -408,6 +404,8 @@ class OnlinePlaybackHandler(
                 isCurrentItemLive = player.isCurrentMediaItemLive
                 isCurrentItemSeekable = player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && dur > 0L
                 audioSessionId = player.audioSessionId
+                mayurAudioEngine?.onTrackDiscontinuity()
+                onAudioSessionIdChanged(player.audioSessionId)
 
                 if (player.playbackState == Player.STATE_READY) {
                     isPrepared = true
@@ -624,7 +622,6 @@ class OnlinePlaybackHandler(
                 val nextKey = runCatching { player.getMediaItemAt(nextIdx).localConfiguration?.customCacheKey }.getOrNull()
                 activeMusicCacheKeyForStream = nextKey
                 cacheManager.setActiveMusicCacheKey(nextKey)
-                dspProcessor.notifyStreamDiscontinuity()
                 player.seekToNextMediaItem()
                 val newCurIdx = player.currentMediaItemIndex
                 if (newCurIdx > 0) {
@@ -658,7 +655,6 @@ class OnlinePlaybackHandler(
             val allowCacheWrite = cacheKey != null && cacheManager.shouldAllowMusicCacheWrites()
             val mediaSourceFactory = selectMediaSourceFactory(allowCacheWrite)
 
-            dspProcessor.notifyStreamDiscontinuity()
             player.stop()
             player.clearMediaItems()
             player.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem), safeStartPos)
@@ -774,9 +770,16 @@ class OnlinePlaybackHandler(
         runOnMain {
             val player = exoPlayer ?: return@runOnMain
             if (isPrepared && player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive) {
-                dspProcessor.notifyStreamDiscontinuity()
                 player.seekTo(safe)
             }
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        val safe = (if (volume.isFinite()) volume else 1.0f).coerceIn(0f, 1f)
+        volumeScale = safe
+        runOnMain {
+            exoPlayer?.volume = safe
         }
     }
 

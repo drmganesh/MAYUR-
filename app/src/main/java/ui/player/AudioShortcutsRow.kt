@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.SpatialAudio
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,10 +43,9 @@ import ui.theme.LocalEditorialColors
  */
 @Composable
 fun AudioShortcutsRow(
-    onOpenAudioEffects: () -> Unit,
-    onOpenEqualizer: (() -> Unit)? = null,
     onOpenLyrics: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
+    activeTimerLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val fontScale = LocalDensity.current.fontScale
@@ -57,41 +54,16 @@ fun AudioShortcutsRow(
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
-        val cardCount = if (onOpenEqualizer != null) 4 else 3
+        val cardCount = 2
         val perCardWidth = (maxWidth - (6.dp * (cardCount - 1))) / cardCount
         val useStackedLayout = perCardWidth < 94.dp || fontScale > 1.1f
         val horizontalGap = if (maxWidth < 340.dp) 6.dp else 8.dp
+        val timerActive = !activeTimerLabel.isNullOrBlank()
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(horizontalGap)
         ) {
-            if (onOpenEqualizer != null) {
-                AudioShortcutCard(
-                    title = "Equalizer",
-                    subtitle = "15-Band EQ",
-                    icon = Icons.Default.GraphicEq,
-                    isActive = true,
-                    stacked = useStackedLayout,
-                    onClick = onOpenEqualizer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("shortcut_equalizer_button")
-                )
-            }
-
-            AudioShortcutCard(
-                title = "Studio FX",
-                subtitle = "8D & Bass",
-                icon = Icons.Default.SpatialAudio,
-                isActive = onOpenEqualizer == null,
-                stacked = useStackedLayout,
-                onClick = onOpenAudioEffects,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("shortcut_audio_studio_button")
-            )
-
             AudioShortcutCard(
                 title = "Lyrics",
                 subtitle = "Synced",
@@ -106,9 +78,9 @@ fun AudioShortcutsRow(
 
             AudioShortcutCard(
                 title = "Timer",
-                subtitle = "Sleep",
+                subtitle = activeTimerLabel ?: "Sleep",
                 icon = Icons.Default.Schedule,
-                isActive = false,
+                isActive = timerActive,
                 stacked = useStackedLayout,
                 onClick = onOpenSleepTimer,
                 modifier = Modifier

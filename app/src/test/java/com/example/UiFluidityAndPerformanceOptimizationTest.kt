@@ -19,7 +19,6 @@ import com.example.model.PlaybackInfo
 import com.example.model.PlayerStyle
 import com.example.model.SeekbarStyle
 import com.example.model.Song
-import com.example.ui.equalizer.DynamicEqualizerPad
 import com.example.util.AlbumArtHelper
 import data.artwork.ArtworkDisplayRole
 import domain.video.OnlineVideoItem
@@ -379,36 +378,6 @@ class UiFluidityAndPerformanceOptimizationTest {
                 allowMinimizeDown = false,
                 allowOpenQueueUp = true
             )
-        )
-    }
-
-    @Test
-    fun dynamicEqualizerPad_idlePulseFrames_causeZeroOuterRecompositions() {
-        composeRule.mainClock.autoAdvance = false
-        val hostRecompositions = AtomicInteger(0)
-
-        composeRule.setContent {
-            SideEffect { hostRecompositions.incrementAndGet() }
-            DynamicEqualizerPad(
-                tilt = 0.25f,
-                contour = -0.15f,
-                isEnabled = true,
-                onPositionChanged = { _, _ -> },
-                onReset = {}
-            )
-        }
-        composeRule.mainClock.advanceTimeBy(16L)
-        val baseline = hostRecompositions.get()
-
-        // Advance 60 animation frames (~1000ms) while pulsing
-        repeat(60) {
-            composeRule.mainClock.advanceTimeBy(16L)
-        }
-
-        assertEquals(
-            "DynamicEqualizerPad pulse animation must stay strictly in draw phase (0 recompositions)",
-            baseline,
-            hostRecompositions.get()
         )
     }
 

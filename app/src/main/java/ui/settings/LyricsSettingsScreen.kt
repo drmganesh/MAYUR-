@@ -221,7 +221,10 @@ internal fun LyricsSettingsContent(
                             contentPadding = PaddingValues(end = 6.dp),
                             modifier = Modifier.testTag("settings_lyrics_anim_styles")
                         ) {
-                            items(LyricsAnimationStyle.entries) { style ->
+                            items(
+                                items = LyricsAnimationStyle.entries,
+                                key = { it.name }
+                            ) { style ->
                                 val selected = visual.animationStyle == style
                                 Surface(
                                     onClick = {

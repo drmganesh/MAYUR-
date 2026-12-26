@@ -92,8 +92,6 @@ class ExtremeUiPerformanceOptimizationTest {
         onClose = {},
         onArtworkLongPress = {},
         onToggleFavorite = {},
-        onOpenAudioEffects = {},
-        onOpenEqualizer = {},
         onOpenOutputDevice = {},
         onToggleFocusMode = {},
         onOpenCustomization = {},

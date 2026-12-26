@@ -10,19 +10,17 @@ import ui.player.PlayerScreen
 fun NowPlayingScreen(
     viewModel: SonoraViewModel,
     onClose: () -> Unit,
-    onOpenEqualizer: (() -> Unit)? = null,
-    onOpenAudioStudio: (() -> Unit)? = null,
     onOpenQueueScreen: (() -> Unit)? = null,
     onOpenLyricsScreen: (() -> Unit)? = null,
+    onOpenEqualizerScreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     PlayerScreen(
         viewModel = viewModel,
         onClose = onClose,
-        onOpenEqualizer = onOpenEqualizer,
-        onOpenAudioStudio = onOpenAudioStudio,
         onOpenQueueScreen = onOpenQueueScreen,
         onOpenLyricsScreen = onOpenLyricsScreen,
+        onOpenEqualizerScreen = onOpenEqualizerScreen,
         modifier = modifier.testTag("now_playing_screen")
     )
 }

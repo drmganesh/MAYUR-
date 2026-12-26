@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -129,6 +131,17 @@ fun FloatingMiniPlayer(
 
     val dynamicPalette = ui.theme.LocalDynamicColorPalette.current
     val motionState = LocalEffectiveMotionState.current
+    val gestureTransitionConfig = ui.motion.LocalGestureTransitionConfig.current
+    val adaptiveGestureController = ui.motion.LocalAdaptiveGestureController.current
+    val adaptiveGestureState = ui.motion.LocalAdaptiveGestureState.current
+    val miniPlayerTransitionStyle = remember(gestureTransitionConfig, motionState, adaptiveGestureState.maxAllowedTier) {
+        gestureTransitionConfig.effectiveStyleFor(
+            category = domain.motion.GestureTransitionCategory.MINI_PLAYER,
+            motion = motionState,
+            supportsApi31Blur = motionState.allowRealTimeBlur && adaptiveGestureState.blurBudgetScale > 0.1f,
+            maxAllowedTier = adaptiveGestureState.maxAllowedTier
+        )
+    }
     val performHaptic = rememberMotionAwareHaptic()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -141,6 +154,8 @@ fun FloatingMiniPlayer(
     val latestOnSwipeUpExpand by rememberUpdatedState(onSwipeUpExpand)
     val latestOnSwipeDownAction by rememberUpdatedState(onSwipeDownCollapse ?: onSwipeDownDismiss)
     val latestMotionState by rememberUpdatedState(motionState)
+    val latestGestureConfig by rememberUpdatedState(gestureTransitionConfig)
+    val latestMiniTransitionStyle by rememberUpdatedState(miniPlayerTransitionStyle)
 
     val miniSeekController = remember(playbackInfo, playbackInfoFlow) {
         MiniSeekController(
@@ -155,6 +170,31 @@ fun FloatingMiniPlayer(
     var liveDragY by remember { mutableFloatStateOf(0f) }
     var isDraggingMiniPlayer by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    ui.motion.MonitorGestureFramePacing(
+        isActive = isDraggingMiniPlayer || settleJob?.isActive == true,
+        controller = adaptiveGestureController
+    )
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                settleJob?.cancel()
+                settleJob = null
+                liveDragX = 0f
+                liveDragY = 0f
+                isDraggingMiniPlayer = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            settleJob?.cancel()
+            settleJob = null
+        }
+    }
+
     val horizontalThresholdPx = with(density) { 52.dp.toPx() }
     val verticalUpThresholdPx = with(density) { 32.dp.toPx() }
     val verticalDownThresholdPx = with(density) { 36.dp.toPx() }
@@ -170,14 +210,16 @@ fun FloatingMiniPlayer(
 
     val isCompactFloatingStyle = miniPlayerStyle == MiniPlayerStyle.CIRCULAR_PLAYER ||
         miniPlayerStyle == MiniPlayerStyle.FLOATING_CORNER_PLAYER
-    val shape = when (miniPlayerStyle) {
-        MiniPlayerStyle.EDGE_TO_EDGE_MINI -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
-        MiniPlayerStyle.COMPACT_BAR -> RoundedCornerShape(16.dp)
-        MiniPlayerStyle.ARTWORK_FOCUS, MiniPlayerStyle.BLUR_CARD, MiniPlayerStyle.EXPANDABLE_CARD -> RoundedCornerShape(22.dp)
-        MiniPlayerStyle.WAVE_MINI, MiniPlayerStyle.NEON_MINI, MiniPlayerStyle.CASSETTE_MINI -> RoundedCornerShape(20.dp)
-        MiniPlayerStyle.CIRCULAR_PLAYER, MiniPlayerStyle.FLOATING_CORNER_PLAYER -> RoundedCornerShape(32.dp)
-        MiniPlayerStyle.MATERIAL_YOU_MINI -> RoundedCornerShape(26.dp)
-        else -> RoundedCornerShape(24.dp)
+    val shape = remember(miniPlayerStyle) {
+        when (miniPlayerStyle) {
+            MiniPlayerStyle.EDGE_TO_EDGE_MINI -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+            MiniPlayerStyle.COMPACT_BAR -> RoundedCornerShape(16.dp)
+            MiniPlayerStyle.ARTWORK_FOCUS, MiniPlayerStyle.BLUR_CARD, MiniPlayerStyle.EXPANDABLE_CARD -> RoundedCornerShape(22.dp)
+            MiniPlayerStyle.WAVE_MINI, MiniPlayerStyle.NEON_MINI, MiniPlayerStyle.CASSETTE_MINI -> RoundedCornerShape(20.dp)
+            MiniPlayerStyle.CIRCULAR_PLAYER, MiniPlayerStyle.FLOATING_CORNER_PLAYER -> RoundedCornerShape(32.dp)
+            MiniPlayerStyle.MATERIAL_YOU_MINI -> RoundedCornerShape(26.dp)
+            else -> RoundedCornerShape(24.dp)
+        }
     }
     val surfaceColor = when (miniPlayerStyle) {
         MiniPlayerStyle.ARTWORK_FOCUS -> colors.surfaceTinted
@@ -197,6 +239,7 @@ fun FloatingMiniPlayer(
     }
 
     val fontScale = density.fontScale
+    val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
 
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth(),
@@ -215,13 +258,9 @@ fun FloatingMiniPlayer(
                 else -> 14.dp
             }
             MiniPlayerStyle.FLOATING_CORNER_PLAYER -> if (containerWidth < 360.dp) 10.dp else 16.dp
-            else -> when {
-                containerWidth < 340.dp -> 6.dp
-                containerWidth < 390.dp -> 10.dp
-                else -> 20.dp
-            }
+            else -> responsiveMetrics.miniPlayerHorizontalPaddingDp.dp
         }
-        val innerRowPadH = if (containerWidth < 350.dp) 8.dp else 12.dp
+        val innerRowPadH = responsiveMetrics.miniPlayerInnerPaddingDp.dp
         val controlBtnWidth = when {
             containerWidth < 340.dp -> 40.dp
             containerWidth < 380.dp -> 44.dp
@@ -232,26 +271,57 @@ fun FloatingMiniPlayer(
             else -> 48.dp
         }
         val controlClusterWidth = (if (onOpenLyrics != null) controlBtnWidth else 0.dp) + playBtnWidth + controlBtnWidth + 8.dp
-        val cardContentWidth = containerWidth - (adaptiveHorizontalPad * 2) - (innerRowPadH * 2)
-        val availableTextWidth = cardContentWidth - 54.dp - controlClusterWidth
-        val showSecondaryCodecBadge = availableTextWidth >= 175.dp && fontScale <= 1.15f
+        val effectiveCardWidth = containerWidth.coerceAtMost(responsiveMetrics.miniPlayerMaxWidthDp.dp)
+        val cardContentWidth = effectiveCardWidth - (adaptiveHorizontalPad * 2) - (innerRowPadH * 2)
+        val availableTextWidth = cardContentWidth - (responsiveMetrics.miniPlayerArtworkSizeDp.dp + 8.dp) - controlClusterWidth
+        val showSecondaryCodecBadge = availableTextWidth >= 175.dp && fontScale <= 1.15f && responsiveMetrics.miniPlayerShowSecondaryBadge
         val showSourceBadge = availableTextWidth >= 92.dp
 
     Surface(
         modifier = Modifier
-            .then(if (isCompactFloatingStyle) Modifier else Modifier.fillMaxWidth())
+            .then(
+                if (isCompactFloatingStyle) Modifier
+                else Modifier
+                    .widthIn(max = responsiveMetrics.miniPlayerMaxWidthDp.dp)
+                    .fillMaxWidth()
+            )
             .padding(horizontal = adaptiveHorizontalPad)
             .graphicsLayer {
                 val tx = liveDragX
                 val ty = liveDragY
-                translationX = tx
-                translationY = ty
-                val verticalDownFrac = (ty / maxVerticalDragPx).coerceIn(0f, 1f)
-                val verticalUpFrac = (-ty / maxVerticalDragPx).coerceIn(0f, 1f)
-                val scale = (1f + verticalUpFrac * 0.025f - verticalDownFrac * 0.05f).coerceIn(0.92f, 1.04f)
-                scaleX = scale
-                scaleY = scale
-                alpha = (1f - verticalDownFrac * 0.32f).coerceIn(0.65f, 1f)
+                val transform = domain.motion.GestureTransitionMath.computeMiniPlayerTransform(
+                    style = miniPlayerTransitionStyle,
+                    liveDragX = tx,
+                    liveDragY = ty,
+                    maxHorizontalPx = maxHorizontalDragPx,
+                    maxVerticalPx = maxVerticalDragPx,
+                    config = gestureTransitionConfig
+                )
+                translationX = transform.translationX
+                translationY = transform.translationY
+                scaleX = transform.scaleX.coerceIn(0.84f, 1.08f)
+                scaleY = transform.scaleY.coerceIn(0.84f, 1.08f)
+                alpha = transform.alpha.coerceIn(0.4f, 1f)
+                val rotScale = if (adaptiveGestureState.shouldSimplifyPerspective) 0f else 1f
+                rotationX = transform.rotationX * rotScale
+                rotationY = transform.rotationY * rotScale
+                val safeCam = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                    transform.cameraDistanceMultiplier.coerceAtLeast(12f)
+                } else {
+                    transform.cameraDistanceMultiplier
+                }
+                cameraDistance = (safeCam * this.density).coerceAtLeast(8f)
+                val scaledBlurDp = transform.blurRadiusDp * adaptiveGestureState.blurBudgetScale.coerceIn(0f, 1f)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    renderEffect = if (motionState.allowRealTimeBlur && scaledBlurDp > 0.4f) {
+                        ui.motion.GestureRenderEffectCache.blur(
+                            rawRadiusPx = scaledBlurDp.dp.toPx(),
+                            maxRadiusPx = 24f
+                        )
+                    } else {
+                        null
+                    }
+                }
             }
             .shadow(
                 elevation = if (miniPlayerStyle == MiniPlayerStyle.COMPACT_BAR) 10.dp else 14.dp,
@@ -309,66 +379,72 @@ fun FloatingMiniPlayer(
                     velocityTracker.resetTracking()
                     velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
 
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        if (event.changes.count { it.pressed } >= 2) {
-                            cancelled = true
-                            break
-                        }
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        lastUptimeMs = change.uptimeMillis
-                        if (!change.pressed) break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                cancelled = true
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            lastUptimeMs = change.uptimeMillis
+                            if (!change.pressed) break
 
-                        val delta = change.positionChange()
-                        totalDx += delta.x
-                        totalDy += delta.y
-                        velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
+                            val delta = change.positionChange()
+                            totalDx += delta.x
+                            totalDy += delta.y
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
 
-                        if (axisLock == GestureAxisLock.NONE) {
-                            val candidate = MiniPlayerGestureMath.resolveAxisLock(
-                                totalDx = totalDx,
-                                totalDy = totalDy,
-                                touchSlop = touchSlop
-                            )
-                            if (candidate == GestureAxisLock.HORIZONTAL) {
-                                // Never hijack horizontal drag from interactive seekbar scrubbing
-                                if (startedOnSeekbar || latestIsSeekbarScrubbing || change.isConsumed) {
-                                    cancelled = true
-                                    break
-                                }
-                                axisLock = GestureAxisLock.HORIZONTAL
-                                lockOriginDx = totalDx
-                                isDraggingMiniPlayer = true
-                            } else if (candidate == GestureAxisLock.VERTICAL) {
-                                // Vertical swipe-up/down works smoothly even if gesture started near bottom seekbar edge
-                                if (!latestIsSeekbarScrubbing || abs(totalDy) > abs(totalDx) * 1.6f) {
-                                    axisLock = GestureAxisLock.VERTICAL
-                                    lockOriginDy = totalDy
+                            if (axisLock == GestureAxisLock.NONE) {
+                                val candidate = MiniPlayerGestureMath.resolveAxisLock(
+                                    totalDx = totalDx,
+                                    totalDy = totalDy,
+                                    touchSlop = touchSlop
+                                )
+                                if (candidate == GestureAxisLock.HORIZONTAL) {
+                                    // Never hijack horizontal drag from interactive seekbar scrubbing
+                                    if (startedOnSeekbar || latestIsSeekbarScrubbing || change.isConsumed) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    axisLock = GestureAxisLock.HORIZONTAL
+                                    lockOriginDx = totalDx.coerceIn(-touchSlop, touchSlop)
                                     isDraggingMiniPlayer = true
+                                } else if (candidate == GestureAxisLock.VERTICAL) {
+                                    // Vertical swipe-up/down works smoothly even if gesture started near bottom seekbar edge
+                                    if (!latestIsSeekbarScrubbing || abs(totalDy) > abs(totalDx) * 1.6f) {
+                                        axisLock = GestureAxisLock.VERTICAL
+                                        lockOriginDy = totalDy.coerceIn(-touchSlop, touchSlop)
+                                        isDraggingMiniPlayer = true
+                                    }
+                                }
+                            }
+
+                            if (axisLock != GestureAxisLock.NONE) {
+                                change.consume()
+                                // Synchronous state write minus lock origin: zero jump on lock & zero per-move coroutine lag
+                                if (axisLock == GestureAxisLock.HORIZONTAL) {
+                                    liveDragX = MiniPlayerGestureMath.dampedOffset(
+                                        totalDx - lockOriginDx,
+                                        latestMaxHorizontalDragPx
+                                    )
+                                    if (liveDragY != 0f) liveDragY = 0f
+                                } else {
+                                    liveDragY = MiniPlayerGestureMath.dampedOffset(
+                                        totalDy - lockOriginDy,
+                                        latestMaxVerticalDragPx
+                                    )
+                                    if (liveDragX != 0f) liveDragX = 0f
                                 }
                             }
                         }
-
-                        if (axisLock != GestureAxisLock.NONE) {
-                            change.consume()
-                            // Synchronous state write minus lock origin: zero jump on lock & zero per-move coroutine lag
-                            if (axisLock == GestureAxisLock.HORIZONTAL) {
-                                liveDragX = MiniPlayerGestureMath.dampedOffset(
-                                    totalDx - lockOriginDx,
-                                    latestMaxHorizontalDragPx
-                                )
-                                if (liveDragY != 0f) liveDragY = 0f
-                            } else {
-                                liveDragY = MiniPlayerGestureMath.dampedOffset(
-                                    totalDy - lockOriginDy,
-                                    latestMaxVerticalDragPx
-                                )
-                                if (liveDragX != 0f) liveDragX = 0f
-                            }
-                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        liveDragX = 0f
+                        liveDragY = 0f
+                        throw e
+                    } finally {
+                        isDraggingMiniPlayer = false
                     }
-
-                    isDraggingMiniPlayer = false
                     val velocity = velocityTracker.calculateVelocity()
                     val cooldownElapsed = lastTriggerUptimeMs == Long.MIN_VALUE ||
                         (lastUptimeMs - lastTriggerUptimeMs) >= 180L
@@ -404,7 +480,14 @@ fun FloatingMiniPlayer(
                             liveDragY = 0f
                             return
                         }
-                        val settleSpec = SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                        val settleSpec = if (latestGestureConfig.enabled) {
+                            ui.motion.SonoraGestureTransitions.settleSpring(
+                                style = latestMiniTransitionStyle,
+                                config = latestGestureConfig
+                            )
+                        } else {
+                            SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                        }
                         settleJob?.cancel()
                         settleJob = scope.launch {
                             if (startX != 0f) {

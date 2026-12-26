@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -97,12 +100,14 @@ fun Recap2026PopupDialog(
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
+            val responsiveMetrics = ui.layout.LocalResponsiveWindowMetrics.current
             Surface(
-                shape = RoundedCornerShape(30.dp),
+                shape = RoundedCornerShape(responsiveMetrics.cardCornerRadiusDp.dp.coerceAtLeast(22.dp)),
                 color = deep,
                 border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
                 shadowElevation = 18.dp,
                 modifier = Modifier
+                    .widthIn(max = responsiveMetrics.dialogMaxWidthDp.dp)
                     .fillMaxWidth()
                     .graphicsLayer {
                         scaleX = cardScale
@@ -138,9 +143,13 @@ fun Recap2026PopupDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(
+                                horizontal = if (responsiveMetrics.isNarrowScreen) 18.dp else 24.dp,
+                                vertical = if (responsiveMetrics.isUltraShortScreen) 18.dp else 28.dp
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (responsiveMetrics.isShortScreen) 10.dp else 14.dp)
                     ) {
                         // MAYUR Badge
                         Surface(

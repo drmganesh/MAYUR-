@@ -121,6 +121,26 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
     var playbackCallback: ServicePlaybackCallback? = null
         private set
 
+    private val serviceSleepTimerBridge = object : com.example.sleeptimer.SleepTimerPlaybackBridge {
+        override fun isCurrentlyPlaying(): Boolean = ::audioEngine.isInitialized && audioEngine.isPlaying
+        override fun setFadeVolumeScale(scale: Float) {
+            if (::audioEngine.isInitialized) audioEngine.setSleepTimerFadeScale(scale)
+        }
+        override fun pausePlayback() {
+            handleRemotePause(userInitiated = false)
+        }
+        override fun stopPlayback(clearQueue: Boolean) {
+            if (clearQueue) {
+                currentQueueSnapshot = emptyList()
+                currentQueueIndexSnapshot = 0
+            }
+            handleExplicitStop()
+        }
+        override fun onTimerCompletedMessage(message: String) {
+            Log.i(TAG, message)
+        }
+    }
+
     // Headphone unplug / Bluetooth becoming noisy listener
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -247,6 +267,8 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
         audioEngine = SonoraAudioEngine(applicationContext)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         notificationManager = SonoraNotificationManager(this, serviceScope)
+        com.example.sleeptimer.SleepTimerController.getInstance(applicationContext)
+            .attachFallbackServiceBridge(serviceSleepTimerBridge)
 
         lifecyclePrefs = PlaybackLifecyclePreferences(applicationContext).also { prefs ->
             serviceScope.launch {
@@ -338,6 +360,7 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     fun handleRemotePlay() {
         focusController.onUserStartedOrResumedPlayback()
+        com.example.sleeptimer.SleepTimerController.getInstance(applicationContext).onPlaybackStartedOrResumed()
         playbackCallback?.let {
             it.onRemotePlay()
             return
@@ -675,6 +698,13 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
                 )
             },
             onCompletion = {
+                val sleepHandled = com.example.sleeptimer.SleepTimerController.getInstance(applicationContext)
+                    .onTrackCompleted(
+                        isLastInQueue = currentQueueIndexSnapshot >= currentQueueSnapshot.lastIndex,
+                        repeatMode = currentRepeatModeSnapshot,
+                        isAutoRadioActive = false
+                    )
+                if (sleepHandled) return@playSong
                 when (currentRepeatModeSnapshot) {
                     RepeatMode.ONE -> playSongAutonomously(song)
                     RepeatMode.ALL -> handleRemoteNext()
@@ -772,6 +802,8 @@ class SonoraMusicService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        com.example.sleeptimer.SleepTimerController.getInstance(applicationContext)
+            .attachFallbackServiceBridge(null)
         abandonAudioFocus()
         audioDeviceCallback?.let { cb ->
             try {

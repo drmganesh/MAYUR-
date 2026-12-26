@@ -290,13 +290,13 @@ object SecureUrlValidator {
         if (enforceClosedAppBlock) {
             builder.addInterceptor(createClosedAppGuardInterceptor())
         }
-        builder.addNetworkInterceptor(
-            createSafeRedirectGuardInterceptor(
-                allowHttp = allowHttp,
-                allowPrivateHosts = allowPrivateHosts,
-                allowedHosts = allowedHosts
-            )
+        val guard = createSafeRedirectGuardInterceptor(
+            allowHttp = allowHttp,
+            allowPrivateHosts = allowPrivateHosts,
+            allowedHosts = allowedHosts
         )
+        builder.addInterceptor(guard)
+        builder.addNetworkInterceptor(guard)
         return builder
     }
 }

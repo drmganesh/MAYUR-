@@ -18,8 +18,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.SonoraAudioEngine
-import com.example.audio.SonoraDspProcessor
-import com.example.audio.SonoraDspSnapshot
 import com.example.data.SonoraDao
 import com.example.data.SonoraDatabase
 import com.example.model.Song
@@ -527,158 +525,7 @@ class OnlineAudioPlaybackOptimizationTest {
     }
 
     // -------------------------------------------------------------------------
-    // 5. Audio Output & DSP Stability: Float32 & PCM16, Sample Rates, EQ On/Off
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `SonoraMedia3DspProcessor preserves exact sample rate across 22k to 96k in Float32 and PCM16 without clipping`() {
-        val sampleRates = listOf(22_050, 44_100, 48_000, 96_000)
-        val encodings = listOf(C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_16BIT)
-
-        for (encoding in encodings) {
-            for (sr in sampleRates) {
-                val dsp = SonoraDspProcessor()
-                // Test both EQ disabled (clean flat pass-through) and EQ enabled (heavy boost)
-                for (eqEnabled in listOf(false, true)) {
-                    val gains = if (eqEnabled) {
-                        FloatArray(15) { idx -> if (idx < 3 || idx > 11) 12f else 4f }
-                    } else {
-                        FloatArray(15) { 0f }
-                    }
-                    dsp.updateSnapshot(
-                        SonoraDspSnapshot(
-                            globalBypass = !eqEnabled,
-                            eqEnabled = eqEnabled,
-                            eqGainsDb = gains,
-                            eqPreampDb = 0f,
-                            volumeScale = 1.0f
-                        )
-                    )
-
-                    val processor = SonoraMedia3DspProcessor(
-                        dspProcessor = dsp,
-                        onVisualizerFrame = { _, _ -> },
-                        onAzimuthChanged = {}
-                    )
-                    val inFmt = AudioProcessor.AudioFormat(sr, 2, encoding)
-                    val outFmt = processor.configure(inFmt)
-                    processor.flush()
-
-                    // Must preserve original sample rate (zero resampling!) and requested encoding
-                    assertEquals("Sample rate must be preserved without resampling", sr, outFmt.sampleRate)
-                    assertEquals(2, outFmt.channelCount)
-                    assertEquals(encoding, outFmt.encoding)
-
-                    val frameCount = 1024
-                    val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
-                    val inBuf = ByteBuffer.allocateDirect(frameCount * 2 * bytesPerSample)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-
-                    for (f in 0 until frameCount) {
-                        val s = (0.75 * sin(2.0 * PI * 440.0 * f / sr)).toFloat()
-                        if (encoding == C.ENCODING_PCM_FLOAT) {
-                            inBuf.putFloat(s)
-                            inBuf.putFloat(s)
-                        } else {
-                            val pcm16 = (s * 32767f).toInt().toShort()
-                            inBuf.putShort(pcm16)
-                            inBuf.putShort(pcm16)
-                        }
-                    }
-                    inBuf.flip()
-
-                    processor.queueInput(inBuf)
-                    val outBuf = processor.output
-                    assertEquals(frameCount * 2 * bytesPerSample, outBuf.remaining())
-
-                    var maxAbs = 0f
-                    var sumSq = 0.0
-                    var count = 0
-                    while (outBuf.hasRemaining()) {
-                        val v = if (encoding == C.ENCODING_PCM_FLOAT) {
-                            outBuf.float
-                        } else {
-                            outBuf.short / 32768f
-                        }
-                        assertTrue("Output sample must be finite (sr=$sr, enc=$encoding, eq=$eqEnabled)", v.isFinite())
-                        assertTrue("Output sample must not exceed [-1, 1] headroom (was $v)", abs(v) <= 1.0001f)
-                        maxAbs = maxOf(maxAbs, abs(v))
-                        sumSq += (v * v).toDouble()
-                        count++
-                    }
-                    assertTrue("Processed audio must remain audible (sr=$sr, eq=$eqEnabled)", maxAbs > 0.1f)
-                    assertTrue("RMS signal energy must be healthy", sumSq / count > 0.01)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `SonoraMedia3DspProcessor sanitizes NaN and Inf packets and stays well within real-time CPU budget`() {
-        val dsp = SonoraDspProcessor()
-        dsp.updateSnapshot(
-            SonoraDspSnapshot(
-                globalBypass = false,
-                eqEnabled = true,
-                eqGainsDb = FloatArray(15) { i -> if (i % 2 == 0) 6f else -3f }
-            )
-        )
-        val processor = SonoraMedia3DspProcessor(
-            dspProcessor = dsp,
-            onVisualizerFrame = { _, _ -> },
-            onAzimuthChanged = {}
-        )
-        processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
-        processor.flush()
-
-        // Feed corrupted NaN / Infinity samples
-        val corruptBuf = ByteBuffer.allocateDirect(64 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until 128) {
-            corruptBuf.putFloat(
-                when (i % 4) {
-                    0 -> Float.NaN
-                    1 -> Float.POSITIVE_INFINITY
-                    2 -> Float.NEGATIVE_INFINITY
-                    else -> 0.5f
-                }
-            )
-        }
-        corruptBuf.flip()
-        processor.queueInput(corruptBuf)
-        val safeOut = processor.output
-        while (safeOut.hasRemaining()) {
-            val v = safeOut.float
-            assertTrue("Non-finite input must be sanitized to finite output", v.isFinite())
-            assertTrue(abs(v) <= 1f)
-        }
-
-        // CPU budget benchmark: process 5 seconds of 48 kHz stereo Float32 audio (240,000 frames)
-        val chunkFrames = 2048
-        val chunkBuf = ByteBuffer.allocateDirect(chunkFrames * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (f in 0 until chunkFrames) {
-            val s = (0.5 * sin(2.0 * PI * 1000.0 * f / 48_000.0)).toFloat()
-            chunkBuf.putFloat(s)
-            chunkBuf.putFloat(s)
-        }
-
-        val totalChunks = (48_000 * 5) / chunkFrames // ~5 seconds of audio
-        val elapsedNs = measureNanoTime {
-            repeat(totalChunks) {
-                chunkBuf.rewind()
-                processor.queueInput(chunkBuf)
-                val out = processor.output
-                out.position(out.limit())
-            }
-        }
-        val elapsedMs = elapsedNs / 1_000_000L
-        assertTrue(
-            "Processing 5,000ms of 48kHz stereo Float32 audio with 15-band EQ took ${elapsedMs}ms (must be < 1500ms)",
-            elapsedMs < 1_500L
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // 6. Continuity: Single EQ Chain, Preloaded Track Switching & Clean Cancel
+    // 5. Continuity: Preloaded Track Switching & Clean Cancel
     // -------------------------------------------------------------------------
 
     @Test
@@ -788,8 +635,7 @@ class OnlineAudioPlaybackOptimizationTest {
         )
         pumpMainLooper(10)
 
-        // Single adaptive equalizer & active music buffer profile remain healthy without duplicate chains
-        assertNotNull(audioEngine.adaptiveEqualizer)
+        // Active music buffer profile remains healthy across rapid track switches
         assertNotNull(audioEngine.activeOnlineBufferProfile)
         assertEquals(song2.contentUrl, controller.currentResolvedStream.value?.contentUrl)
 

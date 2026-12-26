@@ -40,6 +40,9 @@ fun resolveSonoraWidthTier(maxWidth: Dp, fontScale: Float = 1f): SonoraWidthTier
     }
 }
 
+fun resolveSonoraWidthTier(metrics: domain.layout.ResponsiveWindowMetrics): SonoraWidthTier =
+    resolveSonoraWidthTier(metrics.safeWidthDp.dp, metrics.fontScale)
+
 /**
  * Single-line non-wrapping badge pill for short technical/source labels
  * (e.g. ONLINE, LOCAL, OPUS, FLAC, WAV, HI-RES, YT MUSIC, HI-FI).

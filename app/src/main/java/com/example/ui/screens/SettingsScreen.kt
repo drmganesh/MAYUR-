@@ -68,7 +68,6 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
-import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -157,14 +156,13 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     viewModel: SonoraViewModel,
     onOpenNowPlaying: () -> Unit = {},
-    onOpenEqualizer: () -> Unit = {},
-    onOpenAudioStudio: () -> Unit = {},
     onOpenFolderManagement: (() -> Unit)? = null,
     onOpenDownloadManager: (() -> Unit)? = null,
     onOpenOnlineMusic: () -> Unit = {},
     onOpenOnlineLibrary: () -> Unit = {},
     onOpenPetWardrobe: () -> Unit = {},
     onOpenAuth: (domain.auth.AuthScreenMode) -> Unit = {},
+    onOpenMayurEq: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -207,9 +205,6 @@ fun SettingsScreen(
     val miniPlayerStyle by viewModel.miniPlayerStyle.collectAsState()
     val lockScreenStyle by viewModel.lockScreenStyle.collectAsState()
 
-    val eqSettings by viewModel.equalizerSettings.collectAsState()
-    val orbit8dEnabled by viewModel.orbit8dEnabled.collectAsState()
-    val spatialConfig by viewModel.spatialConfig.collectAsState()
     val isTwsConnected by viewModel.isTwsConnected.collectAsState()
     val connectedAudioDeviceName by viewModel.connectedAudioDeviceName.collectAsState()
 
@@ -235,9 +230,11 @@ fun SettingsScreen(
     val cacheStorageSnapshot by viewModel.cacheStorageSnapshot.collectAsState()
 
     val motionConfig by viewModel.motionConfig.collectAsState()
+    val gestureTransitionConfig by viewModel.gestureTransitionConfig.collectAsState()
     val virtualPetSettings by viewModel.virtualPetSettings.collectAsState()
 
     var showMotionGesturesSettings by remember { mutableStateOf(false) }
+    var showGestureTransitionsSettings by remember { mutableStateOf(false) }
     var showVirtualPetSettings by remember { mutableStateOf(false) }
     var showProfileSettings by remember { mutableStateOf(false) }
     var showOnlineVideoPlayerGestures by remember { mutableStateOf(false) }
@@ -751,6 +748,23 @@ fun SettingsScreen(
                             colors = colors,
                             modifier = Modifier.testTag("settings_motion_gestures_row"),
                             onClick = { showMotionGesturesSettings = true }
+                        )
+
+                        SettingsLinkRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Gesture Transitions",
+                            subtitle = if (gestureTransitionConfig.enabled) {
+                                if (gestureTransitionConfig.usePerCategoryStyles) {
+                                    "15 styles • Custom per category"
+                                } else {
+                                    "${gestureTransitionConfig.globalStyle.label} • Speed ${String.format("%.1fx", gestureTransitionConfig.animationSpeed)}"
+                                }
+                            } else {
+                                "Simplified fades • Tap to customize 15 styles"
+                            },
+                            colors = colors,
+                            modifier = Modifier.testTag("settings_gesture_transitions_row"),
+                            onClick = { showGestureTransitionsSettings = true }
                         )
 
                         SettingsLinkRow(
@@ -1404,6 +1418,23 @@ fun SettingsScreen(
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
+                        if (onOpenMayurEq != null) {
+                            val eqCfg by viewModel.mayurEqController.engine.config.collectAsState()
+                            val eqSummary = if (eqCfg.enabled) {
+                                "${eqCfg.mode.label} • ${if (eqCfg.mode == com.example.mayureq.model.MayurEqMode.GRAPHIC) "${eqCfg.graphic.bandCount}-band" else "${eqCfg.parametricBands.count { it.enabled }} active"} • ${eqCfg.activePresetName}"
+                            } else {
+                                "Bypassed • Flat (Graphic, Parametric, Dynamics)"
+                            }
+                            SettingsLinkRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = "Equalizer",
+                                subtitle = eqSummary,
+                                colors = colors,
+                                modifier = Modifier.testTag("settings_open_mayur_eq"),
+                                onClick = onOpenMayurEq
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
                         SettingsLinkRow(
                             icon = Icons.Rounded.PlayCircleOutline,
                             title = "Background Playback & Session",
@@ -1426,7 +1457,7 @@ fun SettingsScreen(
                                 Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "ReplayGain tag normalization is not natively supported by Android MediaPlayer. Use Loudness Enhancer inside Audio Studio for level boosting.",
+                                    text = "ReplayGain tag normalization is not natively supported by Android MediaPlayer.",
                                     fontFamily = PlusJakartaFontFamily,
                                     fontSize = 11.sp,
                                     lineHeight = 16.sp,
@@ -1437,83 +1468,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. AUDIO
-                item(key = "settings_section_audio") {
-                    ExpandableSettingsSection(
-                        sectionKey = "audio",
-                        icon = Icons.Rounded.GraphicEq,
-                        title = "AUDIO",
-                        subtitle = if (eqSettings.isEnabled) "15-Band EQ Active" else "EQ Bypassed",
-                        expanded = "audio" in expandedSections,
-                        onToggle = { viewModel.toggleSettingsSection("audio") },
-                        colors = colors,
-                        reduceAnimations = reduceAnimations
-                    ) {
-                        SettingsLinkRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = "15-Band Adaptive Equalizer",
-                            subtitle = if (eqSettings.isEnabled) "${eqSettings.mode.name} • ${eqSettings.macroProfile.label}" else "Bypassed • Tap to sculpt sound",
-                            colors = colors,
-                            onClick = onOpenEqualizer
-                        )
-
-                        SettingsLinkRow(
-                            icon = Icons.Rounded.SpatialAudio,
-                            title = "Audio Studio (8D & 360°)",
-                            subtitle = if (orbit8dEnabled) "8D Slow-Orbit Active • Spatial Stage" else "Bass Boost, Virtualizer, Reverb & 8D Orbit",
-                            colors = colors,
-                            onClick = onOpenAudioStudio
-                        )
-
-                        HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
-
-                        SettingsSwitchRow(
-                            title = "TWS Ultra-Wide Stereo",
-                            subtitle = if (isTwsConnected) "Active on $connectedAudioDeviceName" else "Auto-engages for Bluetooth earbuds",
-                            checked = spatialConfig.twsWideStereoEnabled,
-                            onCheckedChange = { viewModel.toggleTwsWideStereo(it) },
-                            colors = colors
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { viewModel.forceBalanceDualEarbuds() }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Balance, contentDescription = null, tint = colors.accentStrong)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Recenter Dual-Earbud Balance", fontFamily = OutfitFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.textPrimary)
-                                Text("Reset stereo L/R channel balance to 50/50", fontFamily = PlusJakartaFontFamily, fontSize = 12.sp, color = colors.textSecondary)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.surfaceTinted,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "True L+R PCM mono audio summing requires OS-level Accessibility Mono Audio on MediaPlayer devices.",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
 
                 // 4. LIBRARY
                 item(key = "settings_section_library") {
@@ -2018,7 +1972,22 @@ fun SettingsScreen(
         ) {
             ui.settings.MotionGesturesSettingsScreen(
                 viewModel = viewModel,
-                onBack = { showMotionGesturesSettings = false }
+                onBack = { showMotionGesturesSettings = false },
+                onOpenGestureTransitions = {
+                    showMotionGesturesSettings = false
+                    showGestureTransitionsSettings = true
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showGestureTransitionsSettings,
+            enter = pushEnter,
+            exit = pushExit
+        ) {
+            ui.settings.GestureTransitionsSettingsScreen(
+                viewModel = viewModel,
+                onBack = { showGestureTransitionsSettings = false }
             )
         }
 

@@ -797,7 +797,8 @@ class OnlineVideoDataSource(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w(TAG, "fetchChannelProfileDetailed failed for $channelUrl", t)
+                val safeUrl = util.SecureUrlValidator.redactSensitiveForLogs(channelUrl)
+                Log.w(TAG, "fetchChannelProfileDetailed failed for $safeUrl", t)
                 mapThrowableToError(t)
             }
         }

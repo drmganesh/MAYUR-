@@ -17,8 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
- * Shared AMOLED-safe dynamic album-art color palette consumed by BOTH
- * Equalizer and Audio Studio (Cinematic 8D & 360 Audio).
+ * Shared AMOLED-safe dynamic album-art color palette.
  *
  * Preserves pure `#000000` AMOLED background and dark charcoal inactive controls while
  * smoothly adapting active accents, glows, arcs, curves, and subtle card highlights
@@ -132,7 +131,7 @@ object StudioDynamicColorGenerator {
         )
         val secondaryHsl = toHsl(secondary)
 
-        // 3. Supporting accent (AutoEq, Reverb/Spatial) — harmonious intermediate/triadic accent
+        // 3. Supporting accent (Reverb/Spatial, secondary highlights) — harmonious intermediate/triadic accent
         val rawSupportingCandidate = chooseHueSeparatedSeed(
             candidates = listOf(raw.lightVibrantColor, raw.mutedColor, raw.tertiaryColor),
             avoidHue = primaryHsl[0],
@@ -198,7 +197,7 @@ object StudioDynamicColorGenerator {
     private fun buildMonochromeStudioPalette(artworkKey: String): StudioDynamicColorPalette {
         val primary = Color(0xFFD6E6F5)       // Crisp cool silver-ice (contrast > 13:1 on #111214)
         val secondary = Color(0xFF7FD4FF)     // Subtle studio ice-cyan for 360 / Dynamic distinction
-        val supporting = Color(0xFFA8C5E2)    // Cool studio steel-blue for AutoEq / Reverb
+        val supporting = Color(0xFFA8C5E2)    // Cool studio steel-blue for Reverb / spatial accents
         val highlight = Color(0xFFF0F7FF)
         val darkTint = Color(0xFF14171B)
         val borderTint = Color(0xFF343C47)
@@ -364,7 +363,7 @@ object StudioDynamicColorGenerator {
 }
 
 /**
- * Single shared repository for Equalizer and Audio Studio dynamic album-art colors.
+ * Single shared repository for dynamic album-art colors.
  *
  * Reuses MAYUR's existing [AlbumArtHelper], [AlbumColorCache], and [AlbumArtColorExtractor]
  * without triggering unnecessary network requests or duplicating extraction pipelines.

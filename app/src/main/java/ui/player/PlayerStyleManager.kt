@@ -34,8 +34,6 @@ data class PlayerStyleCallbacks(
     val onClose: () -> Unit,
     val onArtworkLongPress: () -> Unit,
     val onToggleFavorite: () -> Unit,
-    val onOpenAudioEffects: () -> Unit,
-    val onOpenEqualizer: () -> Unit,
     val onOpenOutputDevice: () -> Unit,
     val onToggleFocusMode: () -> Unit,
     val onOpenCustomization: () -> Unit,

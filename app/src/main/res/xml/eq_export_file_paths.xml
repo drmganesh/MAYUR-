@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly confines FileProvider exposure to MAYUR Equalizer's private export cache directory. -->
+    <cache-path
+        name="eq_exports"
+        path="eq_exports/" />
+</paths>

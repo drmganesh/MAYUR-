@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,7 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.ui.equalizer.AdaptiveEqualizerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistsScreen
@@ -85,7 +85,6 @@ import com.example.viewmodel.DownloadFlowUiState
 import com.example.viewmodel.SonoraViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import ui.audiostudio.AudioEffectsStudioScreen
 import ui.components.CircularFloatingMiniPlayer
 import ui.components.FloatingMiniPlayer
 import ui.components.MiniPlayerRestorePill
@@ -97,13 +96,25 @@ import ui.home.HomeScreen
 import ui.home.SearchScreen
 import ui.lyrics.FullScreenLyricsScreen
 import ui.motion.FloatingPipLayoutMath
+import ui.motion.GestureTransitionOverlayHost
+import ui.motion.LocalAdaptiveGestureController
+import ui.motion.LocalAdaptiveGestureState
 import ui.motion.LocalEffectiveMotionState
 import ui.motion.LocalSonoraMotionConfig
+import ui.motion.MonitorGestureFramePacing
+import ui.motion.SonoraGestureTransitions
 import ui.motion.SonoraMotionSpecs
 import ui.motion.SonoraTransitions
+import ui.motion.applyGestureTransitionTransform
 import ui.motion.horizontalSwipeNavigation
+import ui.motion.rememberAdaptiveGesturePerformanceController
 import ui.motion.rememberEffectiveMotionState
 import ui.motion.rememberNavigationDebounce
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import domain.home.HomeMusicMode
 import domain.video.ChannelDetailUtils
 import domain.video.OnlineVideoChannel
@@ -139,6 +150,7 @@ fun SonoraApp(
     val customAccentArgb by viewModel.homeCustomAccentArgb.collectAsStateWithLifecycle()
     val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
     val motionConfig by viewModel.motionConfig.collectAsStateWithLifecycle()
+    val gestureTransitionConfig by viewModel.gestureTransitionConfig.collectAsStateWithLifecycle()
     val motionState = rememberEffectiveMotionState(motionConfig)
     val effectiveReduceAnimations = reduceAnimations || !motionState.animationsEnabled
     val currentSong by viewModel.currentSong.collectAsStateWithLifecycle()
@@ -158,8 +170,6 @@ fun SonoraApp(
     var launchOnlineSearch by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
-    var showEqualizerScreen by remember { mutableStateOf(false) }
-    var showAudioStudioScreen by remember { mutableStateOf(false) }
     var showPlaylistsScreen by remember { mutableStateOf(false) }
     var showPlaylistImportScreen by remember { mutableStateOf(false) }
     var showQueueScreen by remember { mutableStateOf(false) }
@@ -168,6 +178,7 @@ fun SonoraApp(
     var showMusicPlayerHubScreen by remember { mutableStateOf(false) }
     var showDownloadManagerScreen by remember { mutableStateOf(false) }
     var showLyricsScreen by remember { mutableStateOf(false) }
+    var showMayurEqualizerScreen by remember { mutableStateOf(false) }
     var showMusicAnalyticsScreen by remember { mutableStateOf(false) }
     var showRecap2026Screen by remember { mutableStateOf(false) }
     var showMusicTasteScreen by remember { mutableStateOf(false) }
@@ -346,10 +357,15 @@ fun SonoraApp(
     )
 
     val sharedBackdropClock = remember { ui.backdrop.BackdropSharedClock() }
+    val (adaptiveGestureController, adaptiveGestureState) = rememberAdaptiveGesturePerformanceController(motionState)
 
+    ui.layout.ProvideResponsiveWindowMetrics { responsiveMetrics ->
     CompositionLocalProvider(
         LocalSonoraMotionConfig provides motionConfig,
         LocalEffectiveMotionState provides motionState,
+        ui.motion.LocalGestureTransitionConfig provides gestureTransitionConfig,
+        LocalAdaptiveGestureController provides adaptiveGestureController,
+        LocalAdaptiveGestureState provides adaptiveGestureState,
         ui.backdrop.LocalDynamicBackdropState provides dynamicBackdropRuntimeState,
         ui.backdrop.LocalBackdropMusicReactiveState provides viewModel.backdropMusicReactiveState,
         ui.backdrop.LocalBackdropSharedClock provides sharedBackdropClock,
@@ -447,10 +463,28 @@ fun SonoraApp(
                 domain.onboarding.MusicTasteOnboardingState.COMPLETED -> Unit
             }
 
-            val pushEnter = SonoraTransitions.pushEnter(motionState)
-            val pushExit = SonoraTransitions.pushExit(motionState)
-            val modalEnter = SonoraTransitions.modalEnter(motionState)
-            val modalExit = SonoraTransitions.modalExit(motionState)
+            val pushEnter = SonoraGestureTransitions.enterTransition(
+                category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                config = gestureTransitionConfig,
+                motion = motionState
+            )
+            val pushExit = SonoraGestureTransitions.exitTransition(
+                category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                config = gestureTransitionConfig,
+                motion = motionState
+            )
+            val modalEnter = SonoraGestureTransitions.enterTransition(
+                category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+                config = gestureTransitionConfig,
+                motion = motionState,
+                vertical = true
+            )
+            val modalExit = SonoraGestureTransitions.exitTransition(
+                category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+                config = gestureTransitionConfig,
+                motion = motionState,
+                vertical = true
+            )
 
             val isVideoPlayerExpanded = videoChromeState.hasActiveVideo && videoChromeState.isPlayerExpanded
             val isChannelDetailOpen = videoChannelState !is VideoChannelUiState.Idle
@@ -483,7 +517,10 @@ fun SonoraApp(
             BackHandler(enabled = showMusicAnalyticsScreen && !showRecap2026Screen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showMusicAnalyticsScreen = false
             }
-            BackHandler(enabled = showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showMayurEqualizerScreen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
+                showMayurEqualizerScreen = false
+            }
+            BackHandler(enabled = showLyricsScreen && !showMayurEqualizerScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isChannelDetailOpen && !isVideoPlayerExpanded) {
                 showLyricsScreen = false
             }
             BackHandler(enabled = showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
@@ -501,30 +538,25 @@ fun SonoraApp(
             BackHandler(enabled = showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showFolderManagementScreen = false
             }
-            BackHandler(enabled = showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
-                showAudioStudioScreen = false
-            }
-            BackHandler(enabled = showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
-                showEqualizerScreen = false
-            }
-            BackHandler(enabled = isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 isNowPlayingExpanded = false
             }
-            BackHandler(enabled = showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showPlaylistImportScreen = false
             }
-            BackHandler(enabled = showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showPlaylistsScreen = false
             }
-            BackHandler(enabled = showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showSettingsScreen = false
             }
-            BackHandler(enabled = currentTab != 0 && !showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showEqualizerScreen && !showAudioStudioScreen && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = currentTab != 0 && !showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 currentTab = 0
             }
 
             val showBottomChrome = !isVideoPlayerExpanded &&
                 !isNowPlayingExpanded &&
+                !showMayurEqualizerScreen &&
                 !showLyricsScreen &&
                 !showRecap2026Screen &&
                 !showMusicAnalyticsScreen &&
@@ -532,8 +564,6 @@ fun SonoraApp(
                 !showAchievementsScreen &&
                 !showPetWardrobeScreen &&
                 musicTasteEditMode == null &&
-                !showEqualizerScreen &&
-                !showAudioStudioScreen &&
                 !showPlaylistsScreen &&
                 !showPlaylistImportScreen &&
                 !showQueueScreen &&
@@ -562,19 +592,89 @@ fun SonoraApp(
             )
             val showMusicMiniPlayer = miniPlayerVisualState == domain.player.MiniPlayerVisualState.EXPANDED_BAR
 
+            val appLifecycleOwner = LocalLifecycleOwner.current
+            var tabContainerSize by remember { mutableStateOf(IntSize(1, 1)) }
+            var tabDragProgress by remember { mutableFloatStateOf(0f) }
+            var tabDragOriginX by remember { mutableFloatStateOf(0.5f) }
+            var tabDragOriginY by remember { mutableFloatStateOf(0.5f) }
+            val tabSettleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+            var tabSettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            val tabTransitionStyle = remember(gestureTransitionConfig, motionState, adaptiveGestureState.maxAllowedTier) {
+                gestureTransitionConfig.effectiveStyleFor(
+                    category = domain.motion.GestureTransitionCategory.BOTTOM_NAVIGATION,
+                    motion = motionState,
+                    supportsApi31Blur = motionState.allowRealTimeBlur && adaptiveGestureState.blurBudgetScale > 0.1f,
+                    maxAllowedTier = adaptiveGestureState.maxAllowedTier
+                )
+            }
+            MonitorGestureFramePacing(
+                isActive = kotlin.math.abs(tabDragProgress) > 0.002f || tabSettleAnim.isRunning,
+                controller = adaptiveGestureController
+            )
+            val appCoroutineScope = rememberCoroutineScope()
+
+            DisposableEffect(appLifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP) {
+                        tabSettleJob?.cancel()
+                        tabSettleJob = null
+                        tabDragProgress = 0f
+                    }
+                }
+                appLifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    appLifecycleOwner.lifecycle.removeObserver(observer)
+                    tabSettleJob?.cancel()
+                    tabSettleJob = null
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 // 1. Primary Destinations (Home <-> Search <-> Library <-> Online)
                 AnimatedContent(
                     targetState = currentTab,
                     transitionSpec = {
-                        SonoraTransitions.tabTransition(
+                        SonoraGestureTransitions.contentTransform(
+                            category = domain.motion.GestureTransitionCategory.BOTTOM_NAVIGATION,
                             forward = targetState >= initialState,
+                            config = gestureTransitionConfig,
                             motion = motionState
                         )
                     },
                     label = "main_tab_transition",
                     modifier = Modifier
                         .fillMaxSize()
+                        .onSizeChanged { tabContainerSize = it }
+                        .applyGestureTransitionTransform(
+                            axis = domain.motion.GestureTransitionAxis.HORIZONTAL,
+                            supportsBlur = motionState.allowRealTimeBlur && adaptiveGestureState.blurBudgetScale > 0.1f,
+                            simplifyPerspective = adaptiveGestureState.shouldSimplifyPerspective,
+                            blurBudgetScale = adaptiveGestureState.blurBudgetScale
+                        ) {
+                            val progress = tabDragProgress
+                            if (kotlin.math.abs(progress) <= 0.002f) {
+                                domain.motion.GestureLayerTransform.IDENTITY
+                            } else {
+                                val widthPx = tabContainerSize.width.toFloat().coerceAtLeast(1f)
+                                val heightPx = tabContainerSize.height.toFloat().coerceAtLeast(1f)
+                                val maxDrag = widthPx * 0.28f
+                                val raw = domain.motion.GestureTransitionMath.computeTransform(
+                                    style = tabTransitionStyle,
+                                    progress = progress,
+                                    isIncoming = false,
+                                    widthPx = widthPx,
+                                    heightPx = heightPx,
+                                    axis = domain.motion.GestureTransitionAxis.HORIZONTAL,
+                                    config = gestureTransitionConfig,
+                                    originX = tabDragOriginX,
+                                    originY = tabDragOriginY
+                                )
+                                raw.copy(
+                                    translationX = raw.translationX.coerceIn(-maxDrag, maxDrag),
+                                    alpha = raw.alpha.coerceIn(0.45f, 1f)
+                                )
+                            }
+                        }
                         .horizontalSwipeNavigation(
                             enabled = showBottomChrome && currentTab != 0,
                             motion = motionState,
@@ -583,6 +683,47 @@ fun SonoraApp(
                             },
                             onSwipeRight = {
                                 if (currentTab > 0) navDebounce.tryNavigate { currentTab -= 1 }
+                            },
+                            onDragOrigin = { ox, oy ->
+                                tabDragOriginX = ox
+                                tabDragOriginY = oy
+                            },
+                            onDragProgress = { progress ->
+                                tabSettleJob?.cancel()
+                                tabSettleJob = null
+                                val canMove = (progress > 0f && currentTab < 3) || (progress < 0f && currentTab > 0)
+                                tabDragProgress = if (canMove) {
+                                    (progress * 0.65f).coerceIn(-0.65f, 0.65f)
+                                } else {
+                                    domain.motion.GestureTransitionMath.applyElasticResistance(
+                                        signedDistancePx = progress * 0.22f,
+                                        maxSpanPx = 0.20f,
+                                        elasticity = gestureTransitionConfig.elasticity
+                                    ).coerceIn(-0.18f, 0.18f)
+                                }
+                            },
+                            onDragEnd = { _, _, _ ->
+                                val startVal = tabDragProgress
+                                if (kotlin.math.abs(startVal) > 0.002f) {
+                                    tabSettleJob?.cancel()
+                                    if (!motionState.animationsEnabled) {
+                                        tabDragProgress = 0f
+                                    } else {
+                                        tabSettleJob = appCoroutineScope.launch {
+                                            tabSettleAnim.snapTo(startVal)
+                                            tabSettleAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = SonoraGestureTransitions.settleSpring(
+                                                    style = tabTransitionStyle,
+                                                    config = gestureTransitionConfig
+                                                )
+                                            ) {
+                                                tabDragProgress = value
+                                            }
+                                            tabDragProgress = 0f
+                                        }
+                                    }
+                                }
                             }
                         )
                 ) { tab ->
@@ -609,10 +750,9 @@ fun SonoraApp(
                                 onNavigateToLibrary = { navDebounce.tryNavigate { currentTab = 2 } },
                                 onOpenOnlineMusic = { navDebounce.tryNavigate { currentTab = 3 } },
                                 onOpenNowPlaying = { navDebounce.tryNavigate { isNowPlayingExpanded = true } },
-                                onOpenEqualizer = { navDebounce.tryNavigate { showEqualizerScreen = true } },
-                                onOpenAudioStudio = { navDebounce.tryNavigate { showAudioStudioScreen = true } },
                                 onOpenPlaylists = { navDebounce.tryNavigate { showPlaylistsScreen = true } },
                                 onOpenQueue = { navDebounce.tryNavigate { showQueueScreen = true } },
+                                onOpenMayurEq = { navDebounce.tryNavigate { showMayurEqualizerScreen = true } },
                                 onOpenDynamicColors = { navDebounce.tryNavigate { showDynamicThemeScreen = true } },
                                 onOpenPlayerStyles = { navDebounce.tryNavigate { showMusicPlayerHubScreen = true } }
                             )
@@ -662,8 +802,12 @@ fun SonoraApp(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .padding(
+                                start = responsiveMetrics.cutoutStartDp.dp,
+                                end = responsiveMetrics.cutoutEndDp.dp
+                            )
                             .navigationBarsPadding(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (responsiveMetrics.isUltraShortScreen) 2.dp else 4.dp)
                     ) {
                         if (!showVideoMiniPlayer) {
                             AnimatedVisibility(
@@ -814,17 +958,17 @@ fun SonoraApp(
                     )
                 }
 
-                // 3. Settings Overlay (Forward/Back Horizontal Push)
-                AnimatedVisibility(
+                // 3. Settings Overlay (Full 15-style GPU GestureTransitionOverlayHost)
+                GestureTransitionOverlayHost(
                     visible = showSettingsScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.SETTINGS,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showSettingsScreen = false }
                 ) {
                     SettingsScreen(
                         viewModel = viewModel,
                         onOpenNowPlaying = { isNowPlayingExpanded = true },
-                        onOpenEqualizer = { showEqualizerScreen = true },
-                        onOpenAudioStudio = { showAudioStudioScreen = true },
                         onOpenFolderManagement = { showFolderManagementScreen = true },
                         onOpenDownloadManager = { showDownloadManagerScreen = true },
                         onOpenOnlineMusic = {
@@ -843,15 +987,18 @@ fun SonoraApp(
                                 showAuthScreen = true
                             }
                         },
+                        onOpenMayurEq = { navDebounce.tryNavigate { showMayurEqualizerScreen = true } },
                         onBack = { showSettingsScreen = false }
                     )
                 }
 
-                // 4. Playlists Management Overlay (Forward/Back Push)
-                AnimatedVisibility(
+                // 4. Playlists Management Overlay
+                GestureTransitionOverlayHost(
                     visible = showPlaylistsScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.LIBRARY,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showPlaylistsScreen = false }
                 ) {
                     PlaylistsScreen(
                         viewModel = viewModel,
@@ -861,10 +1008,12 @@ fun SonoraApp(
                 }
 
                 // 4b. Playlist Import Overlay (Spotify, YouTube Music, YouTube, Exported Files)
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showPlaylistImportScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showPlaylistImportScreen = false }
                 ) {
                     ui.playlistimport.PlaylistImportScreen(
                         controller = viewModel.playlistImportController,
@@ -879,55 +1028,30 @@ fun SonoraApp(
                     )
                 }
 
-                // 5. Full Screen Now Playing Player Coordinator (Modal Up/Down Sheet)
-                AnimatedVisibility(
+                // 5. Full Screen Now Playing Player Coordinator
+                GestureTransitionOverlayHost(
                     visible = isNowPlayingExpanded,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     NowPlayingScreen(
                         viewModel = viewModel,
                         onClose = { isNowPlayingExpanded = false },
-                        onOpenEqualizer = { showEqualizerScreen = true },
-                        onOpenAudioStudio = { showAudioStudioScreen = true },
                         onOpenQueueScreen = { showQueueScreen = true },
-                        onOpenLyricsScreen = { showLyricsScreen = true }
-                    )
-                }
-
-                // 6. Adaptive 15-Band Equalizer Overlay
-                AnimatedVisibility(
-                    visible = showEqualizerScreen,
-                    enter = pushEnter,
-                    exit = pushExit
-                ) {
-                    AdaptiveEqualizerScreen(
-                        viewModel = viewModel,
-                        onBack = { showEqualizerScreen = false }
-                    )
-                }
-
-                // 7. Audio Effects Studio (8D Orbit, 360° Spatial, Bass, Reverb) Overlay
-                AnimatedVisibility(
-                    visible = showAudioStudioScreen,
-                    enter = pushEnter,
-                    exit = pushExit
-                ) {
-                    AudioEffectsStudioScreen(
-                        viewModel = viewModel,
-                        onOpenEqualizer = {
-                            showAudioStudioScreen = false
-                            showEqualizerScreen = true
-                        },
-                        onBack = { showAudioStudioScreen = false }
+                        onOpenLyricsScreen = { showLyricsScreen = true },
+                        onOpenEqualizerScreen = { navDebounce.tryNavigate { showMayurEqualizerScreen = true } }
                     )
                 }
 
                 // 8. Library Blacklist & Whitelist Folder Management Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showFolderManagementScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.LIBRARY,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showFolderManagementScreen = false }
                 ) {
                     LibraryFolderManagementScreen(
                         viewModel = viewModel,
@@ -935,11 +1059,13 @@ fun SonoraApp(
                     )
                 }
 
-                // 9. Playing Queue & Recently Played Screen Overlay (Modal Up/Down with swipe-down return)
-                AnimatedVisibility(
+                // 9. Playing Queue & Recently Played Screen Overlay
+                GestureTransitionOverlayHost(
                     visible = showQueueScreen,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.QUEUE,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     QueueScreen(
                         viewModel = viewModel,
@@ -953,10 +1079,12 @@ fun SonoraApp(
                 }
 
                 // 10. Dynamic Colours Personalization Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showDynamicThemeScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.SETTINGS,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showDynamicThemeScreen = false }
                 ) {
                     ui.settings.DynamicThemeSettingsScreen(
                         viewModel = viewModel,
@@ -969,10 +1097,12 @@ fun SonoraApp(
                 }
 
                 // 11. Music Player Customization Hub Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showMusicPlayerHubScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.SETTINGS,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showMusicPlayerHubScreen = false }
                 ) {
                     ui.player.PlayerAppearanceHubScreen(
                         viewModel = viewModel,
@@ -985,10 +1115,12 @@ fun SonoraApp(
                 }
 
                 // 12. Download Manager Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showDownloadManagerScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.LIBRARY,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showDownloadManagerScreen = false }
                 ) {
                     DownloadManagerScreen(
                         viewModel = viewModel,
@@ -1004,10 +1136,12 @@ fun SonoraApp(
                 }
 
                 // 12b. Full-Screen Synchronized Lyrics Experience Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showLyricsScreen,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.LYRICS,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     FullScreenLyricsScreen(
                         viewModel = viewModel,
@@ -1018,11 +1152,31 @@ fun SonoraApp(
                     )
                 }
 
+                // 12c. Fresh Independent MAYUR Equalizer Overlay
+                GestureTransitionOverlayHost(
+                    visible = showMayurEqualizerScreen,
+                    category = domain.motion.GestureTransitionCategory.SETTINGS,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showMayurEqualizerScreen = false }
+                ) {
+                    val connectedAudioDevice by viewModel.connectedAudioDeviceName.collectAsStateWithLifecycle()
+                    com.example.mayureq.ui.MayurEqualizerScreen(
+                        controller = viewModel.mayurEqController,
+                        onBack = { showMayurEqualizerScreen = false },
+                        activeSongTitle = currentSong?.title,
+                        activeSongArtist = currentSong?.artist,
+                        outputDeviceName = connectedAudioDevice
+                    )
+                }
+
                 // 12b-analytics. Profile Music Analytics Dashboard Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showMusicAnalyticsScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showMusicAnalyticsScreen = false }
                 ) {
                     ui.profile.MusicAnalyticsScreen(
                         viewModel = viewModel,
@@ -1032,10 +1186,12 @@ fun SonoraApp(
                 }
 
                 // 12b-recap. MAYUR 2026 Music Recap Full-Screen Story Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showRecap2026Screen,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     val recapPlaybackInfo by viewModel.playbackStatusSummary.collectAsStateWithLifecycle()
                     ui.recap.Recap2026StoryScreen(
@@ -1056,10 +1212,12 @@ fun SonoraApp(
                 }
 
                 // 12b-taste. Permanent Profile -> Music Taste Preferences Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showMusicTasteScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showMusicTasteScreen = false }
                 ) {
                     ui.profile.MusicTasteScreen(
                         profile = musicTasteProfile,
@@ -1079,10 +1237,12 @@ fun SonoraApp(
                 }
 
                 // 12b-achievements. Profile Achievements & Badges Dashboard Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showAchievementsScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showAchievementsScreen = false }
                 ) {
                     val dashboardState by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
                     ui.achievements.AchievementsScreen(
@@ -1096,10 +1256,12 @@ fun SonoraApp(
                 }
 
                 // 12b-wardrobe. Dedicated 3D Virtual Pet Mayur Wardrobe Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = showPetWardrobeScreen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.BACK_NAVIGATION,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { showPetWardrobeScreen = false }
                 ) {
                     val dashboardState by viewModel.achievementsDashboard.collectAsStateWithLifecycle()
                     val petSettings by viewModel.virtualPetSettings.collectAsStateWithLifecycle()
@@ -1134,10 +1296,12 @@ fun SonoraApp(
                 }
 
                 // 12b-taste-editor. Single-step Music Taste Editor / Restart Discovery Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = musicTasteEditMode != null,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     val activeEditMode = musicTasteEditMode
                     if (activeEditMode != null) {
@@ -1173,12 +1337,12 @@ fun SonoraApp(
                 }
 
                 // 12b-ch. Dedicated Full-Screen YouTube-Style Channel Detail Page Overlay
-                // Layered below VideoPlayerScreen so playback continues seamlessly in FloatingVideoMiniPlayer
-                // when opening a channel from a video, and tapping a channel video expands cleanly on top.
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = isChannelDetailOpen,
-                    enter = pushEnter,
-                    exit = pushExit
+                    category = domain.motion.GestureTransitionCategory.ONLINE_VIDEO,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    onSwipeBackDismiss = { viewModel.videoController.dismissChannelProfile() }
                 ) {
                     val channelVideoHistory by viewModel.videoController.videoHistory.collectAsStateWithLifecycle()
                     val channelWatchProgress = remember(channelVideoHistory) {
@@ -1275,10 +1439,12 @@ fun SonoraApp(
                 }
 
                 // 12c. Full-Screen & Portrait Online Video Player + Video Details Overlay
-                AnimatedVisibility(
+                GestureTransitionOverlayHost(
                     visible = isVideoPlayerExpanded,
-                    enter = modalEnter,
-                    exit = modalExit
+                    category = domain.motion.GestureTransitionCategory.ONLINE_VIDEO,
+                    config = gestureTransitionConfig,
+                    motionState = motionState,
+                    axis = domain.motion.GestureTransitionAxis.VERTICAL
                 ) {
                     val expandedVideoPlayerState by viewModel.videoController.playerState.collectAsStateWithLifecycle()
                     val watchLaterVideos by viewModel.videoController.watchLaterVideos.collectAsStateWithLifecycle()
@@ -1922,5 +2088,6 @@ fun SonoraApp(
                 )
             }
         }
+    }
     }
 }

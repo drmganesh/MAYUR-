@@ -11,15 +11,14 @@ import androidx.compose.runtime.remember
 import domain.color.StudioDynamicColorPalette
 
 /**
- * Shared CompositionLocal supplying the active, smoothly animated album-art studio palette
- * to both Equalizer and Audio Studio (Cinematic 8D and 360 Audio).
+ * Shared CompositionLocal supplying the active, smoothly animated album-art studio palette.
  */
 val LocalStudioDynamicColors = compositionLocalOf { StudioDynamicColorPalette.default() }
 
 /**
  * Smoothly crossfades every adaptive color role in [StudioDynamicColorPalette] when the
  * currently playing song changes, preventing harsh flashing and respecting reduced-motion
- * accessibility preferences. Purely visual — zero side effects on DSP or playback state.
+ * accessibility preferences. Purely visual — zero side effects on playback state.
  */
 @Composable
 fun rememberAnimatedStudioDynamicPalette(
@@ -80,7 +79,7 @@ fun rememberAnimatedStudioDynamicPalette(
 }
 
 /**
- * Provides a smoothly animated [StudioDynamicColorPalette] to Equalizer or Audio Studio content.
+ * Provides a smoothly animated [StudioDynamicColorPalette] to themed content.
  */
 @Composable
 fun ProvideStudioDynamicColors(

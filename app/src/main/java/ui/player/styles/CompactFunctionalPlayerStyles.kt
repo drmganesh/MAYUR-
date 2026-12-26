@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.Icon
@@ -107,8 +106,6 @@ fun ModernCompactPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -220,14 +217,6 @@ fun ModernCompactPlayer(
                             highlighted = false,
                             accent = accent,
                             onClick = callbacks.onOpenQueue,
-                            modifier = Modifier.weight(1f)
-                        )
-                        CompactQuickPill(
-                            icon = Icons.Rounded.Equalizer,
-                            label = "EQ",
-                            highlighted = false,
-                            accent = accent,
-                            onClick = callbacks.onOpenEqualizer,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -348,8 +337,6 @@ fun TypographyPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -535,8 +522,6 @@ fun SplitLayoutPlayer(
                             onOpenStyleWheel = callbacks.onArtworkLongPress,
                             onToggleVisualizer = callbacks.onToggleVisualizer,
                             isVisualizerActive = state.isVisualizerActive,
-                            onOpenEqualizer = callbacks.onOpenEqualizer,
-                            onOpenAudioStudio = callbacks.onOpenAudioEffects,
                             onOpenOutputDevice = callbacks.onOpenOutputDevice,
                             onToggleFocusMode = callbacks.onToggleFocusMode,
                             onOpenCustomization = callbacks.onOpenCustomization
@@ -649,8 +634,6 @@ fun LandscapePlayer(
             onOpenStyleWheel = callbacks.onArtworkLongPress,
             onToggleVisualizer = callbacks.onToggleVisualizer,
             isVisualizerActive = state.isVisualizerActive,
-            onOpenEqualizer = callbacks.onOpenEqualizer,
-            onOpenAudioStudio = callbacks.onOpenAudioEffects,
             onOpenOutputDevice = callbacks.onOpenOutputDevice,
             onToggleFocusMode = callbacks.onToggleFocusMode,
             onOpenCustomization = callbacks.onOpenCustomization
@@ -895,8 +878,6 @@ fun LyricsFocusPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization

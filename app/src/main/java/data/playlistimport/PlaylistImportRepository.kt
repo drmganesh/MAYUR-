@@ -162,9 +162,18 @@ class PlaylistImportRepository(
         uri: Uri,
         displayFileName: String
     ): PlaylistImportResult<ImportedPlaylistPreview> = withContext(Dispatchers.IO) {
-        val rawText = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        }.getOrNull()
+        val rawBytes = try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                util.SecureUrlValidator.readBoundedBytes(stream, util.SecureUrlValidator.DEFAULT_MAX_TEXT_BYTES)
+            }
+        } catch (_: java.io.IOException) {
+            return@withContext PlaylistImportResult.Failure(
+                PlaylistImportError.FileParseError("The selected file exceeds the 2 MB safety limit.")
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        val rawText = rawBytes?.toString(Charsets.UTF_8)
         if (rawText.isNullOrBlank()) {
             return@withContext PlaylistImportResult.Failure(
                 PlaylistImportError.FileParseError("Could not read the selected file.")

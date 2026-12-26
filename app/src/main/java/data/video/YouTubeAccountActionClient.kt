@@ -69,12 +69,18 @@ class YouTubeAccountActionClient(
         const val SCOPE_YOUTUBE = "https://www.googleapis.com/auth/youtube"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        private val sharedHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(20, TimeUnit.SECONDS)
-                .build()
+        internal val sharedHttpClient: OkHttpClient by lazy {
+            util.SecureUrlValidator.applyMayurNetworkSecurity(
+                builder = OkHttpClient.Builder()
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .callTimeout(20, TimeUnit.SECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false),
+                allowHttp = false,
+                allowPrivateHosts = false,
+                allowedHosts = setOf("www.googleapis.com")
+            ).build()
         }
 
         fun buildVideoWebUrl(videoId: String): String =

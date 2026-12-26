@@ -13,7 +13,6 @@ import com.example.data.OnlineSearchHistoryEntity
 import com.example.data.OnlineTrackEntity
 import com.example.data.SongMetadataEntity
 import com.example.data.SonoraDatabase
-import com.example.equalizer.AdaptiveEqualizerEngine
 import com.example.model.UserProfile
 import data.analytics.ListeningEventEntity
 import data.download.DownloadStorageHelper
@@ -300,30 +299,6 @@ class SonoraSecurityPrivacyStabilityTest {
         val legitTrack = attackTrack.copy(localArtworkPath = legitArtFile.absolutePath)
         helper.deleteDownloadedTrackFiles(legitTrack)
         assertFalse("Legitimate artwork inside downloaded_art should be deleted", legitArtFile.exists())
-    }
-
-    @Test
-    fun adaptiveEqualizerEngineSanitizesNonFiniteDspInputs() {
-        val engine = AdaptiveEqualizerEngine.getInstance(appContext())
-        engine.setMasterEnabled(true)
-        engine.setDynamicPad(0.4f, -0.2f)
-        engine.setDynamicPad(Float.NaN, Float.POSITIVE_INFINITY)
-        assertTrue(engine.settings.value.tilt.isFinite())
-        assertTrue(engine.settings.value.contour.isFinite())
-
-        engine.setManualBandGain(0, Float.NaN)
-        engine.setManualBandGain(1, Float.NEGATIVE_INFINITY)
-        engine.applyCustomPresetGains(FloatArray(15) { if (it % 2 == 0) Float.NaN else 3.0f }, "sanitized")
-        engine.applyStudioShelf(true, Float.NaN)
-        engine.applyStudioShelf(false, Float.POSITIVE_INFINITY)
-        engine.setVolumeBoost(Float.NaN)
-
-        val current = engine.settings.value
-        assertTrue(current.manualBands.all { it.isFinite() })
-        assertTrue(current.getEffectiveGains().all { it.isFinite() })
-        assertTrue(current.volumeBoostDb.isFinite())
-        assertTrue(engine.frequencyResponseCurve.value.all { it.isFinite() })
-        engine.releaseHardwareEffects()
     }
 
     @Test

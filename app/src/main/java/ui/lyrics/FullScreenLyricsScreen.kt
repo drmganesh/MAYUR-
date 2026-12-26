@@ -579,12 +579,66 @@ fun FullScreenLyricsContent(
             val latestHeaderVelocityThresholdPx by androidx.compose.runtime.rememberUpdatedState(headerVelocityThresholdPx)
             val latestHeaderMaxDragPx by androidx.compose.runtime.rememberUpdatedState(headerMaxDragPx)
 
+            val lyricsGestureConfig = ui.motion.LocalGestureTransitionConfig.current
+            val lyricsAdaptiveController = ui.motion.LocalAdaptiveGestureController.current
+            val lyricsAdaptiveState = ui.motion.LocalAdaptiveGestureState.current
+            val lyricsTransitionStyle = remember(lyricsGestureConfig, motionState, lyricsAdaptiveState.maxAllowedTier) {
+                lyricsGestureConfig.effectiveStyleFor(
+                    category = domain.motion.GestureTransitionCategory.LYRICS,
+                    motion = motionState,
+                    supportsApi31Blur = motionState.allowRealTimeBlur && lyricsAdaptiveState.blurBudgetScale > 0.1f,
+                    maxAllowedTier = lyricsAdaptiveState.maxAllowedTier
+                )
+            }
+            ui.motion.MonitorGestureFramePacing(
+                isActive = abs(headerVisualOffsetX) > 0.5f || headerSettleJob?.isActive == true,
+                controller = lyricsAdaptiveController
+            )
+            val latestLyricsGestureConfig by androidx.compose.runtime.rememberUpdatedState(lyricsGestureConfig)
+            val latestLyricsTransitionStyle by androidx.compose.runtime.rememberUpdatedState(lyricsTransitionStyle)
+            val lyricsLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(lyricsLifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                        headerSettleJob?.cancel()
+                        headerSettleJob = null
+                        headerVisualOffsetX = 0f
+                    }
+                }
+                lyricsLifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lyricsLifecycleOwner.lifecycle.removeObserver(observer)
+                    headerSettleJob?.cancel()
+                    headerSettleJob = null
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .graphicsLayer {
-                        translationX = headerVisualOffsetX
+                        val t = domain.motion.GestureTransitionMath.computeMiniPlayerTransform(
+                            style = lyricsTransitionStyle,
+                            liveDragX = headerVisualOffsetX,
+                            liveDragY = 0f,
+                            maxHorizontalPx = headerMaxDragPx,
+                            maxVerticalPx = headerMaxDragPx,
+                            config = lyricsGestureConfig
+                        )
+                        translationX = t.translationX
+                        translationY = t.translationY
+                        scaleX = t.scaleX.coerceIn(0.88f, 1.06f)
+                        scaleY = t.scaleY.coerceIn(0.88f, 1.06f)
+                        alpha = t.alpha.coerceIn(0.55f, 1f)
+                        val rotScale = if (lyricsAdaptiveState.shouldSimplifyPerspective) 0f else 1f
+                        rotationY = t.rotationY * rotScale
+                        val safeCam = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                            t.cameraDistanceMultiplier.coerceAtLeast(12f)
+                        } else {
+                            t.cameraDistanceMultiplier
+                        }
+                        cameraDistance = (safeCam * this@graphicsLayer.density).coerceAtLeast(8f)
                     }
                     .pointerInput(Unit) {
                         var dragX = 0f
@@ -597,7 +651,14 @@ fun FullScreenLyricsContent(
                                 headerVisualOffsetX = 0f
                                 return
                             }
-                            val settleSpec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotion)
+                            val settleSpec = if (latestLyricsGestureConfig.enabled) {
+                                ui.motion.SonoraGestureTransitions.settleSpring(
+                                    latestLyricsTransitionStyle,
+                                    latestLyricsGestureConfig
+                                )
+                            } else {
+                                ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotion)
+                            }
                             headerSettleJob = scope.launch {
                                 androidx.compose.animation.core.animate(
                                     initialValue = startX,

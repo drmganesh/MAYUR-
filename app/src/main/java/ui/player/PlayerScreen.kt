@@ -66,10 +66,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SpatialAudio
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import data.artwork.ArtworkDisplayRole
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -153,19 +156,18 @@ import ui.theme.LocalReduceAnimations
  * Hosts all 19 customizable Player Styles on SONORA AESTHETIC UI, plus:
  * - Full Artwork Focus Mode
  * - Player Appearance Customization Screen
- * - Real AudioManager Output Device Sheet + Dual-Earbud Recenter
+ * - Real AudioManager Output Device Sheet
  * - Quick Playback Speed selector & Unified Gesture HUD Overlay
- * - Unified Equalizer, Audio Effects Studio (8D), Queue, Lyrics, and Sleep Timer
+ * - Unified Queue, Lyrics, and Sleep Timer
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     viewModel: SonoraViewModel,
     onClose: () -> Unit,
-    onOpenEqualizer: (() -> Unit)? = null,
-    onOpenAudioStudio: (() -> Unit)? = null,
     onOpenQueueScreen: (() -> Unit)? = null,
     onOpenLyricsScreen: (() -> Unit)? = null,
+    onOpenEqualizerScreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalEditorialColors.current
@@ -186,6 +188,7 @@ fun PlayerScreen(
     val currentTrackLyrics by viewModel.currentTrackLyrics.collectAsStateWithLifecycle()
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     val connectedAudioDevice by viewModel.connectedAudioDeviceName.collectAsStateWithLifecycle()
+    val eqConfig by viewModel.mayurEqController.engine.config.collectAsStateWithLifecycle()
     val isTwsConnected by viewModel.isTwsConnected.collectAsStateWithLifecycle()
     val qualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
     val currentResolvedStream by viewModel.currentResolvedStream.collectAsStateWithLifecycle()
@@ -241,36 +244,28 @@ fun PlayerScreen(
     var showCustomizationScreen by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
+    var showEqualizerSheet by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showOutputDeviceSheet by remember { mutableStateOf(false) }
-    var showAudioEffectsModal by remember { mutableStateOf(false) }
-    var showEqualizerModal by remember { mutableStateOf(false) }
     var showQualitySelectorSheet by remember { mutableStateOf(false) }
     var showSongRadioSheet by remember { mutableStateOf(false) }
     val songRadioSession by viewModel.songRadioSession.collectAsState()
     val currentSongRecommendations by viewModel.currentSongRecommendations.collectAsState()
     val isLoadingCurrentSongRecs by viewModel.isLoadingCurrentSongRecommendations.collectAsState()
 
-    BackHandler(enabled = showCustomizationScreen) {
+    BackHandler(enabled = showEqualizerSheet) {
+        showEqualizerSheet = false
+    }
+    BackHandler(enabled = showCustomizationScreen && !showEqualizerSheet) {
         showCustomizationScreen = false
     }
-    BackHandler(enabled = isArtworkFocusMode && !showCustomizationScreen) {
+    BackHandler(enabled = isArtworkFocusMode && !showCustomizationScreen && !showEqualizerSheet) {
         isArtworkFocusMode = false
     }
-    BackHandler(enabled = showStyleWheel && !showCustomizationScreen) {
+    BackHandler(enabled = showStyleWheel && !showCustomizationScreen && !showEqualizerSheet) {
         showStyleWheel = false
     }
 
-    val openEqualizerAction: () -> Unit = remember(onOpenEqualizer) {
-        {
-            if (onOpenEqualizer != null) onOpenEqualizer() else showEqualizerModal = true
-        }
-    }
-    val openAudioStudioAction: () -> Unit = remember(onOpenAudioStudio) {
-        {
-            if (onOpenAudioStudio != null) onOpenAudioStudio() else showAudioEffectsModal = true
-        }
-    }
     val openQueueAction: () -> Unit = remember(onOpenQueueScreen) {
         {
             if (onOpenQueueScreen != null) onOpenQueueScreen() else showQueueSheet = true
@@ -279,6 +274,11 @@ fun PlayerScreen(
     val openLyricsAction: () -> Unit = remember(onOpenLyricsScreen) {
         {
             if (onOpenLyricsScreen != null) onOpenLyricsScreen() else showLyricsSheet = true
+        }
+    }
+    val openEqualizerAction: () -> Unit = remember(onOpenEqualizerScreen) {
+        {
+            if (onOpenEqualizerScreen != null) onOpenEqualizerScreen() else showEqualizerSheet = true
         }
     }
 
@@ -315,7 +315,7 @@ fun PlayerScreen(
         )
     }
 
-    val styleCallbacks = remember(openQueueAction, openLyricsAction, openAudioStudioAction, openEqualizerAction, currentSong) {
+    val styleCallbacks = remember(openQueueAction, openLyricsAction, currentSong) {
         PlayerStyleCallbacks(
             onTogglePlayPause = { viewModel.togglePlayPause() },
             onPlayNext = { viewModel.playNext() },
@@ -329,8 +329,6 @@ fun PlayerScreen(
             onClose = onClose,
             onArtworkLongPress = { showStyleWheel = true },
             onToggleFavorite = { currentSong?.let { viewModel.toggleFavorite(it) } },
-            onOpenAudioEffects = openAudioStudioAction,
-            onOpenEqualizer = openEqualizerAction,
             onOpenOutputDevice = { showOutputDeviceSheet = true },
             onToggleFocusMode = { isArtworkFocusMode = true },
             onOpenCustomization = { showCustomizationScreen = true },
@@ -587,6 +585,38 @@ fun PlayerScreen(
                 }
             }
 
+            playbackInfo.sleepTimerCompletionMessage?.takeIf { it.isNotBlank() }?.let { sleepMsg ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.accentPill,
+                    border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                        .testTag("sleep_timer_completion_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = sleepMsg,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = colors.onAccentPill,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.dismissSleepTimerMessage() }) {
+                            Text("OK", fontFamily = OutfitFontFamily, fontWeight = FontWeight.Bold, color = colors.onAccentPill)
+                        }
+                    }
+                }
+            }
+
             playbackInfo.playbackError?.takeIf { it.isNotBlank() }?.let { errMsg ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -685,8 +715,8 @@ fun PlayerScreen(
                 },
                 onOpenStreamQuality = { showQualitySelectorSheet = true },
                 onOpenLyrics = openLyricsAction,
+                isEqualizerEnabled = eqConfig.enabled,
                 onOpenEqualizer = openEqualizerAction,
-                onOpenAudioStudio = openAudioStudioAction,
                 onToggleFocusMode = { isArtworkFocusMode = true },
                 onOpenQueue = openQueueAction
             )
@@ -759,11 +789,6 @@ fun PlayerScreen(
             AudioOutputDeviceSheet(
                 connectedDeviceName = connectedAudioDevice,
                 isTwsConnected = isTwsConnected,
-                onRecenterBalance = { viewModel.forceBalanceDualEarbuds() },
-                onOpenAudioStudio = {
-                    showOutputDeviceSheet = false
-                    openAudioStudioAction()
-                },
                 onDismiss = { showOutputDeviceSheet = false }
             )
         }
@@ -822,7 +847,11 @@ fun PlayerScreen(
                         contentPadding = PaddingValues(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(queue) { index, qSong ->
+                        itemsIndexed(
+                            items = queue,
+                            key = { index, qSong -> "q_${qSong.id}_$index" },
+                            contentType = { _, _ -> "queue_item" }
+                        ) { index, qSong ->
                             val isCurrent = index == queueIndex
                             Surface(
                                 modifier = Modifier
@@ -918,192 +947,42 @@ fun PlayerScreen(
             )
         }
 
-        // Sleep Timer Dialog
-        if (showSleepTimerDialog) {
-            val timerOptions = listOf(15, 30, 45, 60, 90)
-            AlertDialog(
-                onDismissRequest = { showSleepTimerDialog = false },
-                containerColor = colors.surface,
-                title = {
-                    Column {
-                        Text("Sleep Timer", fontFamily = OutfitFontFamily, color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                        val remaining = playbackInfo.sleepTimerMinutesRemaining
-                        if (remaining != null && remaining > 0) {
-                            Text(
-                                text = "$remaining min remaining",
-                                fontFamily = PlusJakartaFontFamily,
-                                color = colors.accentStrong,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        timerOptions.forEach { minutes ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        viewModel.setSleepTimer(minutes)
-                                        showSleepTimerDialog = false
-                                    },
-                                color = colors.accentPill
-                            ) {
-                                Text(
-                                    text = "$minutes minutes",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    color = colors.onAccentPill,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(14.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.setSleepTimer(0)
-                        showSleepTimerDialog = false
-                    }) {
-                        Text("Turn Off", fontFamily = PlusJakartaFontFamily, color = colors.accentStrong)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showSleepTimerDialog = false }) {
-                        Text("Cancel", fontFamily = PlusJakartaFontFamily, color = colors.textMuted)
-                    }
-                }
+        // MAYUR Equalizer Fallback Overlay (when PlayerScreen is hosted standalone)
+        AnimatedVisibility(
+            visible = showEqualizerSheet,
+            enter = SonoraTransitions.pushEnter(motionState),
+            exit = SonoraTransitions.pushExit(motionState)
+        ) {
+            com.example.mayureq.ui.MayurEqualizerScreen(
+                controller = viewModel.mayurEqController,
+                onBack = { showEqualizerSheet = false },
+                activeSongTitle = currentSong?.title,
+                activeSongArtist = currentSong?.artist,
+                outputDeviceName = connectedAudioDevice
             )
         }
 
-        // Fallback Inline Equalizer Modal Sheet
-        if (showEqualizerModal) {
+        // Advanced Sleep Timer Sheet
+        if (showSleepTimerDialog) {
+            val sleepSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val remainingQueueCount = (queue.size - queueIndex - 1).coerceAtLeast(0)
             ModalBottomSheet(
-                onDismissRequest = { showEqualizerModal = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                onDismissRequest = { showSleepTimerDialog = false },
+                sheetState = sleepSheetState,
                 containerColor = colors.surface,
                 contentColor = colors.textPrimary,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(660.dp)) {
-                    com.example.ui.equalizer.AdaptiveEqualizerScreen(
-                        viewModel = viewModel,
-                        onBack = { showEqualizerModal = false }
-                    )
-                }
+                ui.sleeptimer.SleepTimerSheetContent(
+                    controller = viewModel.sleepTimerController,
+                    currentSongTitle = currentSong?.title,
+                    remainingQueueTracks = remainingQueueCount,
+                    colors = colors,
+                    onDismiss = { showSleepTimerDialog = false }
+                )
             }
         }
 
-        // Fallback Audio Effects Modal Sheet
-        if (showAudioEffectsModal) {
-            val bassBoost by viewModel.bassBoost.collectAsState()
-            val virtualizer by viewModel.virtualizer.collectAsState()
-            val loudnessGainMb by viewModel.loudnessGainMb.collectAsState()
-
-            ModalBottomSheet(
-                onDismissRequest = { showAudioEffectsModal = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = colors.surface,
-                contentColor = colors.textPrimary,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "AUDIO EFFECTS ENGINE",
-                                fontFamily = OutfitFontFamily,
-                                color = colors.accentStrong,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Text(
-                                text = "Hi-Fi DSP Bass & Soundstage Enhancements",
-                                fontFamily = PlusJakartaFontFamily,
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                        IconButton(onClick = { showAudioEffectsModal = false }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textPrimary)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Deep Bass Boost", fontFamily = OutfitFontFamily, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${bassBoost / 10}%", fontFamily = PlusJakartaFontFamily, color = colors.accentStrong, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Slider(
-                        value = bassBoost.toFloat(),
-                        onValueChange = { viewModel.setBassBoost(it.toInt()) },
-                        valueRange = 0f..1000f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accentStrong,
-                            activeTrackColor = colors.accentStrong,
-                            inactiveTrackColor = colors.cardBorder
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Stereo Soundstage Width", fontFamily = OutfitFontFamily, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${virtualizer / 10}%", fontFamily = PlusJakartaFontFamily, color = colors.accentStrong, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Slider(
-                        value = virtualizer.toFloat(),
-                        onValueChange = { viewModel.setVirtualizer(it.toInt()) },
-                        valueRange = 0f..1000f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accentStrong,
-                            activeTrackColor = colors.accentStrong,
-                            inactiveTrackColor = colors.cardBorder
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Dynamic Loudness Gain", fontFamily = OutfitFontFamily, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${loudnessGainMb / 100} dB", fontFamily = PlusJakartaFontFamily, color = colors.accentStrong, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Slider(
-                        value = loudnessGainMb.toFloat(),
-                        onValueChange = { viewModel.setLoudness(it.toInt()) },
-                        valueRange = 0f..1000f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accentStrong,
-                            activeTrackColor = colors.accentStrong,
-                            inactiveTrackColor = colors.cardBorder
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-                }
-            }
-        }
 
         if (showQualitySelectorSheet) {
             OnlineQualitySelectorSheet(
@@ -1274,8 +1153,8 @@ private fun PlayerUtilityStrip(
     onCycleSpeed: () -> Unit,
     onOpenStreamQuality: () -> Unit,
     onOpenLyrics: () -> Unit,
+    isEqualizerEnabled: Boolean,
     onOpenEqualizer: () -> Unit,
-    onOpenAudioStudio: () -> Unit,
     onToggleFocusMode: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
@@ -1291,8 +1170,41 @@ private fun PlayerUtilityStrip(
     val latestSwipeUpThresholdPx by rememberUpdatedState(swipeUpThresholdPx)
     val latestVelocityUpThresholdPx by rememberUpdatedState(velocityUpThresholdPx)
     val latestMaxPullUpPx by rememberUpdatedState(maxPullUpPx)
+    val playerGestureConfig = ui.motion.LocalGestureTransitionConfig.current
+    val playerAdaptiveController = ui.motion.LocalAdaptiveGestureController.current
+    val playerAdaptiveState = ui.motion.LocalAdaptiveGestureState.current
+    val playerQueueStyle = remember(playerGestureConfig, motionState, playerAdaptiveState.maxAllowedTier) {
+        playerGestureConfig.effectiveStyleFor(
+            category = domain.motion.GestureTransitionCategory.QUEUE,
+            motion = motionState,
+            supportsApi31Blur = motionState.allowRealTimeBlur && playerAdaptiveState.blurBudgetScale > 0.1f,
+            maxAllowedTier = playerAdaptiveState.maxAllowedTier
+        )
+    }
+    val latestPlayerGestureConfig by rememberUpdatedState(playerGestureConfig)
+    val latestPlayerQueueStyle by rememberUpdatedState(playerQueueStyle)
     var liveDragY by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val stripLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(stripLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                settleJob?.cancel()
+                settleJob = null
+                liveDragY = 0f
+            }
+        }
+        stripLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            stripLifecycleOwner.lifecycle.removeObserver(observer)
+            settleJob?.cancel()
+            settleJob = null
+        }
+    }
+    ui.motion.MonitorGestureFramePacing(
+        isActive = kotlin.math.abs(liveDragY) > 0.5f || settleJob?.isActive == true,
+        controller = playerAdaptiveController
+    )
 
     Box(
         modifier = Modifier
@@ -1300,7 +1212,18 @@ private fun PlayerUtilityStrip(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .graphicsLayer {
-                translationY = liveDragY
+                val t = domain.motion.GestureTransitionMath.computeMiniPlayerTransform(
+                    style = playerQueueStyle,
+                    liveDragX = 0f,
+                    liveDragY = liveDragY,
+                    maxHorizontalPx = latestMaxPullUpPx * 2f,
+                    maxVerticalPx = latestMaxPullUpPx * 1.4f,
+                    config = playerGestureConfig
+                )
+                translationY = t.translationY
+                scaleX = t.scaleX.coerceIn(0.92f, 1.04f)
+                scaleY = t.scaleY.coerceIn(0.92f, 1.04f)
+                alpha = t.alpha.coerceIn(0.75f, 1f)
             }
             .pointerInput(Unit) {
                 var dragY = 0f
@@ -1313,7 +1236,11 @@ private fun PlayerUtilityStrip(
                         liveDragY = 0f
                         return
                     }
-                    val settleSpec = ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                    val settleSpec = if (latestPlayerGestureConfig.enabled) {
+                        ui.motion.SonoraGestureTransitions.settleSpring(latestPlayerQueueStyle, latestPlayerGestureConfig)
+                    } else {
+                        ui.motion.SonoraMotionSpecs.miniPlayerSettleSpring(latestMotionState)
+                    }
                     settleJob = scope.launch {
                         animate(
                             initialValue = startY,
@@ -1375,7 +1302,7 @@ private fun PlayerUtilityStrip(
         ) {
             val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val baseRequiredWidth = if (isOnlineTrack) 446.dp else 350.dp
+                val baseRequiredWidth = if (isOnlineTrack) 494.dp else 398.dp
                 val needsHorizontalScroll = maxWidth < (baseRequiredWidth * fontScale.coerceAtLeast(1f))
                 val deviceMaxWidth = when {
                     maxWidth < 340.dp -> 84.dp
@@ -1457,19 +1384,35 @@ private fun PlayerUtilityStrip(
                         modifier = Modifier
                             .width(buttonWidth)
                             .height(48.dp)
-                            .testTag("player_eq_button")
+                            .semantics {
+                                stateDescription = if (isEqualizerEnabled) "Enabled" else "Disabled"
+                            }
+                            .testTag("player_equalizer_button")
                     ) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = "Equalizer", tint = colors.accentStrong, modifier = Modifier.size(18.dp))
-                    }
-
-                    IconButton(
-                        onClick = onOpenAudioStudio,
-                        modifier = Modifier
-                            .width(buttonWidth)
-                            .height(48.dp)
-                            .testTag("player_studio_button")
-                    ) {
-                        Icon(Icons.Default.SpatialAudio, contentDescription = "Audio Effects Studio", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isEqualizerEnabled) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.accentPill,
+                                    modifier = Modifier.size(30.dp)
+                                ) {}
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Equalizer,
+                                contentDescription = if (isEqualizerEnabled) "Equalizer (Enabled)" else "Equalizer (Disabled)",
+                                tint = if (isEqualizerEnabled) colors.onAccentPill else colors.textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            if (isEqualizerEnabled) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentStrong)
+                                )
+                            }
+                        }
                     }
 
                     if (isOnlineTrack) {
@@ -1547,8 +1490,41 @@ private fun ArtworkFocusOverlay(
     val latestMaxDragPx by rememberUpdatedState(maxDragPx)
     val latestOnPlayNext by rememberUpdatedState(onPlayNext)
     val latestOnPlayPrevious by rememberUpdatedState(onPlayPrevious)
+    val focusGestureConfig = ui.motion.LocalGestureTransitionConfig.current
+    val focusAdaptiveController = ui.motion.LocalAdaptiveGestureController.current
+    val focusAdaptiveState = ui.motion.LocalAdaptiveGestureState.current
+    val focusStyle = remember(focusGestureConfig, motionState, focusAdaptiveState.maxAllowedTier) {
+        focusGestureConfig.effectiveStyleFor(
+            category = domain.motion.GestureTransitionCategory.FULL_SCREEN_PLAYER,
+            motion = motionState,
+            supportsApi31Blur = motionState.allowRealTimeBlur && focusAdaptiveState.blurBudgetScale > 0.1f,
+            maxAllowedTier = focusAdaptiveState.maxAllowedTier
+        )
+    }
+    val latestFocusGestureConfig by rememberUpdatedState(focusGestureConfig)
+    val latestFocusStyle by rememberUpdatedState(focusStyle)
     var liveDragX by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val focusLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(focusLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                settleJob?.cancel()
+                settleJob = null
+                liveDragX = 0f
+            }
+        }
+        focusLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            focusLifecycleOwner.lifecycle.removeObserver(observer)
+            settleJob?.cancel()
+            settleJob = null
+        }
+    }
+    ui.motion.MonitorGestureFramePacing(
+        isActive = kotlin.math.abs(liveDragX) > 0.5f || settleJob?.isActive == true,
+        controller = focusAdaptiveController
+    )
 
     Box(
         modifier = Modifier
@@ -1567,7 +1543,11 @@ private fun ArtworkFocusOverlay(
                         liveDragX = 0f
                         return
                     }
-                    val settleSpec = ui.motion.SonoraMotionSpecs.artworkSwipeSettleSpring(latestMotionState)
+                    val settleSpec = if (latestFocusGestureConfig.enabled) {
+                        ui.motion.SonoraGestureTransitions.settleSpring(latestFocusStyle, latestFocusGestureConfig)
+                    } else {
+                        ui.motion.SonoraMotionSpecs.artworkSwipeSettleSpring(latestMotionState)
+                    }
                     settleJob = scope.launch {
                         animate(
                             initialValue = startX,
@@ -1753,8 +1733,6 @@ private data class OutputRouteItem(
 private fun AudioOutputDeviceSheet(
     connectedDeviceName: String,
     isTwsConnected: Boolean,
-    onRecenterBalance: () -> Unit,
-    onOpenAudioStudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalEditorialColors.current
@@ -1903,33 +1881,6 @@ private fun AudioOutputDeviceSheet(
                             Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = colors.onAccentPill, modifier = Modifier.size(18.dp))
                         }
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onRecenterBalance,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceElevated, contentColor = colors.textPrimary)
-                ) {
-                    Icon(Icons.Default.Balance, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Recenter Balance", fontFamily = PlusJakartaFontFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                Button(
-                    onClick = onOpenAudioStudio,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentStrong, contentColor = colors.onAccentStrong)
-                ) {
-                    Icon(Icons.Default.SpatialAudio, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Audio Studio", fontFamily = PlusJakartaFontFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 

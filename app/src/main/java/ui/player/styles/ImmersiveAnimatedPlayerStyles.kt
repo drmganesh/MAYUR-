@@ -187,8 +187,6 @@ fun AudioVisualizerPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -380,8 +378,6 @@ fun AuroraPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -542,8 +538,6 @@ fun LiquidMusicPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -714,8 +708,6 @@ fun ParticleFlowPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -843,8 +835,6 @@ fun Spatial3DPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -1034,8 +1024,6 @@ fun CinematicPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization

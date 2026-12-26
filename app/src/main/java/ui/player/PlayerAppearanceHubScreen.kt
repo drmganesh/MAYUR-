@@ -1024,8 +1024,6 @@ fun PlayerAppearanceHubScreen(
                         onClose = { livePreviewFullStyle = null },
                         onArtworkLongPress = {},
                         onToggleFavorite = { viewModel.toggleFavoritePlayerStyle(targetPreviewStyle) },
-                        onOpenAudioEffects = {},
-                        onOpenEqualizer = {},
                         onOpenOutputDevice = {},
                         onToggleFocusMode = {},
                         onOpenCustomization = {},

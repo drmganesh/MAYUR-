@@ -98,14 +98,6 @@ interface SonoraDao {
         }
     }
 
-    @Query("SELECT * FROM custom_eq_presets")
-    fun getCustomEqPresetsFlow(): Flow<List<CustomEqPresetEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCustomEqPreset(preset: CustomEqPresetEntity)
-
-    @Query("DELETE FROM custom_eq_presets WHERE name = :name")
-    suspend fun deleteCustomEqPreset(name: String)
 
     // --- Online Music Persistence (canonical content URLs only, zero expiring stream URLs) ---
 

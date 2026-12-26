@@ -71,6 +71,7 @@ import ui.theme.LocalEditorialColors
 fun MotionGesturesSettingsScreen(
     viewModel: SonoraViewModel,
     onBack: () -> Unit,
+    onOpenGestureTransitions: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -93,7 +94,11 @@ fun MotionGesturesSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp)
+                .widthIn(max = ui.layout.LocalResponsiveWindowMetrics.current.contentMaxWidthDp.dp)
+                .padding(
+                    start = ui.layout.LocalResponsiveWindowMetrics.current.cutoutStartDp.dp,
+                    end = ui.layout.LocalResponsiveWindowMetrics.current.cutoutEndDp.dp
+                )
         ) {
             Row(
                 modifier = Modifier
@@ -172,6 +177,44 @@ fun MotionGesturesSettingsScreen(
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                     color = colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onOpenGestureTransitions != null) {
+                    item {
+                        MotionSectionCard(
+                            title = "GESTURE TRANSITIONS",
+                            subtitle = "15 interactive styles, per-category controls & live comparison preview",
+                            colors = colors
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    onOpenGestureTransitions()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("motion_open_gesture_transitions_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Open Gesture Transitions",
+                                    tint = colors.accentStrong,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Customize 15 Gesture Transitions",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = colors.accentStrong
                                 )
                             }
                         }
@@ -369,7 +412,7 @@ fun MotionGesturesSettingsScreen(
                         )
                         MotionToggleRow(
                             title = "Haptic feedback",
-                            subtitle = "Subtle tactile notches on swipes, Equalizer & Audio Studio sliders",
+                            subtitle = "Subtle tactile notches on swipes and playback controls",
                             checked = motionConfig.hapticFeedbackEnabled,
                             testTag = "motion_toggle_haptic_feedback",
                             onCheckedChange = { enabled ->

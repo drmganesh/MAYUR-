@@ -145,8 +145,6 @@ fun FloatingArtworkPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -304,8 +302,6 @@ fun CassettePlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -612,8 +608,6 @@ fun CdPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -803,8 +797,6 @@ fun RetroWalkmanPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization
@@ -1106,8 +1098,6 @@ fun ArtworkCarouselPlayer(
                     onOpenStyleWheel = callbacks.onArtworkLongPress,
                     onToggleVisualizer = callbacks.onToggleVisualizer,
                     isVisualizerActive = state.isVisualizerActive,
-                    onOpenEqualizer = callbacks.onOpenEqualizer,
-                    onOpenAudioStudio = callbacks.onOpenAudioEffects,
                     onOpenOutputDevice = callbacks.onOpenOutputDevice,
                     onToggleFocusMode = callbacks.onToggleFocusMode,
                     onOpenCustomization = callbacks.onOpenCustomization

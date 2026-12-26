@@ -86,8 +86,6 @@ fun OrbitPlayer(
                 onOpenStyleWheel = callbacks.onArtworkLongPress,
                 onToggleVisualizer = callbacks.onToggleVisualizer,
                 isVisualizerActive = state.isVisualizerActive,
-                onOpenEqualizer = callbacks.onOpenEqualizer,
-                onOpenAudioStudio = callbacks.onOpenAudioEffects,
                 onOpenOutputDevice = callbacks.onOpenOutputDevice,
                 onToggleFocusMode = callbacks.onToggleFocusMode,
                 onOpenCustomization = callbacks.onOpenCustomization

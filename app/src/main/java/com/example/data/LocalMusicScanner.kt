@@ -162,7 +162,7 @@ class LocalMusicScanner(
         val trackConfigs = listOf(
             DemoTrackConfig(
                 id = -101L,
-                title = "Starlight Odyssey (360° Spatial)",
+                title = "Starlight Odyssey (Studio Master)",
                 artist = domain.branding.AppBranding.SOUND_LAB_NAME,
                 album = "Acoustic Dimensions",
                 year = 2026,

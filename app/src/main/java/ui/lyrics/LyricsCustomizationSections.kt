@@ -245,7 +245,10 @@ fun LyricsFontPairsSection(
             contentPadding = PaddingValues(end = 8.dp),
             modifier = Modifier.testTag("lyrics_font_pair_gallery")
         ) {
-            items(LyricsFontPairId.entries) { pair ->
+            items(
+                items = LyricsFontPairId.entries,
+                key = { it.name }
+            ) { pair ->
                 val resolved = remember(pair) { pair.resolve() }
                 val selected = previewPair == pair
                 Surface(
@@ -573,7 +576,10 @@ fun LyricsHighlightAndEffectsSection(
         )
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(LyricsGradientMode.entries) { mode ->
+            items(
+                items = LyricsGradientMode.entries,
+                key = { it.name }
+            ) { mode ->
                 FilterPillChip(
                     label = mode.displayName,
                     selected = visual.gradientMode == mode,
@@ -589,7 +595,10 @@ fun LyricsHighlightAndEffectsSection(
             Spacer(modifier = Modifier.height(8.dp))
             if (visual.gradientMode == LyricsGradientMode.LINEAR) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(LyricsGradientDirection.entries) { dir ->
+                    items(
+                        items = LyricsGradientDirection.entries,
+                        key = { it.name }
+                    ) { dir ->
                         FilterPillChip(
                             label = dir.displayName,
                             selected = visual.gradientDirection == dir,
@@ -1128,7 +1137,10 @@ private fun ColorSwatchEditorRow(
                     }
                 }
             }
-            items(swatches) { argb ->
+            items(
+                items = swatches,
+                key = { it }
+            ) { argb ->
                 val isSelected = selectedArgb == argb
                 Box(
                     modifier = Modifier
