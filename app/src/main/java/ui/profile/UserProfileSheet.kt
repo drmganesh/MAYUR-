@@ -150,13 +150,19 @@ fun UserProfileSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text(
-                        text = "Your Profile",
-                        fontFamily = OutfitFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp,
-                        color = colors.textPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Your Profile",
+                            fontFamily = OutfitFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp,
+                            color = colors.textPrimary
+                        )
+                        ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                    }
                     Text(
                         text = "Personal identity & ${domain.branding.AppBranding.APP_NAME} appearance",
                         fontFamily = PlusJakartaFontFamily,

@@ -58,6 +58,10 @@ import domain.lyrics.LyricsFontWeightOption
 import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
 import domain.lyrics.LyricsTextAlignMode
+import domain.lyrics.LyricsWordCapitalization
+import data.lyrics.LyricsCustomFontManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import domain.story.StoryAspectRatio
 import domain.story.StoryBackgroundMode
 import domain.story.StoryEncoderCapabilities
@@ -421,8 +425,101 @@ fun StoryStyleControls(
 ) {
     val typo = project.typography
     var presetNameInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val customFonts by remember(context) {
+        LyricsCustomFontManager.getInstance(context).fontsFlow
+    }.collectAsStateWithLifecycle()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (customFonts.isNotEmpty()) {
+            SectionLabel("CUSTOM FONTS", accentColor)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("story_custom_fonts_row")
+            ) {
+                item(key = "default_built_in") {
+                    val selected = typo.customFontId == null
+                    Surface(
+                        onClick = { onUpdateProject { it.copy(typography = it.typography.copy(customFontId = null)) } },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) accentColor.copy(alpha = 0.2f) else colors.surfaceElevated,
+                        border = BorderStroke(1.dp, if (selected) accentColor else colors.cardBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("story_custom_font_default")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Default",
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                color = if (selected) accentColor else colors.textPrimary
+                            )
+                        }
+                    }
+                }
+                items(
+                    items = customFonts,
+                    key = { it.id }
+                ) { font ->
+                    val selected = typo.customFontId == font.id
+                    Surface(
+                        onClick = { onUpdateProject { it.copy(typography = it.typography.copy(customFontId = font.id)) } },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) accentColor.copy(alpha = 0.2f) else colors.surfaceElevated,
+                        border = BorderStroke(1.dp, if (selected) accentColor else colors.cardBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("story_custom_font_${font.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                font.familyName,
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                color = if (selected) accentColor else colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                font.format,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 9.5.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionLabel("WORD CAPITALIZATION", accentColor)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LyricsWordCapitalization.entries.forEach { mode ->
+                val shortLabel = when (mode) {
+                    LyricsWordCapitalization.ORIGINAL -> "Orig"
+                    LyricsWordCapitalization.UPPERCASE -> "ABC"
+                    LyricsWordCapitalization.TITLE_CASE -> "Abc"
+                    LyricsWordCapitalization.LOWERCASE -> "abc"
+                }
+                PillFilter(shortLabel, typo.wordCapitalization == mode, accentColor, colors, Modifier.weight(1f)) {
+                    onUpdateProject { it.copy(typography = it.typography.copy(wordCapitalization = mode)) }
+                }
+            }
+        }
+
         SectionLabel("FONT PAIR (${LyricsFontPairId.entries.size})", accentColor)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -432,9 +529,9 @@ fun StoryStyleControls(
                 items = LyricsFontPairId.entries,
                 key = { it.name }
             ) { pair ->
-                val selected = typo.fontPair == pair
+                val selected = typo.customFontId == null && typo.fontPair == pair
                 Surface(
-                    onClick = { onUpdateProject { it.copy(typography = it.typography.copy(fontPair = pair, useFontPair = true)) } },
+                    onClick = { onUpdateProject { it.copy(typography = it.typography.copy(fontPair = pair, useFontPair = true, customFontId = null)) } },
                     shape = RoundedCornerShape(14.dp),
                     color = if (selected) accentColor.copy(alpha = 0.2f) else colors.surfaceElevated,
                     border = BorderStroke(1.dp, if (selected) accentColor else colors.cardBorder),

@@ -45,7 +45,7 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Verifies:
- * 1. API 26 and API 33+ (36) runtime compatibility for patched NewPipeExtractor v0.27.1-sonora.1
+ * 1. API 26 and API 33+ (36) runtime compatibility for patched NewPipeExtractor v0.27.2-sonora.1
  *    URLDecoder/URLEncoder calls and FolderScannerHelper SAF URI decoding.
  * 2. India (IN) as default ContentCountry & English (en-IN) Localization initialized once cleanly.
  * 3. Independent Country vs Language DataStore persistence & Discover language filter persistence.

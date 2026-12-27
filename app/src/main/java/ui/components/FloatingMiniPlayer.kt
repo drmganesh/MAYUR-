@@ -549,6 +549,12 @@ fun FloatingMiniPlayer(
             .testTag("mini_player"),
         shape = shape,
         color = surfaceColor,
+        border = if (ui.celebration.LocalNewYear2027State.current.isSeasonalVisualActive) {
+            BorderStroke(
+                width = 1.dp,
+                color = ui.celebration.NewYear2027Palette.ChampagneGold.copy(alpha = 0.52f)
+            )
+        } else null,
         tonalElevation = 4.dp
     ) {
         val showMiniWeatherBackdrop = weatherSettings.enableMiniPlayerEffects &&

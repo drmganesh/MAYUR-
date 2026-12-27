@@ -76,6 +76,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import data.celebration.NewYear2027ChimePlayer
@@ -118,7 +123,7 @@ private val FireworksSpecs = listOf(
 
 /**
  * Full-screen Happy New Year 2027 celebration popup shown to every MAYUR user on
- * 01 January 2027 (00:00:00 IST – 02 January 2027, 00:00:00 IST).
+ * 01 January 2027 (00:00:00 – 23:59:59 user local time).
  *
  * - Completely offline, zero duplicate dialogs, never interrupts playing music.
  * - Battery-friendly Canvas animations halt automatically when [reduceAnimations] is enabled.
@@ -174,7 +179,7 @@ fun NewYear2027GreetingDialog(
         }
     }
 
-    // Automatically close if the 24-hour IST window expires while the dialog stays open.
+    // Automatically close if the 24-hour local-time window expires while the dialog stays open.
     LaunchedEffect(Unit) {
         val remainingMs = NewYear2027Policy.remainingMsUntilEnd()
         if (remainingMs in 1L..86_400_000L) {
@@ -281,6 +286,22 @@ fun NewYear2027GreetingDialog(
                 )
                 .testTag("new_year_2027_dialog")
         ) {
+            val cardPreviewPainter = if (LocalInspectionMode.current) {
+                painterResource(R.drawable.img_newyear_2027_card_art)
+            } else {
+                null
+            }
+            AsyncImage(
+                model = R.drawable.img_newyear_2027_card_art,
+                contentDescription = null,
+                placeholder = cardPreviewPainter,
+                error = cardPreviewPainter,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.58f }
+            )
+
             // Layer 1: Battery-friendly animated fireworks, starfield, light trails & confetti
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val minDim = size.minDimension

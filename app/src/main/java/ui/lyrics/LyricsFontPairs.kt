@@ -1,9 +1,15 @@
 package ui.lyrics
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import data.lyrics.LyricsCustomFontManager
 import domain.lyrics.LyricsFontBase
 import domain.lyrics.LyricsFontPairId
 
@@ -56,3 +62,22 @@ fun LyricsFontPairId.resolve(): ResolvedLyricsFontPair = ResolvedLyricsFontPair(
     italicActiveDefault = italicActiveDefault,
     italicSupportingDefault = italicSupportingDefault
 )
+
+/**
+ * Resolves a user-imported custom font reactively from [LyricsCustomFontManager],
+ * returning null immediately if unselected, deleted, or unavailable so callers safely
+ * fall back to their default/configured built-in font.
+ */
+@Composable
+fun rememberCustomLyricsFontFamily(customFontId: String?): FontFamily? {
+    val context = LocalContext.current
+    val manager = remember(context) { LyricsCustomFontManager.getInstance(context) }
+    val fonts by manager.fontsFlow.collectAsStateWithLifecycle()
+    val revisionKey = remember(customFontId, fonts) {
+        if (customFontId.isNullOrBlank()) null
+        else fonts.firstOrNull { it.id == customFontId }?.let { "${it.id}_${it.sha256}_${it.importedAtMs}" }
+    }
+    return remember(revisionKey, manager) {
+        if (revisionKey == null) null else manager.getComposeFontFamily(customFontId)
+    }
+}

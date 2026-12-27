@@ -3,6 +3,7 @@ package data.hq
 import data.online.NewPipeInitializer
 import domain.hq.JioSaavnAudioFormat
 import domain.hq.JioSaavnTrack
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import util.SecureUrlValidator
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -56,6 +58,7 @@ class JioSaavnSearchRepository(
         }
     }
 
+    private val inFlightSearches = ConcurrentHashMap<String, CompletableDeferred<SearchResponse>>()
     private val rateLimitCooldownUntilMs = AtomicLong(0L)
     private val outageCooldownUntilMs = AtomicLong(0L)
 
@@ -110,52 +113,79 @@ class JioSaavnSearchRepository(
             }
         }
 
-        var lastFailure: SearchResponse.Failure? = null
-
-        for (rawBase in baseUrls) {
-            val baseParsed = SecureUrlValidator.parseSafeHttpUrl(
-                rawUrl = rawBase,
-                allowHttp = allowPrivateHostsForTests,
-                allowPrivateHosts = allowPrivateHostsForTests
-            ) ?: continue
-
-            val requestUrl = baseParsed.newBuilder()
-                .addPathSegments("api/search/songs")
-                .addQueryParameter("query", cleanQuery)
-                .addQueryParameter("page", page.coerceAtLeast(1).toString())
-                .addQueryParameter("limit", limit.coerceIn(1, 20).toString())
-                .build()
-
-            val attemptResult = executeSearchWithBoundedRetry(requestUrl.toString(), baseParsed.host)
-            when (attemptResult) {
-                is SearchResponse.Success -> {
-                    synchronized(searchCache) {
-                        searchCache[cacheKey] = CachedSearchEntry(
-                            tracks = attemptResult.tracks,
-                            endpointHost = attemptResult.endpointHost,
-                            cachedAtMs = clockMs()
-                        )
-                    }
-                    return@withContext attemptResult
-                }
-                is SearchResponse.Failure -> {
-                    lastFailure = attemptResult
-                    if (attemptResult.isRateLimited) {
-                        rateLimitCooldownUntilMs.set(clockMs() + RATE_LIMIT_COOLDOWN_MS)
-                        return@withContext attemptResult
-                    }
-                }
+        if (!bypassCache) {
+            inFlightSearches[cacheKey]?.let { existing ->
+                return@withContext existing.await()
             }
         }
 
-        val failure = lastFailure ?: SearchResponse.Failure(
-            message = "Unable to reach JioSaavn HQ provider.",
-            isTransientOutage = true
-        )
-        if (failure.isTransientOutage) {
-            outageCooldownUntilMs.set(clockMs() + OUTAGE_COOLDOWN_MS)
+        val deferred = CompletableDeferred<SearchResponse>()
+        val winner = if (!bypassCache) {
+            val prev = inFlightSearches.putIfAbsent(cacheKey, deferred)
+            if (prev != null) {
+                return@withContext prev.await()
+            }
+            true
+        } else {
+            false
         }
-        failure
+
+        try {
+            var lastFailure: SearchResponse.Failure? = null
+
+            for (rawBase in baseUrls) {
+                val baseParsed = SecureUrlValidator.parseSafeHttpUrl(
+                    rawUrl = rawBase,
+                    allowHttp = allowPrivateHostsForTests,
+                    allowPrivateHosts = allowPrivateHostsForTests
+                ) ?: continue
+
+                val requestUrl = baseParsed.newBuilder()
+                    .addPathSegments("api/search/songs")
+                    .addQueryParameter("query", cleanQuery)
+                    .addQueryParameter("page", page.coerceAtLeast(1).toString())
+                    .addQueryParameter("limit", limit.coerceIn(1, 20).toString())
+                    .build()
+
+                val attemptResult = executeSearchWithBoundedRetry(requestUrl.toString(), baseParsed.host)
+                when (attemptResult) {
+                    is SearchResponse.Success -> {
+                        synchronized(searchCache) {
+                            searchCache[cacheKey] = CachedSearchEntry(
+                                tracks = attemptResult.tracks,
+                                endpointHost = attemptResult.endpointHost,
+                                cachedAtMs = clockMs()
+                            )
+                        }
+                        if (winner) deferred.complete(attemptResult)
+                        return@withContext attemptResult
+                    }
+                    is SearchResponse.Failure -> {
+                        lastFailure = attemptResult
+                        if (attemptResult.isRateLimited) {
+                            rateLimitCooldownUntilMs.set(clockMs() + RATE_LIMIT_COOLDOWN_MS)
+                            if (winner) deferred.complete(attemptResult)
+                            return@withContext attemptResult
+                        }
+                    }
+                }
+            }
+
+            val failure = lastFailure ?: SearchResponse.Failure(
+                message = "Unable to reach JioSaavn HQ provider.",
+                isTransientOutage = true
+            )
+            if (failure.isTransientOutage) {
+                outageCooldownUntilMs.set(clockMs() + OUTAGE_COOLDOWN_MS)
+            }
+            if (winner) deferred.complete(failure)
+            failure
+        } catch (t: Throwable) {
+            if (winner) deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            if (winner) inFlightSearches.remove(cacheKey, deferred)
+        }
     }
 
     private suspend fun executeSearchWithBoundedRetry(
@@ -263,7 +293,7 @@ class JioSaavnSearchRepository(
             "https://saavn.sumit.co",
             "https://saavn.dev"
         )
-        private const val USER_AGENT = "MAYUR-Android/1.4 (HQAudioOptional)"
+        private const val USER_AGENT = "MAYUR-Android/1.5.9 (OptionalSecondaryProvider)"
         private const val DEFAULT_SEARCH_LIMIT = 10
         private const val MAX_CACHE_ENTRIES = 64
         private const val SEARCH_CACHE_TTL_MS = 10L * 60_000L
@@ -360,6 +390,8 @@ class JioSaavnSearchRepository(
                 allowPrivateHostsForTests = allowPrivateHostsForTests
             )
 
+            val hasLyrics = obj.optBoolean("hasLyrics", false) ||
+                obj.optString("hasLyrics").equals("true", ignoreCase = true)
             return JioSaavnTrack(
                 id = id,
                 title = title,
@@ -371,6 +403,7 @@ class JioSaavnSearchRepository(
                 year = year,
                 label = label,
                 explicitContent = explicit,
+                hasLyrics = hasLyrics,
                 artworkUrl = artworkUrl,
                 pageUrl = pageUrl,
                 downloadUrls = formats,
@@ -453,6 +486,7 @@ class JioSaavnSearchRepository(
                         Triple("m4a", "aac", "audio/mp4")
                 }
 
+                val rawSampleRate = obj.optInt("sampleRate", obj.optInt("sampleRateHz", 0)).coerceAtLeast(0)
                 parsed.add(
                     JioSaavnAudioFormat(
                         qualityLabelRaw = qualityRaw,
@@ -461,7 +495,8 @@ class JioSaavnSearchRepository(
                         container = container,
                         codec = codec,
                         mimeType = mimeType,
-                        isVerified320Kbps = bitrateKbps == 320
+                        isVerified320Kbps = bitrateKbps == 320,
+                        sampleRateHz = rawSampleRate
                     )
                 )
             }

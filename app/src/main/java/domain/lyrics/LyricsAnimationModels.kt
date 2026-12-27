@@ -412,9 +412,11 @@ data class LyricsVisualConfig(
     val glowIntensity: Float = 0.55f,
     val backgroundVisualIntensity: Float = 0.50f,
 
-    // 32 Font Pairs + Granular Typography
+    // 32 Font Pairs + Custom Imported Font + Granular Typography
     val fontPair: LyricsFontPairId = LyricsFontPairId.STAGE_GEOMETRIC,
     val useFontPair: Boolean = false,
+    val customFontId: String? = null,
+    val wordCapitalization: LyricsWordCapitalization = LyricsWordCapitalization.ORIGINAL,
     val activeWordSizeMultiplier: Float = 1.06f,
     val completedWordSizeMultiplier: Float = 1.00f,
     val upcomingWordSizeMultiplier: Float = 0.96f,
@@ -488,6 +490,7 @@ data class LyricsVisualConfig(
         particleDensity = particleDensity.coerceIn(0f, 1f),
         glowIntensity = glowIntensity.coerceIn(0f, 1f),
         backgroundVisualIntensity = backgroundVisualIntensity.coerceIn(0f, 1f),
+        customFontId = customFontId?.trim()?.takeIf { it.isNotEmpty() },
         activeWordSizeMultiplier = activeWordSizeMultiplier.coerceIn(0.85f, 1.40f),
         completedWordSizeMultiplier = completedWordSizeMultiplier.coerceIn(0.80f, 1.25f),
         upcomingWordSizeMultiplier = upcomingWordSizeMultiplier.coerceIn(0.75f, 1.15f),

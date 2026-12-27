@@ -304,7 +304,9 @@ data class AudioPerformanceSnapshot(
     val avgBlockProcessUs: Float = 0f,
     val maxBlockProcessUs: Float = 0f,
     val clippedSamplesPrevented: Long = 0L,
-    val parameterUpdateCount: Long = 0L
+    val parameterUpdateCount: Long = 0L,
+    val dspOverBudgetBlockCount: Long = 0L,
+    val lastBlockBudgetUs: Float = 0f
 )
 
 data class AudioSessionSnapshot(

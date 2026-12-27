@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import com.example.model.OnlinePlaybackStage
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,7 @@ class SonoraAudioEngine(private val context: Context) {
     private val tag = "SonoraAudioEngine"
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
     private val cacheManager = data.cache.SonoraMediaCacheManager.getInstance(context)
     val mayurEqController = com.example.mayureq.MayurEqHost.getInstance(context)
@@ -115,6 +117,16 @@ class SonoraAudioEngine(private val context: Context) {
 
     val activeOnlineBufferProfile: playback.OnlineAudioBufferProfile?
         get() = onlinePlaybackHandler.activeBufferProfile
+
+    val audioPlaybackDiagnosticsSnapshot: playback.AudioPlaybackMetricsSnapshot
+        get() = onlinePlaybackHandler.audioDiagnosticsSnapshot()
+
+    val offlinePlaybackDiagnosticsSnapshot: playback.OfflineAudioPlaybackSnapshot
+        get() = pcmPlayer.offlineDiagnostics.currentSnapshot()
+
+    fun recordOnlineExtractionDurationMs(durationMs: Long) {
+        onlinePlaybackHandler.recordExtractionDurationMs(durationMs)
+    }
 
     @Volatile
     private var lastRealTelemetryMs: Long = 0L
@@ -762,44 +774,80 @@ class SonoraAudioEngine(private val context: Context) {
         }
     }
 
+    private val decayFreqA = FloatArray(32)
+    private val decayFreqB = FloatArray(32)
+    private val decayWaveA = FloatArray(64)
+    private val decayWaveB = FloatArray(64)
+    private var decaySlot = 0
+
     private fun startVisualizerDecayLoop() {
         visualizerDecayJob?.cancel()
-        visualizerDecayJob = scope.launch {
+        visualizerDecayJob = scope.launch(Dispatchers.Default) {
             var phase = 0f
             while (isActive) {
-                delay(33L)
+                val interactive = powerManager?.isInteractive ?: true
+                if (!interactive) {
+                    delay(500L)
+                    continue
+                }
                 val now = System.currentTimeMillis()
                 if (isPlaying) {
                     if (now - lastRealTelemetryMs > 180L) {
-                        phase += 0.15f
-                        _visualizerFrequencies.value = FloatArray(32) { i ->
+                        // Gentle 50 ms (~20 Hz) zero-allocation fallback animation off Main thread
+                        phase += 0.22f
+                        val nextFreq = if (decaySlot == 0) decayFreqA else decayFreqB
+                        val nextWave = if (decaySlot == 0) decayWaveA else decayWaveB
+                        decaySlot = decaySlot xor 1
+                        for (i in 0 until 32) {
                             val f = (i + 1) * 0.4
-                            (0.45 * sin(phase * 1.5 + f) + 0.35 * cos(phase * 0.8 - f * 0.5) + 0.20 * sin(phase * 2.3 + i))
+                            nextFreq[i] = (0.45 * sin(phase * 1.5 + f) + 0.35 * cos(phase * 0.8 - f * 0.5) + 0.20 * sin(phase * 2.3 + i))
                                 .toFloat().coerceIn(0f, 1f)
                         }
-                        _waveformSamples.value = FloatArray(64) { i ->
+                        for (i in 0 until 64) {
                             val p = i * 0.15f + phase
-                            (0.7f * sin(p) + 0.3f * cos(p * 2.1f)).coerceIn(-1f, 1f)
+                            nextWave[i] = (0.7f * sin(p) + 0.3f * cos(p * 2.1f)).coerceIn(-1f, 1f)
                         }
+                        _visualizerFrequencies.value = nextFreq
+                        _waveformSamples.value = nextWave
+                        delay(50L)
+                    } else {
+                        delay(120L)
                     }
                 } else {
                     val curFreq = _visualizerFrequencies.value
                     val curWave = _waveformSamples.value
-                    val freqActive = curFreq.any { abs(it) > 0.002f }
-                    val waveActive = curWave.any { abs(it) > 0.002f }
-                    if (freqActive) {
-                        _visualizerFrequencies.value = FloatArray(curFreq.size) { i ->
-                            val v = curFreq[i] * 0.82f
-                            if (v > 0.002f) v else 0f
-                        }
+                    var freqActive = false
+                    for (v in curFreq) {
+                        if (abs(v) > 0.002f) { freqActive = true; break }
                     }
-                    if (waveActive) {
-                        _waveformSamples.value = FloatArray(curWave.size) { i ->
-                            val v = curWave[i] * 0.82f
-                            if (abs(v) > 0.002f) v else 0f
-                        }
+                    var waveActive = false
+                    for (v in curWave) {
+                        if (abs(v) > 0.002f) { waveActive = true; break }
                     }
-                    if (!freqActive && !waveActive) delay(500L)
+                    if (freqActive || waveActive) {
+                        val nextFreq = if (decaySlot == 0) decayFreqA else decayFreqB
+                        val nextWave = if (decaySlot == 0) decayWaveA else decayWaveB
+                        decaySlot = decaySlot xor 1
+                        if (freqActive) {
+                            for (i in nextFreq.indices) {
+                                val src = if (i < curFreq.size) curFreq[i] else 0f
+                                val v = src * 0.82f
+                                nextFreq[i] = if (v > 0.002f) v else 0f
+                            }
+                            _visualizerFrequencies.value = nextFreq
+                        }
+                        if (waveActive) {
+                            for (i in nextWave.indices) {
+                                val src = if (i < curWave.size) curWave[i] else 0f
+                                val v = src * 0.82f
+                                nextWave[i] = if (abs(v) > 0.002f) v else 0f
+                            }
+                            _waveformSamples.value = nextWave
+                        }
+                        delay(33L)
+                    } else {
+                        delay(500L)
+                    }
                 }
             }
         }
@@ -818,7 +866,7 @@ class SonoraAudioEngine(private val context: Context) {
         }
         crossfadeJob?.cancel()
         visualizerDecayJob?.cancel()
-        pcmPlayer.stop()
+        pcmPlayer.release()
         stopFallbackMediaPlayer()
         onlinePlaybackHandler.release()
         cacheManager.onMusicPlayerStateChanged(isOpen = false)

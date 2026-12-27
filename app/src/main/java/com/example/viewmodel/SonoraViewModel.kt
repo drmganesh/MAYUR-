@@ -865,6 +865,51 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         prefetchSavedIndiaLocationWeather()
     }
 
+    // --- Temporary New Year 2027 Special Celebration (Account-Free, Local Timezone Auto-Expiry) ---
+    val newYear2027Prefs = data.preferences.NewYear2027Preferences(application)
+    private val _newYear2027Phase = MutableStateFlow(
+        domain.celebration.NewYear2027Policy.phaseFor(System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+    )
+    val newYear2027Phase: StateFlow<domain.celebration.NewYear2027Policy.Phase> = _newYear2027Phase
+
+    private val _newYear2027ManualGreetingTrigger = MutableStateFlow(0L)
+    val newYear2027ManualGreetingTrigger: StateFlow<Long> = _newYear2027ManualGreetingTrigger
+
+    val newYear2027Settings: StateFlow<data.preferences.NewYear2027Settings> =
+        newYear2027Prefs.settingsFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = data.preferences.NewYear2027Settings.DEFAULT
+        )
+
+    fun refreshNewYear2027Phase(epochMs: Long = System.currentTimeMillis()) {
+        _newYear2027Phase.value = domain.celebration.NewYear2027Policy.phaseFor(
+            epochMs = epochMs,
+            zoneId = java.time.ZoneId.systemDefault()
+        )
+    }
+
+    fun updateNewYear2027Settings(
+        transform: (data.preferences.NewYear2027Settings) -> data.preferences.NewYear2027Settings
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            newYear2027Prefs.updateSettings(transform)
+        }
+    }
+
+    fun markNewYear2027GreetingDismissed() {
+        viewModelScope.launch(Dispatchers.IO) {
+            newYear2027Prefs.markGreetingDismissed()
+        }
+    }
+
+    fun requestOpenNewYear2027GreetingCard() {
+        refreshNewYear2027Phase()
+        if (_newYear2027Phase.value.isGreetingCardWindow) {
+            _newYear2027ManualGreetingTrigger.value = System.nanoTime()
+        }
+    }
+
     // --- Pan-India Hindu Festival Atmosphere Engine (Coexists with Weather, Zero Personal Permissions) ---
     val festivalAtmospherePrefs = data.preferences.FestivalAtmospherePreferences(application)
     val festivalRepository = data.festival.FestivalCalendarRepository(
@@ -1314,6 +1359,11 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _currentResolvedStream = MutableStateFlow<ResolvedOnlineStreamResult?>(null)
     val currentResolvedStream: StateFlow<ResolvedOnlineStreamResult?> = _currentResolvedStream.asStateFlow()
+
+    private val _activeProviderInfo = MutableStateFlow(
+        playback.OnlineProviderManager.buildActiveProviderInfo(null)
+    )
+    val activeProviderInfo: StateFlow<domain.hq.ActiveStreamProviderInfo> = _activeProviderInfo.asStateFlow()
 
     val onlineSavedTracks: StateFlow<List<Song>> = onlineLibraryRepository.savedTracksFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -3418,6 +3468,11 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
                             _currentResolvedStream.value = resolved
                         }
                     }
+                    collectorScope.launch {
+                        controller.activeProviderInfo.collect { info ->
+                            _activeProviderInfo.value = info
+                        }
+                    }
                 }
                 collectorScope.launch {
                     eng.visualizerFrequencies.collect { _visualizerFrequencies.value = it }
@@ -5149,15 +5204,29 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var pendingListeningSecondsToPersist = 0
+    private var lastListeningFlushDateKey = ""
+
     private fun recordListeningSecond() {
         val todayKey = synchronized(dateKeyFormatter) { dateKeyFormatter.format(java.util.Date()) }
-        preferences.addListeningTime(1, todayKey)
-        // Refresh live analytics state
-        val todaySec = preferences.getListeningTime(todayKey)
+        if (lastListeningFlushDateKey.isNotEmpty() && lastListeningFlushDateKey != todayKey && pendingListeningSecondsToPersist > 0) {
+            preferences.addListeningTime(pendingListeningSecondsToPersist, lastListeningFlushDateKey)
+            pendingListeningSecondsToPersist = 0
+        }
+        lastListeningFlushDateKey = todayKey
+        pendingListeningSecondsToPersist++
+        val basePersisted = preferences.getListeningTime(todayKey)
+        val totalTodaySec = basePersisted + pendingListeningSecondsToPersist
+        // Batch SharedPreferences disk/QueuedWork writes to every 10s instead of every 1s
+        if (pendingListeningSecondsToPersist >= 10) {
+            val delta = pendingListeningSecondsToPersist
+            pendingListeningSecondsToPersist = 0
+            preferences.addListeningTime(delta, todayKey)
+        }
         val cur = _dailyAnalytics.value
         _dailyAnalytics.value = cur.copy(
             dateKey = todayKey,
-            listenedSeconds = todaySec
+            listenedSeconds = totalTodaySec
         )
     }
 
@@ -8213,6 +8282,12 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        if (pendingListeningSecondsToPersist > 0 && lastListeningFlushDateKey.isNotEmpty()) {
+            val delta = pendingListeningSecondsToPersist
+            val dateKey = lastListeningFlushDateKey
+            pendingListeningSecondsToPersist = 0
+            preferences.addListeningTime(delta, dateKey)
+        }
         dynamicBackdropManager.release()
         musicReactiveVisualEngine.release()
         mayurAuthRepository.dispose()

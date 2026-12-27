@@ -69,8 +69,8 @@ data class OnlineAudioBufferProfile(
                 return OnlineAudioBufferProfile(
                     minBufferMs = 12_000,
                     maxBufferMs = 28_000,
-                    bufferForPlaybackMs = 350,
-                    bufferForPlaybackAfterRebufferMs = 1_300,
+                    bufferForPlaybackMs = 500,
+                    bufferForPlaybackAfterRebufferMs = 1_800,
                     targetBufferBytes = 4 * MB,
                     backBufferMs = 3_000,
                     tierLabel = "low_ram"
@@ -80,8 +80,8 @@ data class OnlineAudioBufferProfile(
                 NetworkConnectivityMonitor.NetworkQualityTier.FAST -> OnlineAudioBufferProfile(
                     minBufferMs = 18_000,
                     maxBufferMs = 50_000,
-                    bufferForPlaybackMs = 250,
-                    bufferForPlaybackAfterRebufferMs = 1_000,
+                    bufferForPlaybackMs = 300,
+                    bufferForPlaybackAfterRebufferMs = 1_500,
                     targetBufferBytes = 6 * MB,
                     backBufferMs = 5_000,
                     tierLabel = "fast_network"
@@ -91,8 +91,8 @@ data class OnlineAudioBufferProfile(
                 NetworkConnectivityMonitor.NetworkQualityTier.OFFLINE -> OnlineAudioBufferProfile(
                     minBufferMs = 24_000,
                     maxBufferMs = 60_000,
-                    bufferForPlaybackMs = 450,
-                    bufferForPlaybackAfterRebufferMs = 1_500,
+                    bufferForPlaybackMs = 750,
+                    bufferForPlaybackAfterRebufferMs = 2_500,
                     targetBufferBytes = 8 * MB,
                     backBufferMs = 5_000,
                     tierLabel = "constrained_network"
@@ -101,8 +101,8 @@ data class OnlineAudioBufferProfile(
                 NetworkConnectivityMonitor.NetworkQualityTier.STANDARD -> OnlineAudioBufferProfile(
                     minBufferMs = 20_000,
                     maxBufferMs = 55_000,
-                    bufferForPlaybackMs = 320,
-                    bufferForPlaybackAfterRebufferMs = 1_200,
+                    bufferForPlaybackMs = 450,
+                    bufferForPlaybackAfterRebufferMs = 1_800,
                     targetBufferBytes = 6 * MB,
                     backBufferMs = 5_000,
                     tierLabel = "standard_network"

@@ -722,6 +722,14 @@ fun HomeScreen(
                 ) { mode ->
                     when (mode) {
                         HomeMusicMode.OFFLINE -> {
+                            val ny2027HomeState = ui.celebration.LocalNewYear2027State.current
+                            val ny2027MixSongs = remember(recentlyPlayed, favorites, allSongs) {
+                                ui.celebration.selectNewYear2027Soundtrack(
+                                    recentlyPlayed = recentlyPlayed,
+                                    favorites = favorites,
+                                    allSongs = allSongs
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -742,6 +750,21 @@ fun HomeScreen(
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(26.dp)
                                 ) {
+                                    if (ny2027HomeState.isSeasonalVisualActive) {
+                                        item(key = "new_year_2027_banner", contentType = "ny2027_banner") {
+                                            ui.celebration.NewYear2027HomeBanner(
+                                                state = ny2027HomeState,
+                                                screenVisible = screenVisible && homeMusicMode == HomeMusicMode.OFFLINE,
+                                                availableTracksCount = ny2027MixSongs.size,
+                                                onOpenGreetingCard = { viewModel.requestOpenNewYear2027GreetingCard() },
+                                                onPlayNewYearMix = if (ny2027MixSongs.isNotEmpty()) {
+                                                    { viewModel.playCollection(ny2027MixSongs, shuffle = false) }
+                                                } else null,
+                                                onPhaseBoundaryCrossed = { viewModel.refreshNewYear2027Phase() }
+                                            )
+                                        }
+                                    }
+
                                     // Empty local library fallback
                                     if (allSongs.isEmpty()) {
                                         item(key = "empty_library_state", contentType = "empty_library") {

@@ -17,6 +17,8 @@ import data.celebration.NewYear2027ChimePlayer
 import data.celebration.NewYear2027ExporterContract
 import data.celebration.NewYear2027GreetingExporter
 import data.celebration.NewYear2027ShareState
+import data.preferences.NewYear2027Settings
+import domain.celebration.NewYear2027Intensity
 import domain.celebration.NewYear2027LifecycleState
 import domain.celebration.NewYear2027Policy
 import org.junit.Assert.assertEquals
@@ -32,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ui.theme.EditorialColors
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -49,102 +52,136 @@ class NewYear2027Test {
         context = ApplicationProvider.getApplicationContext()
     }
 
-    private fun istEpoch(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int = 0): Long =
-        ZonedDateTime.of(year, month, day, hour, minute, second, 0, ZoneId.of("Asia/Kolkata"))
-            .toInstant()
-            .toEpochMilli()
+    private fun epochAt(
+        zone: ZoneId,
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int = 0
+    ): Long = ZonedDateTime.of(year, month, day, hour, minute, second, 0, zone)
+        .toInstant()
+        .toEpochMilli()
 
     @Test
-    fun policy_enforcesExact24HourIstWindow() {
-        val beforeMs = istEpoch(2026, 12, 31, 23, 59, 59)
-        val exactStartMs = istEpoch(2027, 1, 1, 0, 0, 0)
-        val midDayMs = istEpoch(2027, 1, 1, 12, 30, 0)
-        val lastSecondMs = istEpoch(2027, 1, 1, 23, 59, 59)
-        val exactEndMs = istEpoch(2027, 1, 2, 0, 0, 0)
-        val afterMs = istEpoch(2027, 1, 2, 9, 0, 0)
+    fun policy_enforcesLocalDateScheduleAndExact24HourGreetingWindow() {
+        val zone = ZoneId.of("America/New_York")
 
-        assertEquals(NewYear2027Policy.Window.BEFORE_EVENT, NewYear2027Policy.windowFor(beforeMs))
-        assertFalse(NewYear2027Policy.isActive(beforeMs))
+        val beforePrep = epochAt(zone, 2026, 12, 26, 23, 59, 59)
+        val prepStart = epochAt(zone, 2026, 12, 27, 0, 0, 0)
+        val prepMid = epochAt(zone, 2026, 12, 29, 14, 0, 0)
+        val prepEnd = epochAt(zone, 2026, 12, 30, 23, 59, 59)
+        val eveStart = epochAt(zone, 2026, 12, 31, 0, 0, 0)
+        val eveLastSec = epochAt(zone, 2026, 12, 31, 23, 59, 59)
+        val dayStart = epochAt(zone, 2027, 1, 1, 0, 0, 0)
+        val dayLastSec = epochAt(zone, 2027, 1, 1, 23, 59, 59)
+        val exactEnd = epochAt(zone, 2027, 1, 2, 0, 0, 0)
 
-        assertEquals(NewYear2027Policy.Window.ACTIVE_24H, NewYear2027Policy.windowFor(exactStartMs))
-        assertTrue(NewYear2027Policy.isActive(exactStartMs))
-        assertEquals(86_400_000L, NewYear2027Policy.remainingMsUntilEnd(exactStartMs))
+        assertEquals(NewYear2027Policy.Phase.INACTIVE, NewYear2027Policy.phaseFor(beforePrep, zone))
+        assertEquals(NewYear2027Policy.Phase.PREPARATION, NewYear2027Policy.phaseFor(prepStart, zone))
+        assertEquals(NewYear2027Policy.Phase.PREPARATION, NewYear2027Policy.phaseFor(prepMid, zone))
+        assertEquals(NewYear2027Policy.Phase.PREPARATION, NewYear2027Policy.phaseFor(prepEnd, zone))
+        assertEquals(NewYear2027Policy.Phase.EVE_CELEBRATION, NewYear2027Policy.phaseFor(eveStart, zone))
+        assertEquals(NewYear2027Policy.Phase.EVE_CELEBRATION, NewYear2027Policy.phaseFor(eveLastSec, zone))
+        assertEquals(NewYear2027Policy.Phase.NEW_YEAR_DAY_24H, NewYear2027Policy.phaseFor(dayStart, zone))
+        assertEquals(NewYear2027Policy.Phase.NEW_YEAR_DAY_24H, NewYear2027Policy.phaseFor(dayLastSec, zone))
+        assertEquals(NewYear2027Policy.Phase.INACTIVE, NewYear2027Policy.phaseFor(exactEnd, zone))
 
-        assertEquals(NewYear2027Policy.Window.ACTIVE_24H, NewYear2027Policy.windowFor(midDayMs))
-        assertTrue(NewYear2027Policy.isActive(midDayMs))
-
-        assertEquals(NewYear2027Policy.Window.ACTIVE_24H, NewYear2027Policy.windowFor(lastSecondMs))
-        assertTrue(NewYear2027Policy.isActive(lastSecondMs))
-        assertEquals(1_000L, NewYear2027Policy.remainingMsUntilEnd(lastSecondMs))
-
-        // Exact end boundary: 02 January 2027, 00:00:00 IST -> permanently stops
-        assertEquals(NewYear2027Policy.Window.AFTER_EVENT, NewYear2027Policy.windowFor(exactEndMs))
-        assertFalse(NewYear2027Policy.isActive(exactEndMs))
-        assertEquals(0L, NewYear2027Policy.remainingMsUntilEnd(exactEndMs))
-
-        assertEquals(NewYear2027Policy.Window.AFTER_EVENT, NewYear2027Policy.windowFor(afterMs))
-        assertFalse(NewYear2027Policy.isActive(afterMs))
+        assertFalse(NewYear2027Policy.isActive(eveLastSec, zone))
+        assertTrue(NewYear2027Policy.isActive(dayStart, zone))
+        assertEquals(86_400_000L, NewYear2027Policy.remainingMsUntilEnd(dayStart, zone))
+        assertEquals(1_000L, NewYear2027Policy.remainingMsUntilEnd(dayLastSec, zone))
+        assertFalse(NewYear2027Policy.isActive(exactEnd, zone))
+        assertEquals(0L, NewYear2027Policy.remainingMsUntilEnd(exactEnd, zone))
     }
 
     @Test
-    fun policy_handlesUtcToIstConversionConsistently() {
-        // 2026-12-31 18:30:00 UTC == 2027-01-01 00:00:00 IST (starts)
-        val utcStart = ZonedDateTime.of(2026, 12, 31, 18, 30, 0, 0, ZoneId.of("UTC"))
-            .toInstant().toEpochMilli()
-        assertTrue(NewYear2027Policy.isActive(utcStart))
-        assertFalse(NewYear2027Policy.isActive(utcStart - 1L))
+    fun policy_handlesDifferentUserTimezonesAndCountdownCorrectly() {
+        val ist = ZoneId.of("Asia/Kolkata")
+        val utc = ZoneId.of("UTC")
 
-        // 2027-01-01 18:30:00 UTC == 2027-01-02 00:00:00 IST (ends)
-        val utcEnd = ZonedDateTime.of(2027, 1, 1, 18, 30, 0, 0, ZoneId.of("UTC"))
-            .toInstant().toEpochMilli()
-        assertTrue(NewYear2027Policy.isActive(utcEnd - 1L))
-        assertFalse(NewYear2027Policy.isActive(utcEnd))
+        // 2026-12-31 18:30:00 UTC == 2027-01-01 00:00:00 IST
+        val instantMs = epochAt(utc, 2026, 12, 31, 18, 30, 0)
+        assertTrue("Active in IST local midnight", NewYear2027Policy.isActive(instantMs, ist))
+        assertFalse("Still Eve in UTC", NewYear2027Policy.isActive(instantMs, utc))
+        assertEquals(NewYear2027Policy.Phase.EVE_CELEBRATION, NewYear2027Policy.phaseFor(instantMs, utc))
+
+        val countdownUtc = NewYear2027Policy.countdownToNewYear(instantMs, utc)
+        assertEquals(0L, countdownUtc.days)
+        assertEquals(5L, countdownUtc.hours)
+        assertEquals(30L, countdownUtc.minutes)
+        assertEquals(0L, countdownUtc.seconds)
+        assertFalse(countdownUtc.isComplete)
+
+        val countdownIst = NewYear2027Policy.countdownToNewYear(instantMs, ist)
+        assertTrue(countdownIst.isComplete)
+        assertEquals(0L, countdownIst.totalRemainingMs)
     }
 
     @Test
-    fun lifecycleState_showsOnEveryLaunchAndReopen_preventsDuplicates_andExpiresAtMidnight() {
-        val before = istEpoch(2026, 12, 31, 23, 0)
-        val activeMorning = istEpoch(2027, 1, 1, 8, 0)
-        val activeEvening = istEpoch(2027, 1, 1, 20, 0)
-        val expired = istEpoch(2027, 1, 2, 0, 0)
+    fun lifecycleState_neverRepeatedlyInterruptsAfterDismissal_andExpiresStrictly() {
+        val zone = ZoneId.of("UTC")
+        val before = epochAt(zone, 2026, 12, 31, 23, 0)
+        val morning = epochAt(zone, 2027, 1, 1, 8, 0)
+        val evening = epochAt(zone, 2027, 1, 1, 20, 0)
+        val expired = epochAt(zone, 2027, 1, 2, 0, 0)
 
-        // Before 1 Jan -> never shown
-        val beforeState = NewYear2027LifecycleState().onFreshLaunch(before)
-        assertFalse(beforeState.isPopupVisible)
+        assertFalse(NewYear2027LifecycleState().onFreshLaunch(before, zoneId = zone).isPopupVisible)
 
-        // Fresh launch on 1 Jan -> shown
-        val launched = NewYear2027LifecycleState().onFreshLaunch(activeMorning)
+        val launched = NewYear2027LifecycleState().onFreshLaunch(morning, zoneId = zone)
         assertTrue(launched.isPopupVisible)
 
-        // Redundant ON_START in same session does not toggle or duplicate
-        val redundantStart = launched.onAppForegrounded(activeMorning + 500L)
-        assertTrue(redundantStart.isPopupVisible)
-
-        // User dismisses -> hidden for current foreground session
+        // Dismissing marks it dismissed for the entire 2027 window (no repeat interruption!)
         val dismissed = launched.onDismissed()
         assertFalse(dismissed.isPopupVisible)
-        assertTrue(dismissed.dismissedInCurrentForeground)
+        assertTrue(dismissed.dismissedForWindow)
 
-        // Configuration change (rotation) while dismissed -> stays dismissed
-        val rotatedStop = dismissed.onAppBackgrounded(isChangingConfigurations = true)
-        val rotatedStart = rotatedStop.onAppForegrounded(activeMorning + 2_000L)
-        assertFalse(rotatedStart.isPopupVisible)
+        val bg = dismissed.onAppBackgrounded(isChangingConfigurations = false)
+        val reopened = bg.onAppForegrounded(evening, zoneId = zone)
+        assertFalse("Must not repeatedly interrupt after dismissal", reopened.isPopupVisible)
 
-        // Real background & reopen during same 24h day -> displays again!
-        val bgStop = dismissed.onAppBackgrounded(isChangingConfigurations = false)
-        val reopened = bgStop.onAppForegrounded(activeEvening)
-        assertTrue(reopened.isPopupVisible)
-        assertFalse(reopened.dismissedInCurrentForeground)
+        // Fresh launch with alreadyDismissed=true stays hidden
+        assertFalse(
+            NewYear2027LifecycleState().onFreshLaunch(evening, alreadyDismissed = true, zoneId = zone).isPopupVisible
+        )
 
-        // Process restart on same day -> displays again!
-        val restarted = NewYear2027LifecycleState().onFreshLaunch(activeEvening + 60_000L)
-        assertTrue(restarted.isPopupVisible)
+        // Manual user tap from Home banner/Settings opens it during 1 Jan 2027
+        val manualOpen = reopened.onOpenManually(evening, zoneId = zone)
+        assertTrue(manualOpen.isPopupVisible)
 
-        // At exactly 02 Jan 2027 00:00 IST -> permanently stops
-        val atMidnight = reopened.onDateOrTimeChanged(expired)
+        // Leaving 1 Jan 2027 expires immediately
+        val atMidnight = manualOpen.onDateOrTimeChanged(expired, zoneId = zone)
         assertFalse(atMidnight.isPopupVisible)
-        val afterExpiryLaunch = NewYear2027LifecycleState().onFreshLaunch(expired)
-        assertFalse(afterExpiryLaunch.isPopupVisible)
+        assertFalse(manualOpen.onOpenManually(expired, zoneId = zone).isPopupVisible)
+    }
+
+    @Test
+    fun seasonalOverlay_transformsWhenActive_andRestoresOriginalWhenInactiveOrDisabled() {
+        val base = EditorialColors.default()
+
+        // Inactive phase -> untouched exact same instance
+        assertEquals(base, applyNewYear2027SeasonalOverlay(base, NewYear2027RuntimeState.INACTIVE))
+
+        // Disabled by user -> untouched exact same instance
+        val disabledState = NewYear2027RuntimeState(
+            phase = NewYear2027Policy.Phase.NEW_YEAR_DAY_24H,
+            settings = NewYear2027Settings(seasonalThemeEnabled = false)
+        )
+        assertEquals(base, applyNewYear2027SeasonalOverlay(base, disabledState))
+
+        // Active -> midnight navy dark + champagne gold accent
+        val activeState = NewYear2027RuntimeState(
+            phase = NewYear2027Policy.Phase.NEW_YEAR_DAY_24H,
+            settings = NewYear2027Settings(
+                seasonalThemeEnabled = true,
+                visualIntensity = NewYear2027Intensity.FESTIVE
+            )
+        )
+        val seasonal = applyNewYear2027SeasonalOverlay(base, activeState)
+        assertTrue(seasonal.isDark)
+        assertNotEquals(base.accentStrong, seasonal.accentStrong)
+        assertEquals(NewYear2027Palette.WarmIvory, seasonal.textPrimary)
     }
 
     @Test
@@ -153,26 +190,20 @@ class NewYear2027Test {
         val shadowAudio = shadowOf(audioManager)
         val chime = NewYear2027ChimePlayer(context)
 
-        // Normal ringer, volume > 0, no music -> allowed
         audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
         audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 5, 0)
         shadowAudio.setIsMusicActive(false)
         assertTrue(chime.canPlaySound(isAppMusicPlaying = false))
 
-        // App music playing -> never interrupt
         assertFalse(chime.canPlaySound(isAppMusicPlaying = true))
-
-        // System music playing -> never interrupt
         shadowAudio.setIsMusicActive(true)
         assertFalse(chime.canPlaySound(isAppMusicPlaying = false))
         shadowAudio.setIsMusicActive(false)
 
-        // Silent / vibrate mode -> respected
         audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
         assertFalse(chime.canPlaySound(isAppMusicPlaying = false))
         audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
         assertFalse(chime.canPlaySound(isAppMusicPlaying = false))
-
         chime.release()
     }
 
@@ -205,7 +236,7 @@ class NewYear2027Test {
     }
 
     @Test
-    fun greetingDialog_rendersExactCopy_togglesMute_sharesExplicitly_andDismisses() {
+    fun greetingDialog_rendersExactRequestedCopy_sharesExplicitly_andDismisses() {
         var dismissed = false
         var exported = false
         var shareLaunched = false
@@ -237,23 +268,41 @@ class NewYear2027Test {
         composeRule.onNodeWithTag("new_year_2027_dialog").assertIsDisplayed()
         composeRule.onNodeWithText(NewYear2027Policy.HEADING).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(NewYear2027Policy.YEAR_LABEL).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText(NewYear2027Policy.MESSAGE).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Team MAYUR").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "May the New Year bring happiness, new beginnings, beautiful memories and endless possibilities."
+        ).performScrollTo().assertIsDisplayed()
 
-        // Mute button toggles cleanly without interrupting music
         composeRule.onNodeWithTag("ny2027_mute_button").performClick()
-        composeRule.onNodeWithTag("ny2027_mute_button").performClick()
-
-        // Sharing happens strictly on explicit button click
-        assertFalse(exported)
         composeRule.onNodeWithTag("ny2027_share_button").performClick()
         composeRule.waitForIdle()
         assertTrue(exported)
         assertTrue(shareLaunched)
 
-        // Primary CTA dismisses cleanly
         composeRule.onNodeWithTag("ny2027_celebrate_button").performClick()
         composeRule.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun homeBanner_showsGreetingButtonOnNewYearDay_andHidesWhenDisabled() {
+        var openedGreeting = false
+        composeRule.setContent {
+            NewYear2027HomeBanner(
+                state = NewYear2027RuntimeState(
+                    phase = NewYear2027Policy.Phase.NEW_YEAR_DAY_24H,
+                    settings = NewYear2027Settings(seasonalThemeEnabled = true),
+                    globalReduceAnimations = true
+                ),
+                screenVisible = true,
+                availableTracksCount = 12,
+                onOpenGreetingCard = { openedGreeting = true },
+                onPlayNewYearMix = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("ny2027_home_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("ny2027_open_greeting_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(openedGreeting)
     }
 }

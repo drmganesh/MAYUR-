@@ -4,7 +4,7 @@ SONORA integrates open-source libraries to power online audio stream extraction,
 
 ## NewPipe Extractor
 - **Project:** TeamNewPipe / NewPipeExtractor
-- **Version:** `v0.27.1`
+- **Version:** `v0.27.2` (pinned locally as `v0.27.2-sonora.1`)
 - **Repository:** https://github.com/TeamNewPipe/NewPipeExtractor
 - **License:** GNU General Public License v3.0 (GPL-3.0)
 - **License Text:** https://www.gnu.org/licenses/gpl-3.0.en.html

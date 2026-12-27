@@ -22,6 +22,8 @@ class BassTrebleToneProcessor {
         highShelf.processBlockStereoInPlace(stereo, frameCount)
     }
 
+    fun isUnitySettled(): Boolean = lowShelf.isUnitySettled() && highShelf.isUnitySettled()
+
     fun reset() {
         lowShelf.resetState()
         highShelf.resetState()
@@ -58,6 +60,13 @@ class GraphicEQProcessor {
         }
     }
 
+    fun isUnitySettled(): Boolean {
+        for (i in stages.indices) {
+            if (!stages[i].isUnitySettled()) return false
+        }
+        return true
+    }
+
     fun reset() {
         for (i in stages.indices) stages[i].resetState()
     }
@@ -90,6 +99,13 @@ class ParametricEQProcessor {
                 stage.processBlockStereoInPlace(stereo, frameCount)
             }
         }
+    }
+
+    fun isUnitySettled(): Boolean {
+        for (i in stages.indices) {
+            if (!stages[i].isUnitySettled()) return false
+        }
+        return true
     }
 
     fun reset() {

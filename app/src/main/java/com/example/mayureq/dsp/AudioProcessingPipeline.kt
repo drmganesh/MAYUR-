@@ -1,5 +1,6 @@
 package com.example.mayureq.dsp
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -12,7 +13,8 @@ import kotlin.math.max
  *         -> Compressor -> Stereo Balance -> Limiter -> Output
  *
  * Safe to invoke directly inside high-priority audio callbacks (zero locks, zero heap
- * allocations, zero file/database/network access).
+ * allocations, zero file/database/network access). External track-discontinuity flush
+ * requests are queued atomically and executed strictly on the audio thread.
  */
 class AudioProcessingPipeline(
     private val parameterController: AudioParameterController,
@@ -26,11 +28,25 @@ class AudioProcessingPipeline(
     private val balanceProcessor = StereoBalanceProcessor()
     private val limiterProcessor = LimiterProcessor()
 
+    private val pendingFlush = AtomicBoolean(false)
     private var lastConfiguredSampleRate = -1
+
+    @Volatile
+    private var bypassSettled: Boolean = false
 
     @Volatile
     var lastProcessedDspVersion: Long = -1L
         private set
+
+    /**
+     * Returns true when EQ is disabled AND all smoothing ramps/filters have settled at unity,
+     * allowing audio bridges like [com.example.mayureq.playback.MayurMedia3AudioProcessor] to
+     * pass PCM bytes through cleanly with zero float conversion overhead.
+     */
+    fun isBypassSettled(): Boolean {
+        val state = parameterController.activeState.get()
+        return !state.enabled && bypassSettled && !pendingFlush.get()
+    }
 
     /**
      * Processes interleaved stereo Float32 frames in-place:
@@ -39,6 +55,10 @@ class AudioProcessingPipeline(
     fun processStereoFloatInPlace(stereo: FloatArray, frameCount: Int, sampleRateHz: Int) {
         if (frameCount <= 0 || stereo.size < frameCount * 2) return
         val startNs = System.nanoTime()
+
+        if (pendingFlush.compareAndSet(true, false)) {
+            resetProcessorsOnAudioThread()
+        }
 
         val state = parameterController.activeState.get()
         val fs = sampleRateHz.coerceIn(8_000, 384_000)
@@ -49,22 +69,27 @@ class AudioProcessingPipeline(
             balanceProcessor.configureSampleRate(fs)
         }
 
-        // Compute input peak cleanly (zero allocations)
-        var inPeak = 0f
         val sampleCount = frameCount * 2
-        for (i in 0 until sampleCount) {
-            val v = stereo[i]
-            if (v.isFinite()) {
-                val a = abs(v)
-                if (a > inPeak) inPeak = a
-            }
-        }
-
+        var inPeak = 0f
         var compGrDb = 0f
         var limGrDb = 0f
         var clippedPrevented = 0L
+        var outPeak = 0f
 
         if (state.enabled) {
+            bypassSettled = false
+
+            // Sanitize non-finite input samples and compute input peak in one pass
+            for (i in 0 until sampleCount) {
+                val v = stereo[i]
+                if (v.isFinite()) {
+                    val a = abs(v)
+                    if (a > inPeak) inPeak = a
+                } else {
+                    stereo[i] = 0f
+                }
+            }
+
             // 1. Preamp (manual + auto-headroom)
             preampProcessor.processInPlace(stereo, frameCount, state.preampLinearGain)
 
@@ -125,44 +150,63 @@ class AudioProcessingPipeline(
                 sampleRateHz = fs
             )
             clippedPrevented = limiterProcessor.clippedSamplesPreventedInLastBlock
-        } else {
-            // Clean unity bypass: ensure filters settle smoothly to avoid clicks on disable/enable
-            preampProcessor.processInPlace(stereo, frameCount, 1.0)
-            toneProcessor.processInPlace(
-                stereo, frameCount, BiquadCoefficients.UNITY, BiquadCoefficients.UNITY, state.rampSamples
-            )
-            graphicEqProcessor.processInPlace(
-                stereo, frameCount, state.graphicCoeffs, 0, state.rampSamples
-            )
-            parametricEqProcessor.processInPlace(
-                stereo, frameCount, state.parametricCoeffs, 0, state.rampSamples
-            )
-            balanceProcessor.processInPlace(stereo, frameCount, 0f)
-            compressorProcessor.reset()
 
-            // Still guard against non-finite samples during bypass
+            // Compute output peak
             for (i in 0 until sampleCount) {
-                val s = stereo[i]
-                if (!s.isFinite()) {
-                    stereo[i] = 0f
-                } else if (s > 1f) {
-                    stereo[i] = 1f
-                    clippedPrevented++
-                } else if (s < -1f) {
-                    stereo[i] = -1f
-                    clippedPrevented++
+                val a = abs(stereo[i])
+                if (a > outPeak) outPeak = a
+            }
+        } else {
+            if (!bypassSettled) {
+                // Smoothly settle all active stages to unity to avoid clicks when disabling EQ
+                preampProcessor.processInPlace(stereo, frameCount, 1.0)
+                toneProcessor.processInPlace(
+                    stereo, frameCount, BiquadCoefficients.UNITY, BiquadCoefficients.UNITY, state.rampSamples
+                )
+                graphicEqProcessor.processInPlace(
+                    stereo, frameCount, state.graphicCoeffs, 0, state.rampSamples
+                )
+                parametricEqProcessor.processInPlace(
+                    stereo, frameCount, state.parametricCoeffs, 0, state.rampSamples
+                )
+                balanceProcessor.processInPlace(stereo, frameCount, 0f)
+                compressorProcessor.reset()
+                limiterProcessor.reset()
+                if (preampProcessor.isUnitySettled() &&
+                    toneProcessor.isUnitySettled() &&
+                    graphicEqProcessor.isUnitySettled() &&
+                    parametricEqProcessor.isUnitySettled() &&
+                    balanceProcessor.isUnitySettled()
+                ) {
+                    bypassSettled = true
                 }
+            }
+
+            // Single-pass sanitize + input/output peak metering during bypass
+            for (i in 0 until sampleCount) {
+                var s = stereo[i]
+                if (!s.isFinite()) {
+                    s = 0f
+                    stereo[i] = 0f
+                } else {
+                    val rawAbs = abs(s)
+                    if (rawAbs > inPeak) inPeak = rawAbs
+                    if (s > 1f) {
+                        s = 1f
+                        stereo[i] = 1f
+                        clippedPrevented++
+                    } else if (s < -1f) {
+                        s = -1f
+                        stereo[i] = -1f
+                        clippedPrevented++
+                    }
+                }
+                val a = abs(s)
+                if (a > outPeak) outPeak = a
             }
         }
 
         lastProcessedDspVersion = state.version
-
-        // Compute output peak
-        var outPeak = 0f
-        for (i in 0 until sampleCount) {
-            val a = abs(stereo[i])
-            if (a > outPeak) outPeak = a
-        }
 
         performanceMonitor.recordBlock(
             frameCount = frameCount,
@@ -171,12 +215,22 @@ class AudioProcessingPipeline(
             compressorGrDb = compGrDb,
             limiterGrDb = limGrDb,
             clippedPrevented = clippedPrevented,
-            elapsedNs = max(0L, System.nanoTime() - startNs)
+            elapsedNs = max(0L, System.nanoTime() - startNs),
+            sampleRateHz = fs
         )
     }
 
-    /** Clears filter and envelope histories on track discontinuity/seek without dropping config. */
+    /**
+     * Thread-safe, lock-free flush request. Consumed strictly on the audio thread at the start
+     * of the next [processStereoFloatInPlace] call so main-thread transitions never race with
+     * non-volatile biquad or dynamics registers.
+     */
     fun flushState() {
+        pendingFlush.set(true)
+    }
+
+    private fun resetProcessorsOnAudioThread() {
+        bypassSettled = false
         toneProcessor.reset()
         graphicEqProcessor.reset()
         parametricEqProcessor.reset()

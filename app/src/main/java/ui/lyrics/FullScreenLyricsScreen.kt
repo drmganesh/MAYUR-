@@ -451,8 +451,9 @@ fun FullScreenLyricsContent(
         }
     }
 
-    val lyricFontFamily = remember(appearance.fontFamily) {
-        when (appearance.fontFamily) {
+    val customLyricFontFamily = rememberCustomLyricsFontFamily(appearance.visualConfig.customFontId)
+    val lyricFontFamily = remember(appearance.fontFamily, customLyricFontFamily) {
+        customLyricFontFamily ?: when (appearance.fontFamily) {
             LyricsFontFamilyOption.OUTFIT -> OutfitFontFamily
             LyricsFontFamilyOption.PLUS_JAKARTA -> PlusJakartaFontFamily
             LyricsFontFamilyOption.SERIF -> FontFamily.Serif

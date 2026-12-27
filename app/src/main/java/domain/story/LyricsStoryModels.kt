@@ -9,6 +9,7 @@ import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
+import domain.lyrics.LyricsWordCapitalization
 import domain.lyrics.SyncedLyricLine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -130,6 +131,8 @@ data class StoryBackgroundConfig(
 data class StoryTypographyConfig(
     val fontPair: LyricsFontPairId = LyricsFontPairId.STAGE_GEOMETRIC,
     val useFontPair: Boolean = true,
+    val customFontId: String? = null,
+    val wordCapitalization: LyricsWordCapitalization = LyricsWordCapitalization.ORIGINAL,
     val fontSizeScale: Float = 1.0f,
     val fontWeight: LyricsFontWeightOption = LyricsFontWeightOption.EXTRABOLD,
     val activeWordColorArgb: Long = 0xFFFFD54FL,
@@ -430,6 +433,8 @@ data class StoryProject(
             animationIntensity = animationIntensity.coerceIn(0f, 1f),
             fontPair = typography.fontPair,
             useFontPair = typography.useFontPair,
+            customFontId = typography.customFontId?.trim()?.takeIf { it.isNotEmpty() },
+            wordCapitalization = typography.wordCapitalization,
             activeWordWeight = typography.fontWeight,
             letterSpacingSp = typography.letterSpacingSp,
             textAlignment = typography.textAlignment,
@@ -483,6 +488,8 @@ data class StoryProject(
                 typography = StoryTypographyConfig(
                     fontPair = v.fontPair,
                     useFontPair = true,
+                    customFontId = v.customFontId,
+                    wordCapitalization = v.wordCapitalization,
                     fontWeight = v.activeWordWeight,
                     activeWordColorArgb = if (v.useCustomWordColors) v.activeWordColorArgb else appearance.customHighlightColorArgb,
                     completedWordColorArgb = v.completedWordColorArgb,

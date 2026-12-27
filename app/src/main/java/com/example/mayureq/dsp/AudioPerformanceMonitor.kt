@@ -16,6 +16,8 @@ class AudioPerformanceMonitor {
     private val totalBlocks = AtomicLong(0L)
     private val totalProcessNs = AtomicLong(0L)
     private val maxBlockProcessNs = AtomicLong(0L)
+    private val overBudgetBlocks = AtomicLong(0L)
+    private val lastBlockBudgetNs = AtomicLong(0L)
 
     // IEEE-754 float bits stored in AtomicInteger for zero-allocation lock-free reads/writes
     private val inputPeakBits = AtomicInteger(0f.toRawBits())
@@ -34,7 +36,8 @@ class AudioPerformanceMonitor {
         compressorGrDb: Float,
         limiterGrDb: Float,
         clippedPrevented: Long,
-        elapsedNs: Long
+        elapsedNs: Long,
+        sampleRateHz: Int = 48_000
     ) {
         processedFrames.addAndGet(frameCount.toLong())
         if (clippedPrevented > 0L) clippedSamplesPrevented.addAndGet(clippedPrevented)
@@ -46,24 +49,31 @@ class AudioPerformanceMonitor {
                 if (maxBlockProcessNs.compareAndSet(prevMax, elapsedNs)) break
                 prevMax = maxBlockProcessNs.get()
             }
+            if (frameCount > 0 && sampleRateHz > 0) {
+                val budgetNs = (frameCount.toLong() * 1_000_000_000L) / sampleRateHz.toLong()
+                lastBlockBudgetNs.lazySet(budgetNs)
+                if (elapsedNs > budgetNs / 2L) {
+                    overBudgetBlocks.incrementAndGet()
+                }
+            }
         }
 
         // Smooth decay peak meters so UI readouts stay readable without stalling
         val prevIn = Float.fromBits(inputPeakBits.get())
         val nextIn = if (inputPeakLinear >= prevIn) inputPeakLinear else prevIn * 0.88f
-        inputPeakBits.set(nextIn.toRawBits())
+        inputPeakBits.lazySet(nextIn.toRawBits())
 
         val prevOut = Float.fromBits(outputPeakBits.get())
         val nextOut = if (outputPeakLinear >= prevOut) outputPeakLinear else prevOut * 0.88f
-        outputPeakBits.set(nextOut.toRawBits())
+        outputPeakBits.lazySet(nextOut.toRawBits())
 
         val prevComp = Float.fromBits(compGrBits.get())
         val nextComp = if (compressorGrDb >= prevComp) compressorGrDb else prevComp * 0.85f
-        compGrBits.set(nextComp.toRawBits())
+        compGrBits.lazySet(nextComp.toRawBits())
 
         val prevLim = Float.fromBits(limiterGrBits.get())
         val nextLim = if (limiterGrDb >= prevLim) limiterGrDb else prevLim * 0.85f
-        limiterGrBits.set(nextLim.toRawBits())
+        limiterGrBits.lazySet(nextLim.toRawBits())
     }
 
     fun snapshot(): AudioPerformanceSnapshot {
@@ -81,7 +91,9 @@ class AudioPerformanceMonitor {
             avgBlockProcessUs = avgUs,
             maxBlockProcessUs = maxUs,
             clippedSamplesPrevented = clippedSamplesPrevented.get(),
-            parameterUpdateCount = parameterUpdates.get()
+            parameterUpdateCount = parameterUpdates.get(),
+            dspOverBudgetBlockCount = overBudgetBlocks.get(),
+            lastBlockBudgetUs = lastBlockBudgetNs.get().toFloat() / 1000f
         )
     }
 
@@ -93,5 +105,7 @@ class AudioPerformanceMonitor {
         maxBlockProcessNs.set(0L)
         totalBlocks.set(0L)
         totalProcessNs.set(0L)
+        overBudgetBlocks.set(0L)
+        lastBlockBudgetNs.set(0L)
     }
 }

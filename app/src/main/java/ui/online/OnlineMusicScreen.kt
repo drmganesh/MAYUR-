@@ -257,21 +257,27 @@ fun OnlineMusicScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Online Music",
-                                    fontFamily = OutfitFontFamily,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = titleFontSize,
-                                    letterSpacing = (-0.6).sp,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(end = 8.dp)
-                                        .testTag("online_music_title")
-                                )
+                                ) {
+                                    Text(
+                                        text = "Online Music",
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = titleFontSize,
+                                        letterSpacing = (-0.6).sp,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("online_music_title")
+                                    )
+                                    ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                                }
                                 IconButton(
                                     onClick = { viewModel.refreshOnlineDiscovery(forceRefresh = true) },
                                     modifier = Modifier

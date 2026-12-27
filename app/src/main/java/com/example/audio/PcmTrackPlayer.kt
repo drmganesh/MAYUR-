@@ -13,8 +13,11 @@ import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.io.FileInputStream
@@ -45,6 +48,13 @@ class PcmTrackPlayer(
 ) {
     private val tag = "PcmTrackPlayer"
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+
+    val offlineDiagnostics = playback.OfflineAudioDiagnostics().also { diag ->
+        if (mayurAudioEngine != null) {
+            diag.dspPerformanceProvider = { mayurAudioEngine.performanceMonitor.snapshot() }
+        }
+    }
 
     private val activeGeneration = AtomicLong(0L)
     private val stopRequested = AtomicBoolean(false)
@@ -87,7 +97,16 @@ class PcmTrackPlayer(
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
 
-    // Pre-allocated telemetry double-buffers (eliminates GC allocations on the real-time audio thread)
+    // Background visualizer worker so DFT math & StateFlow emissions never run on THREAD_PRIORITY_AUDIO
+    private val visLock = Any()
+    private var visThread: HandlerThread? = null
+    private var visHandler: Handler? = null
+    private val visTaskPending = AtomicBoolean(false)
+    private val visCopyBuf = FloatArray(128 * 2)
+    @Volatile
+    private var visCopyFrameCount = 0
+    @Volatile
+    private var visCopySampleRate = 48_000
     private val waveBufA = FloatArray(64)
     private val waveBufB = FloatArray(64)
     private val binsBufA = FloatArray(32)
@@ -97,6 +116,27 @@ class PcmTrackPlayer(
     private val oscCosW = DoubleArray(32)
     private val oscSinW = DoubleArray(32)
     private var lastUnderrunCount = 0
+    private var lastUnderrunCheckElapsedMs = 0L
+    private var lastInteractiveCheckElapsedMs = 0L
+    private var cachedScreenInteractive = true
+    @Volatile
+    private var activeTrackBufferBytes = 0
+    @Volatile
+    private var activeTrackBufferDurationMs = 0L
+    @Volatile
+    private var activeTrackIsBluetooth = false
+
+    private fun ensureVisHandler(): Handler? {
+        synchronized(visLock) {
+            visHandler?.let { return it }
+            return runCatching {
+                val ht = HandlerThread("SonoraVisWorker", Process.THREAD_PRIORITY_BACKGROUND)
+                ht.start()
+                visThread = ht
+                Handler(ht.looper).also { visHandler = it }
+            }.getOrNull()
+        }
+    }
 
     val durationMs: Long
         get() = durationAtomicMs.get()
@@ -159,6 +199,7 @@ class PcmTrackPlayer(
         var codec: MediaCodec? = null
         var audioTrack: AudioTrack? = null
         var firstFrameCommitted = false
+        offlineDiagnostics.markTrackStarted(uri.toString())
 
         try {
             extractor = MediaExtractor()
@@ -193,6 +234,7 @@ class PcmTrackPlayer(
                 0L
             }
             durationAtomicMs.set(durMs)
+            offlineDiagnostics.recordFormat(mime, initialSampleRate, initialChannels, initialEncoding)
 
             val isRawPcm = mime.equals("audio/raw", ignoreCase = true)
             var decoder: MediaCodec? = null
@@ -210,16 +252,26 @@ class PcmTrackPlayer(
                 } catch (_: Throwable) {
                 }
 
+                val decStartMs = SystemClock.elapsedRealtime()
                 decoder = MediaCodec.createDecoderByType(mime).also {
                     codec = it
                     it.configure(trackFormat, null, null, 0)
                     it.start()
                 }
+                val decInitMs = (SystemClock.elapsedRealtime() - decStartMs).coerceAtLeast(0L)
+                val decName = runCatching { decoder.name }.getOrDefault(mime)
+                offlineDiagnostics.recordDecoderInitialized(decName, decInitMs)
             }
 
             if (stopRequested.get() || activeGeneration.get() != generation) {
                 return
             }
+
+            // Flush stale DSP filter state and publish stream format ONCE before processing frame 0
+            // (never between frame 0 and frame 1, which causes an audible track-start click).
+            mayurAudioEngine?.onTrackDiscontinuity()
+            mayurAudioEngine?.onStreamFormatChanged(initialSampleRate, initialChannels.coerceIn(1, 2))
+            lastUnderrunCheckElapsedMs = SystemClock.elapsedRealtime()
 
             val commitPreparedIfFirstFrame: (AudioTrack) -> Unit = { track ->
                 if (!firstFrameCommitted && activeGeneration.get() == generation && !stopRequested.get()) {
@@ -228,7 +280,6 @@ class PcmTrackPlayer(
                     isPlaying = !isPausedState
                     val sid = track.audioSessionId
                     audioSessionId = sid
-                    mayurAudioEngine?.onTrackDiscontinuity()
                     mainHandler.post {
                         if (activeGeneration.get() == generation && !stopRequested.get()) {
                             onPrepared(sid, durMs)
@@ -281,6 +332,7 @@ class PcmTrackPlayer(
             }
         } catch (t: Throwable) {
             Log.w(tag, "PCM pipeline fallback triggered (${t.message})")
+            offlineDiagnostics.recordError(t.message ?: "Unsupported PCM stream", triggersFallback = true)
             if (!stopRequested.get() && activeGeneration.get() == generation) {
                 val resumeMs = if (firstFrameCommitted) currentPositionAtomicMs.get().coerceAtLeast(0L) else 0L
                 mainHandler.post {
@@ -383,7 +435,9 @@ class PcmTrackPlayer(
             }
 
             rawBuf.clear()
+            val readStartMs = SystemClock.elapsedRealtime()
             val sampleSize = extractor.readSampleData(rawBuf, 0)
+            offlineDiagnostics.recordReadDurationMs(SystemClock.elapsedRealtime() - readStartMs)
             if (sampleSize < 0) break
 
             val sampleTimeMs = (extractor.sampleTime / 1000L).coerceAtLeast(0L)
@@ -396,7 +450,6 @@ class PcmTrackPlayer(
                 if (stereoFloats.size < neededFloats) stereoFloats = FloatArray(neededFloats)
                 if (outShorts.size < neededFloats) outShorts = ShortArray(neededFloats)
 
-                mayurAudioEngine?.onStreamFormatChanged(sampleRate, channelCount.coerceIn(1, 2))
                 decodePcmBytesToStereoFloat(rawBuf, pcmEncoding, channelCount, frameCount, stereoFloats)
                 mayurAudioEngine?.pipeline?.processStereoFloatInPlace(stereoFloats, frameCount, sampleRate)
                 stereoFloatToShorts(stereoFloats, outShorts, frameCount)
@@ -460,7 +513,7 @@ class PcmTrackPlayer(
 
             var fedInput = false
             if (!sawInputEos) {
-                val inIdx = codec.dequeueInputBuffer(10_000L)
+                val inIdx = codec.dequeueInputBuffer(2_000L)
                 if (inIdx >= 0) {
                     val inputBuf = codec.getInputBuffer(inIdx)
                     if (inputBuf != null) {
@@ -471,7 +524,9 @@ class PcmTrackPlayer(
                                 throw IllegalStateException("Packet size ($needed) exceeds codec input capacity (${inputBuf.capacity()})")
                             }
                         }
+                        val readStartMs = SystemClock.elapsedRealtime()
                         val sampleSize = extractor.readSampleData(inputBuf, 0)
+                        offlineDiagnostics.recordReadDurationMs(SystemClock.elapsedRealtime() - readStartMs)
                         if (sampleSize < 0) {
                             codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             sawInputEos = true
@@ -489,7 +544,7 @@ class PcmTrackPlayer(
             }
 
             // Drain all currently decoded output buffers before looping back to input
-            var drainTimeout = if (fedInput && !sawInputEos) 2_000L else 10_000L
+            var drainTimeout = if (fedInput && !sawInputEos) 1_000L else 4_000L
             drainLoop@ while (!stopRequested.get() && activeGeneration.get() == generation && !sawOutputEos) {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, drainTimeout)
                 drainTimeout = 0L
@@ -588,13 +643,14 @@ class PcmTrackPlayer(
         var trackRetries = 0
         var zeroRetries = 0
 
+        val writeStartMs = SystemClock.elapsedRealtime()
         while (written < sampleCount &&
             !stopRequested.get() &&
             activeGeneration.get() == generation &&
             !isPausedState &&
             !seekRequested.get()
         ) {
-            val maxChunkSamples = 512 * 2 // 512 stereo frames (~10.7 ms @ 48 kHz) per blocking write
+            val maxChunkSamples = 1024 * 2 // 1024 stereo frames (~21.3 ms @ 48 kHz) reduces syscall overhead
             val toWrite = minOf(sampleCount - written, maxChunkSamples)
             val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 currentTrack.write(shorts, written, toWrite, AudioTrack.WRITE_BLOCKING)
@@ -607,22 +663,26 @@ class PcmTrackPlayer(
                 zeroRetries = 0
             } else if (result == 0) {
                 zeroRetries++
-                if (zeroRetries > 60) {
+                if (zeroRetries > 120) {
                     throw IllegalStateException("AudioTrack write stalled (0 bytes written)")
                 }
                 try {
-                    Thread.sleep(4L)
+                    Thread.sleep(2L)
                 } catch (_: InterruptedException) {
                     break
                 }
             } else if ((result == AudioTrack.ERROR_DEAD_OBJECT || result == AudioTrack.ERROR_INVALID_OPERATION) && trackRetries < 2) {
                 trackRetries++
                 Log.w(tag, "AudioTrack error ($result) — recovering AudioTrack cleanly")
+                offlineDiagnostics.recordError("AudioTrack write code=$result (recovering #$trackRetries)", triggersFallback = false)
                 currentTrack = rebuildAudioTrack(currentTrack, sampleRate)
                 onTrackRebuilt(currentTrack)
             } else {
                 throw IllegalStateException("AudioTrack write failed (code=$result)")
             }
+        }
+        if (written > 0) {
+            offlineDiagnostics.recordFeedWriteCompleted(SystemClock.elapsedRealtime() - writeStartMs)
         }
         return currentTrack
     }
@@ -655,7 +715,14 @@ class PcmTrackPlayer(
         val newTrack = createStereoAudioTrack(sampleRate)
         activeAudioTrack = newTrack
         audioSessionId = newTrack.audioSessionId
+        lastUnderrunCount = 0
         customPlaybackParamsApplied = false
+        offlineDiagnostics.recordAudioTrackInitialized(
+            bufferBytes = activeTrackBufferBytes,
+            bufferDurationMs = activeTrackBufferDurationMs,
+            bluetooth = activeTrackIsBluetooth,
+            isRebuild = false
+        )
         applyVolumeToTrack(newTrack, volumeScale)
         applyPlaybackParams(newTrack, playbackSpeed, playbackPitch)
         if (!isPausedState && activeGeneration.get() == generation && !stopRequested.get()) {
@@ -688,13 +755,14 @@ class PcmTrackPlayer(
             throw IllegalStateException("AudioTrack rejected sampleRate=$sampleRate (minBuf=$minBuf)")
         }
         val isBluetoothOutput = isBluetoothAudioConnected()
-        val rawBuf = if (isBluetoothOutput) {
-            maxOf(minBuf * 3, 24576)
-        } else {
-            maxOf(minBuf * 2, 16384)
-        }
-        // Align to stereo 16-bit frame boundary (4 bytes per frame)
-        val bufferSize = ((rawBuf + 3) / 4) * 4
+        val bufferSize = computeTargetBufferBytes(
+            sampleRate = sampleRate,
+            minBuf = minBuf,
+            isBluetoothOutput = isBluetoothOutput
+        )
+        activeTrackBufferBytes = bufferSize
+        activeTrackBufferDurationMs = (bufferSize.toLong() * 1000L) / (sampleRate.toLong() * 4L)
+        activeTrackIsBluetooth = isBluetoothOutput
 
         val format = AudioFormat.Builder()
             .setSampleRate(sampleRate)
@@ -757,7 +825,14 @@ class PcmTrackPlayer(
         val newTrack = createStereoAudioTrack(sampleRate)
         activeAudioTrack = newTrack
         audioSessionId = newTrack.audioSessionId
+        lastUnderrunCount = 0
         customPlaybackParamsApplied = false
+        offlineDiagnostics.recordAudioTrackInitialized(
+            bufferBytes = activeTrackBufferBytes,
+            bufferDurationMs = activeTrackBufferDurationMs,
+            bluetooth = activeTrackIsBluetooth,
+            isRebuild = true
+        )
         applyVolumeToTrack(newTrack, volumeScale)
         applyPlaybackParams(newTrack, playbackSpeed, playbackPitch)
         if (!isPausedState && !stopRequested.get()) {
@@ -800,6 +875,7 @@ class PcmTrackPlayer(
         val clamped = positionMs.coerceIn(0L, durationAtomicMs.get().coerceAtLeast(positionMs.coerceAtLeast(0L)))
         pendingSeekMs.set(clamped)
         seekRequested.set(true)
+        offlineDiagnostics.recordSeek(clamped)
         synchronized(pauseLock) {
             pauseLock.notifyAll()
         }
@@ -895,23 +971,54 @@ class PcmTrackPlayer(
         sampleRate: Int,
         lastPushMs: Long
     ): Long {
-        val now = System.currentTimeMillis()
-        if (now - lastPushMs < 33L) return lastPushMs
-
-        // Periodic underrun health check on API 24+ (pure integer read, zero allocation)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        val now = SystemClock.elapsedRealtime()
+        // Gentle 500 ms underrun poll (avoid hammering AudioTrack native locks every 33 ms)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && now - lastUnderrunCheckElapsedMs >= 500L) {
+            lastUnderrunCheckElapsedMs = now
             activeAudioTrack?.let { tr ->
                 try {
                     val ur = tr.underrunCount
                     if (ur > lastUnderrunCount) {
                         lastUnderrunCount = ur
-                        Log.w(tag, "AudioTrack underrun detected (count=$ur)")
+                        offlineDiagnostics.recordUnderrun(ur)
                     }
                 } catch (_: Throwable) {
                 }
             }
         }
 
+        // Refresh screen-interactive flag at most every 500 ms; skip visualizer work when screen is off
+        if (now - lastInteractiveCheckElapsedMs >= 500L) {
+            lastInteractiveCheckElapsedMs = now
+            cachedScreenInteractive = powerManager?.isInteractive ?: true
+        }
+        if (!cachedScreenInteractive) return lastPushMs
+        if (now - lastPushMs < 33L) return lastPushMs
+
+        // Offload DFT + StateFlow publish off THREAD_PRIORITY_AUDIO onto background HandlerThread
+        if (visTaskPending.compareAndSet(false, true)) {
+            val handler = ensureVisHandler()
+            if (handler != null) {
+                val framesToCopy = frameCount.coerceAtMost(128)
+                System.arraycopy(stereoFloats, 0, visCopyBuf, 0, framesToCopy * 2)
+                visCopyFrameCount = framesToCopy
+                visCopySampleRate = sampleRate
+                handler.post {
+                    try {
+                        computeAndEmitVisualizerFrame(visCopyBuf, visCopyFrameCount, visCopySampleRate)
+                    } finally {
+                        visTaskPending.set(false)
+                    }
+                }
+            } else {
+                visTaskPending.set(false)
+            }
+        }
+        return now
+    }
+
+    private fun computeAndEmitVisualizerFrame(stereoFloats: FloatArray, frameCount: Int, sampleRate: Int) {
+        if (frameCount <= 0) return
         val wave = if (telemetrySlot == 0) waveBufA else waveBufB
         val bins = if (telemetrySlot == 0) binsBufA else binsBufB
         telemetrySlot = telemetrySlot xor 1
@@ -950,8 +1057,6 @@ class PcmTrackPlayer(
         }
 
         onVisualizerFrame(bins, wave)
-        // Telemetry emitted cleanly without 360/8D azimuth updates
-        return now
     }
 
     private fun decodePcmBytesToStereoFloat(
@@ -961,6 +1066,36 @@ class PcmTrackPlayer(
         frameCount: Int,
         outStereo: FloatArray
     ) {
+        // Fast bounds-check-free loops for the three dominant local audio formats
+        if (encoding == AudioFormat.ENCODING_PCM_16BIT) {
+            if (channels == 2 && buf.remaining() >= frameCount * 4) {
+                val invShort = 1f / 32768f
+                val total = frameCount * 2
+                for (i in 0 until total) {
+                    outStereo[i] = buf.short * invShort
+                }
+                return
+            }
+            if (channels == 1 && buf.remaining() >= frameCount * 2) {
+                val invShort = 1f / 32768f
+                var dst = 0
+                for (f in 0 until frameCount) {
+                    val m = buf.short * invShort
+                    outStereo[dst] = m
+                    outStereo[dst + 1] = m
+                    dst += 2
+                }
+                return
+            }
+        } else if (encoding == AudioFormat.ENCODING_PCM_FLOAT && channels == 2 && buf.remaining() >= frameCount * 8) {
+            val total = frameCount * 2
+            for (i in 0 until total) {
+                val v = buf.float
+                outStereo[i] = if (v.isFinite()) v else 0f
+            }
+            return
+        }
+
         for (f in 0 until frameCount) {
             var left = 0f
             var right = 0f
@@ -1050,10 +1185,12 @@ class PcmTrackPlayer(
     }
 
     private fun safeReleaseTrack(track: AudioTrack?) {
+        if (track == null) return
         try {
-            track?.pause()
-            track?.flush()
-            track?.release()
+            track.pause()
+            track.flush()
+            track.release()
+            offlineDiagnostics.recordAudioTrackReleased()
         } catch (_: Throwable) {
         }
     }
@@ -1073,6 +1210,46 @@ class PcmTrackPlayer(
         try {
             extractor?.release()
         } catch (_: Throwable) {
+        }
+    }
+
+    fun release() {
+        stop()
+        synchronized(visLock) {
+            visHandler?.removeCallbacksAndMessages(null)
+            visHandler = null
+            runCatching { visThread?.quitSafely() }
+            visThread = null
+        }
+    }
+
+    companion object {
+        private const val FRAME_BYTES_STEREO_16 = 4
+        private const val WIRED_TARGET_BUFFER_MS = 180L
+        private const val BLUETOOTH_TARGET_BUFFER_MS = 260L
+        private const val WIRED_MAX_TARGET_BYTES = 262_144
+        private const val BLUETOOTH_MAX_TARGET_BYTES = 393_216
+
+        /**
+         * Computes a sample-rate-aware, frame-aligned AudioTrack buffer size so 44.1 kHz,
+         * 48 kHz, 96 kHz, and 192 kHz tracks all maintain consistent playback duration cushions
+         * (~180 ms wired/speaker, ~260 ms Bluetooth) without blindly inflating latency.
+         */
+        internal fun computeTargetBufferBytes(
+            sampleRate: Int,
+            minBuf: Int,
+            isBluetoothOutput: Boolean
+        ): Int {
+            val safeSr = sampleRate.coerceIn(8_000, 192_000)
+            val targetMs = if (isBluetoothOutput) BLUETOOTH_TARGET_BUFFER_MS else WIRED_TARGET_BUFFER_MS
+            val minMultiplier = if (isBluetoothOutput) 3 else 2
+            val capBytes = if (isBluetoothOutput) BLUETOOTH_MAX_TARGET_BYTES else WIRED_MAX_TARGET_BYTES
+            val durationBytes = ((safeSr.toLong() * FRAME_BYTES_STEREO_16 * targetMs) / 1000L)
+                .coerceAtMost(capBytes.toLong())
+                .toInt()
+            val floorBytes = minBuf.coerceAtLeast(4096) * minMultiplier
+            val rawBuf = maxOf(floorBytes, durationBytes)
+            return ((rawBuf + 3) / 4) * 4
         }
     }
 }

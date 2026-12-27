@@ -58,6 +58,8 @@ import com.example.ui.theme.PlusJakartaFontFamily
 import domain.lyrics.LyricsAnimationMath
 import domain.lyrics.LyricsSyncEngine
 import domain.lyrics.LyricsTextAlignMode
+import domain.lyrics.applyWordCapitalization
+import ui.lyrics.rememberCustomLyricsFontFamily
 import domain.lyrics.SyncedLyricLine
 import domain.story.StoryAspectRatio
 import domain.story.StoryBackgroundMode
@@ -89,6 +91,11 @@ fun LyricsStoryPreviewCanvas(
     val typo = project.typography.clamped()
     val visual = remember(project) { project.toLyricsVisualConfig() }
     val resolvedPair = remember(typo.fontPair) { typo.fontPair.resolve() }
+    val customFontFamily = rememberCustomLyricsFontFamily(typo.customFontId)
+    val activeFamily = customFontFamily ?: resolvedPair.activeFamily
+    val completedFamily = customFontFamily ?: resolvedPair.completedFamily
+    val upcomingFamily = customFontFamily ?: resolvedPair.upcomingFamily
+    val supportingFamily = customFontFamily ?: resolvedPair.supportingFamily
     val density = LocalDensity.current
 
     val activeLineState = remember(clippedLines, clipTimeMs) {
@@ -321,12 +328,12 @@ fun LyricsStoryPreviewCanvas(
                                     )
                                 }
                                 Text(
-                                    text = wordText,
+                                    text = applyWordCapitalization(wordText, typo.wordCapitalization),
                                     textAlign = textAlign,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     style = TextStyle(
-                                        fontFamily = resolvedPair.activeFamily,
+                                        fontFamily = activeFamily,
                                         fontSize = fSize.sp,
                                         fontWeight = typo.fontWeight.toComposeFontWeight(),
                                         fontStyle = if (resolvedPair.italicActiveDefault) FontStyle.Italic else FontStyle.Normal,
@@ -411,10 +418,13 @@ fun LyricsStoryPreviewCanvas(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp, alignH),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
+                                            var prevEndedWithSpace = true
                                             line.words.forEachIndexed { wIdx, word ->
                                                 val isActive = wIdx == wh.activeWordIndex
                                                 val isDone = wh.activeWordIndex >= 0 && wIdx < wh.activeWordIndex
                                                 val progress = if (isActive) wh.activeWordProgress else if (isDone) 1f else 0f
+                                                val capStart = prevEndedWithSpace
+                                                prevEndedWithSpace = word.trailingWhitespace.isNotEmpty()
                                                 val t = LyricsAnimationMath.computeWordTransform(
                                                     style = project.animationStyle,
                                                     wordIndex = wIdx,
@@ -425,10 +435,14 @@ fun LyricsStoryPreviewCanvas(
                                                     reduceMotion = false
                                                 )
                                                 Text(
-                                                    text = word.text.trimEnd(),
+                                                    text = applyWordCapitalization(
+                                                        text = word.text.trimEnd(),
+                                                        mode = typo.wordCapitalization,
+                                                        capitalizeFirstLetter = capStart
+                                                    ),
                                                     style = if (isActive) {
                                                         TextStyle(
-                                                            fontFamily = resolvedPair.activeFamily,
+                                                            fontFamily = activeFamily,
                                                             fontSize = sizeSp.sp,
                                                             fontWeight = typo.fontWeight.toComposeFontWeight(),
                                                             fontStyle = if (resolvedPair.italicActiveDefault) FontStyle.Italic else FontStyle.Normal,
@@ -438,7 +452,7 @@ fun LyricsStoryPreviewCanvas(
                                                         )
                                                     } else {
                                                         TextStyle(
-                                                            fontFamily = if (isDone) resolvedPair.completedFamily else resolvedPair.upcomingFamily,
+                                                            fontFamily = if (isDone) completedFamily else upcomingFamily,
                                                             fontSize = sizeSp.sp,
                                                             fontWeight = if (isDone) FontWeight.Bold else FontWeight.Medium,
                                                             letterSpacing = typo.letterSpacingSp.sp,
@@ -462,12 +476,12 @@ fun LyricsStoryPreviewCanvas(
                                     }
                                 } else {
                                     Text(
-                                        text = line.text,
+                                        text = applyWordCapitalization(line.text, typo.wordCapitalization),
                                         textAlign = textAlign,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         style = TextStyle(
-                                            fontFamily = if (isCurrent) resolvedPair.activeFamily else resolvedPair.supportingFamily,
+                                            fontFamily = if (isCurrent) activeFamily else supportingFamily,
                                             fontSize = sizeSp.sp,
                                             fontWeight = if (isCurrent) typo.fontWeight.toComposeFontWeight() else FontWeight.Medium,
                                             fontStyle = if (!isCurrent && resolvedPair.italicSupportingDefault) FontStyle.Italic else FontStyle.Normal,

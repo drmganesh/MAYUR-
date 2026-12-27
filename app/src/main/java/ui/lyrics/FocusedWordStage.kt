@@ -57,6 +57,7 @@ import domain.lyrics.LyricsAppearanceConfig
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.WordAnimationTransform
+import domain.lyrics.applyWordCapitalization
 
 /**
  * Builds a crisp word-swap transition keyed strictly by the selected animation style and speed.
@@ -244,7 +245,8 @@ fun FocusedWordStage(
                         )
                     } else emptyList()
 
-                    val wordFontFamily = resolvedPair?.activeFamily ?: fontFamily
+                    val customFontFamily = rememberCustomLyricsFontFamily(visual.customFontId)
+                    val wordFontFamily = customFontFamily ?: resolvedPair?.activeFamily ?: fontFamily
                     val wordFontSizeSp = (appearance.fontSizeSp * 1.85f * visual.activeWordSizeMultiplier +
                         visual.activeWordEmphasis * 4f).coerceIn(30f, 76f)
                     val activeShadow = remember(
@@ -272,7 +274,7 @@ fun FocusedWordStage(
                         }
 
                         Text(
-                            text = wordState.text,
+                            text = applyWordCapitalization(wordState.text, visual.wordCapitalization),
                             textAlign = textAlign,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,

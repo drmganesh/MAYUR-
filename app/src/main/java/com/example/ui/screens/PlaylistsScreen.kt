@@ -270,13 +270,19 @@ fun PlaylistsScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                         }
                         Column {
-                            Text(
-                                text = "Playlists",
-                                fontFamily = OutfitFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 28.sp,
-                                color = colors.textPrimary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Playlists",
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 28.sp,
+                                    color = colors.textPrimary
+                                )
+                                ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                            }
                             Text(
                                 text = "${playlists.size} custom • 4 smart mixes",
                                 fontFamily = PlusJakartaFontFamily,

@@ -4,11 +4,17 @@ import com.example.model.Song
 import domain.hq.JioSaavnAudioFormat
 import domain.hq.JioSaavnLegalNotice
 import domain.hq.JioSaavnTrack
+import domain.hq.StreamUrlVerificationResult
 import domain.online.AudioQualityPreference
 import domain.online.OnlineAudioStreamOption
 import domain.online.ResolvedOnlineStreamResult
 import domain.online.StreamDeliveryType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import util.SecureUrlValidator
+import java.io.IOException
 
 /**
  * Resolves a verified [JioSaavnTrack] into a [ResolvedOnlineStreamResult] compatible with
@@ -16,6 +22,7 @@ import util.SecureUrlValidator
  */
 class JioSaavnStreamResolver(
     private val metadataRepository: JioSaavnMetadataRepository,
+    private val okHttpClient: OkHttpClient = JioSaavnSearchRepository.defaultClient(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val allowPrivateHostsForTests: Boolean = false
 ) {
@@ -58,11 +65,11 @@ class JioSaavnStreamResolver(
                 isAudioOnly = true,
                 isLossless = false,
                 headers = mapOf(
-                    "User-Agent" to "MAYUR-Android/1.4 (Media3)",
+                    "User-Agent" to "MAYUR-Android/1.5.9 (Media3)",
                     "Accept" to "*/*"
                 ),
                 extractedAtMs = now,
-                sampleRateHz = 0,
+                sampleRateHz = fmt.sampleRateHz.coerceAtLeast(0),
                 audioChannels = 2
             )
         }
@@ -136,6 +143,73 @@ class JioSaavnStreamResolver(
             }
             is JioSaavnMetadataRepository.MetadataResponse.Failure -> null
         }
+    }
+
+    /**
+     * Verifies a candidate remote stream URL before playback using strict HTTPS/SSRF validation
+     * and a lightweight HTTP HEAD request (falling back to a 1-byte Range GET only on HTTP 405).
+     */
+    suspend fun verifyStreamUrl(rawUrl: String): StreamUrlVerificationResult = withContext(Dispatchers.IO) {
+        val safeUrl = SecureUrlValidator.parseSafeHttpUrl(
+            rawUrl = rawUrl,
+            allowHttp = allowPrivateHostsForTests,
+            allowPrivateHosts = allowPrivateHostsForTests
+        ) ?: return@withContext StreamUrlVerificationResult(
+            isValid = false,
+            reason = "Stream URL rejected by security validator."
+        )
+
+        try {
+            val headReq = Request.Builder()
+                .url(safeUrl)
+                .head()
+                .header("User-Agent", "MAYUR-Android/1.5.9 (Media3)")
+                .build()
+
+            okHttpClient.newCall(headReq).execute().use { resp ->
+                if (resp.code == 405 || resp.code == 501) {
+                    val rangeReq = Request.Builder()
+                        .url(safeUrl)
+                        .get()
+                        .header("Range", "bytes=0-0")
+                        .header("User-Agent", "MAYUR-Android/1.5.9 (Media3)")
+                        .build()
+                    okHttpClient.newCall(rangeReq).execute().use { rangeResp ->
+                        val ok = rangeResp.isSuccessful || rangeResp.code == 206
+                        val contentType = rangeResp.header("Content-Type")
+                        return@withContext StreamUrlVerificationResult(
+                            isValid = ok && isAcceptableAudioContentType(contentType),
+                            httpStatusCode = rangeResp.code,
+                            contentType = contentType,
+                            contentLengthBytes = rangeResp.body?.contentLength() ?: -1L,
+                            reason = if (ok) "Verified via byte-range probe" else "HTTP ${rangeResp.code}"
+                        )
+                    }
+                }
+                val contentType = resp.header("Content-Type")
+                val ok = resp.isSuccessful && isAcceptableAudioContentType(contentType)
+                StreamUrlVerificationResult(
+                    isValid = ok,
+                    httpStatusCode = resp.code,
+                    contentType = contentType,
+                    contentLengthBytes = resp.header("Content-Length")?.toLongOrNull() ?: -1L,
+                    reason = if (ok) "Verified" else "HTTP ${resp.code} (${contentType ?: "unknown content type"})"
+                )
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (ioe: IOException) {
+            StreamUrlVerificationResult(isValid = false, reason = ioe.message ?: "Network error verifying stream URL.")
+        }
+    }
+
+    private fun isAcceptableAudioContentType(rawType: String?): Boolean {
+        if (rawType.isNullOrBlank()) return true // CDN may omit Content-Type on HEAD
+        val lower = rawType.lowercase(java.util.Locale.ROOT)
+        return lower.startsWith("audio/") ||
+            lower.startsWith("video/mp4") ||
+            lower.contains("octet-stream") ||
+            lower.contains("mp4")
     }
 
     private fun selectBestOptionForPreference(

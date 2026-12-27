@@ -25,6 +25,7 @@ import domain.lyrics.LyricsScrollSpeed
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsTimingState
 import domain.lyrics.LyricsVisualConfig
+import domain.lyrics.LyricsWordCapitalization
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -83,6 +84,8 @@ class LyricsPreferences(private val context: Context) {
 
         val FONT_PAIR = stringPreferencesKey("lyrics_font_pair")
         val USE_FONT_PAIR = booleanPreferencesKey("lyrics_use_font_pair")
+        val CUSTOM_FONT_ID = stringPreferencesKey("lyrics_custom_font_id")
+        val WORD_CAPITALIZATION = stringPreferencesKey("lyrics_word_capitalization")
         val ACTIVE_WORD_SIZE_MULT = floatPreferencesKey("lyrics_active_word_size_mult")
         val COMPLETED_WORD_SIZE_MULT = floatPreferencesKey("lyrics_completed_word_size_mult")
         val UPCOMING_WORD_SIZE_MULT = floatPreferencesKey("lyrics_upcoming_word_size_mult")
@@ -166,6 +169,10 @@ class LyricsPreferences(private val context: Context) {
                     ?.let { runCatching { LyricsFontPairId.valueOf(it) }.getOrNull() }
                     ?: vDef.fontPair,
                 useFontPair = prefs[Keys.USE_FONT_PAIR] ?: vDef.useFontPair,
+                customFontId = prefs[Keys.CUSTOM_FONT_ID]?.takeIf { it.isNotBlank() },
+                wordCapitalization = prefs[Keys.WORD_CAPITALIZATION]
+                    ?.let { runCatching { LyricsWordCapitalization.valueOf(it) }.getOrNull() }
+                    ?: vDef.wordCapitalization,
                 activeWordSizeMultiplier = prefs[Keys.ACTIVE_WORD_SIZE_MULT] ?: vDef.activeWordSizeMultiplier,
                 completedWordSizeMultiplier = prefs[Keys.COMPLETED_WORD_SIZE_MULT] ?: vDef.completedWordSizeMultiplier,
                 upcomingWordSizeMultiplier = prefs[Keys.UPCOMING_WORD_SIZE_MULT] ?: vDef.upcomingWordSizeMultiplier,
@@ -342,6 +349,8 @@ class LyricsPreferences(private val context: Context) {
 
             prefs[Keys.FONT_PAIR] = v.fontPair.name
             prefs[Keys.USE_FONT_PAIR] = v.useFontPair
+            prefs[Keys.CUSTOM_FONT_ID] = v.customFontId.orEmpty()
+            prefs[Keys.WORD_CAPITALIZATION] = v.wordCapitalization.name
             prefs[Keys.ACTIVE_WORD_SIZE_MULT] = v.activeWordSizeMultiplier
             prefs[Keys.COMPLETED_WORD_SIZE_MULT] = v.completedWordSizeMultiplier
             prefs[Keys.UPCOMING_WORD_SIZE_MULT] = v.upcomingWordSizeMultiplier

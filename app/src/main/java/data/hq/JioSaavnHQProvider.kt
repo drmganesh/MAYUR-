@@ -44,6 +44,13 @@ class JioSaavnHQProvider(
         allowPrivateHostsForTests = allowPrivateHostsForTests
     )
 
+    val catalogRepository = JioSaavnCatalogRepository(
+        okHttpClient = okHttpClient,
+        baseUrls = baseUrls,
+        clockMs = clockMs,
+        allowPrivateHostsForTests = allowPrivateHostsForTests
+    )
+
     val availabilityChecker = HQAudioAvailabilityChecker(
         searchRepository = searchRepository,
         isSignedInProvider = isSignedInProvider,
@@ -53,6 +60,7 @@ class JioSaavnHQProvider(
 
     val streamResolver = JioSaavnStreamResolver(
         metadataRepository = metadataRepository,
+        okHttpClient = okHttpClient,
         clockMs = clockMs,
         allowPrivateHostsForTests = allowPrivateHostsForTests
     )
@@ -82,6 +90,7 @@ class JioSaavnHQProvider(
     fun disableForGuestSession() {
         _settings.value = HqAudioSettings.DEFAULT
         fallbackManager.clearCaches()
+        catalogRepository.clearCache()
         searchRepository.clearCooldowns()
         _statusState.value = HqProviderStatusState(
             status = HqProviderConnectionStatus.LOCKED_GUEST,

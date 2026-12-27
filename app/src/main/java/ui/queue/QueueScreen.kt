@@ -480,13 +480,19 @@ fun QueueScreen(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Column {
-                            Text(
-                                text = "Up Next",
-                                fontFamily = OutfitFontFamily,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 26.sp,
-                                color = colors.textPrimary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Up Next",
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 26.sp,
+                                    color = colors.textPrimary
+                                )
+                                ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                            }
                             Text(
                                 text = "${effectiveItems.size} tracks in unlimited queue",
                                 fontFamily = PlusJakartaFontFamily,

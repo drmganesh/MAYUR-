@@ -334,14 +334,21 @@ internal fun LyricsAppearanceSheetContent(
                     items = LyricsFontFamilyOption.entries,
                     key = { it.name }
                 ) { option ->
-                    val selected = config.fontFamily == option
+                    val selected = config.visualConfig.customFontId == null && config.fontFamily == option
                     Surface(
-                        onClick = { onUpdateConfig { it.copy(fontFamily = option) } },
+                        onClick = {
+                            onUpdateConfig {
+                                it.copy(
+                                    fontFamily = option,
+                                    visualConfig = it.visualConfig.copy(customFontId = null)
+                                )
+                            }
+                        },
                         shape = RoundedCornerShape(50),
                         color = if (selected) effectiveAccent else colors.surfaceElevated,
                         border = BorderStroke(1.dp, if (selected) effectiveAccent else colors.cardBorder),
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("lyrics_font_${option.name.lowercase()}")
                     ) {
                         Box(

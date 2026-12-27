@@ -58,6 +58,7 @@ import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
 import domain.lyrics.LyricsParticleMarker
 import domain.lyrics.LyricsPreset
+import domain.lyrics.applyWordCapitalization
 import domain.lyrics.LyricsSyncEngine
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
@@ -214,10 +215,11 @@ internal fun SyncedLyricLineRow(
         visual.activeWordWeight.toComposeFontWeight()
     }
 
-    val baseFontFamily = resolvedPair?.upcomingFamily ?: fontFamily
-    val completedFontFamily = resolvedPair?.completedFamily ?: fontFamily
-    val activeFontFamily = resolvedPair?.activeFamily ?: fontFamily
-    val supportingFontFamily = resolvedPair?.supportingFamily ?: fontFamily
+    val customFontFamily = rememberCustomLyricsFontFamily(visual.customFontId)
+    val baseFontFamily = customFontFamily ?: resolvedPair?.upcomingFamily ?: fontFamily
+    val completedFontFamily = customFontFamily ?: resolvedPair?.completedFamily ?: fontFamily
+    val activeFontFamily = customFontFamily ?: resolvedPair?.activeFamily ?: fontFamily
+    val supportingFontFamily = customFontFamily ?: resolvedPair?.supportingFamily ?: fontFamily
 
     val isSecondaryAgent = line.agent != null &&
         (line.agent.equals("v2", ignoreCase = true) || line.agent.equals("v3", ignoreCase = true))
@@ -375,6 +377,7 @@ internal fun SyncedLyricLineRow(
             if (effectiveReduceMotion || (!visual.animationEnabled && visual.gradientMode == LyricsGradientMode.SOLID)) {
                 // Crisp static word highlight without spatial transforms or particles
                 val staticAnnotated = buildAnnotatedString {
+                    var nextWordStartsNew = true
                     line.words.forEachIndexed { idx, word ->
                         val isDone = idx < wordState.activeWordIndex
                         val isActiveWord = idx == wordState.activeWordIndex
@@ -393,7 +396,14 @@ internal fun SyncedLyricLineRow(
                             else -> visual.upcomingWordSizeMultiplier
                         }
                         val start = length
-                        append(word.displayText)
+                        append(
+                            applyWordCapitalization(
+                                text = word.displayText,
+                                mode = visual.wordCapitalization,
+                                capitalizeFirstLetter = nextWordStartsNew
+                            )
+                        )
+                        nextWordStartsNew = word.trailingWhitespace.isNotEmpty()
                         addStyle(
                             SpanStyle(
                                 color = color,
@@ -472,7 +482,7 @@ internal fun SyncedLyricLineRow(
                     ) {
                         wordGroups.forEach { syllableGroup ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                syllableGroup.forEach { (wordIdx, word) ->
+                                syllableGroup.forEachIndexed { syllableIdx, (wordIdx, word) ->
                                     val isDone = wordIdx < wordState.activeWordIndex ||
                                         (wordIdx == wordState.activeWordIndex && wordState.activeWordProgress >= 0.995f)
                                     val isActiveWord = wordIdx == wordState.activeWordIndex && !isDone
@@ -561,7 +571,11 @@ internal fun SyncedLyricLineRow(
                                             .testTag("lyrics_word_${line.index}_${wordIdx}")
                                     ) {
                                         Text(
-                                            text = word.displayText,
+                                            text = applyWordCapitalization(
+                                                text = word.displayText,
+                                                mode = visual.wordCapitalization,
+                                                capitalizeFirstLetter = syllableIdx == 0
+                                            ),
                                             style = textStyle
                                         )
                                     }
@@ -573,7 +587,7 @@ internal fun SyncedLyricLineRow(
             }
         } else {
             Text(
-                text = line.text,
+                text = applyWordCapitalization(line.text, visual.wordCapitalization),
                 fontFamily = if (line.isBackgroundVocal) supportingFontFamily else baseFontFamily,
                 fontSize = baseFontSizeSp.sp,
                 lineHeight = lineHeightSp.sp,

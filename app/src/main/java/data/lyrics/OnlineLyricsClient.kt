@@ -129,7 +129,7 @@ class LrcLibOnlineLyricsClient(
         return try {
             val request = Request.Builder()
                 .url(safeUrl)
-                .header("User-Agent", "MAYUR/1.5.8 (Android Music Player)")
+                .header("User-Agent", "MAYUR/1.5.9 (Android Music Player)")
                 .header("Accept", "application/json")
                 .get()
                 .build()

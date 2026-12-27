@@ -33,6 +33,8 @@ class GainProcessor {
         currentGain = if (abs(g - safeTarget) < 1e-5) safeTarget else g
     }
 
+    fun isUnitySettled(): Boolean = abs(currentGain - 1.0) < 1e-4
+
     fun reset(gain: Double = 1.0) {
         currentGain = if (gain.isFinite()) gain.coerceIn(0.0, 16.0) else 1.0
     }
@@ -51,6 +53,8 @@ class PreampProcessor {
     fun processInPlace(stereo: FloatArray, frameCount: Int, targetLinearGain: Double) {
         gainProcessor.processInPlace(stereo, frameCount, targetLinearGain)
     }
+
+    fun isUnitySettled(): Boolean = gainProcessor.isUnitySettled()
 
     fun reset() {
         gainProcessor.reset(1.0)
@@ -101,6 +105,8 @@ class StereoBalanceProcessor {
         currentL = if (abs(l - targetL) < 1e-5) targetL else l
         currentR = if (abs(r - targetR) < 1e-5) targetR else r
     }
+
+    fun isUnitySettled(): Boolean = abs(currentL - 1.0) < 1e-4 && abs(currentR - 1.0) < 1e-4
 
     fun reset() {
         currentL = 1.0

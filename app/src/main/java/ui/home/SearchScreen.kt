@@ -273,14 +273,20 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Search",
-                        fontFamily = OutfitFontFamily,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 36.sp,
-                        letterSpacing = (-0.8).sp,
-                        color = colors.textPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Search",
+                            fontFamily = OutfitFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 36.sp,
+                            letterSpacing = (-0.8).sp,
+                            color = colors.textPrimary
+                        )
+                        ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                    }
                     Text(
                         text = when (searchScope) {
                             SearchSourceScope.LOCAL -> "Offline library only"

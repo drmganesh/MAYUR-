@@ -91,40 +91,69 @@ class BiquadStage {
         var remaining = rampStepsRemaining
 
         var idx = 0
-        for (f in 0 until frameCount) {
-            if (remaining > 0) {
-                remaining--
-                if (remaining == 0) {
-                    lb0 = targetB0
-                    lb1 = targetB1
-                    lb2 = targetB2
-                    la1 = targetA1
-                    la2 = targetA2
-                } else {
-                    lb0 += db0
-                    lb1 += db1
-                    lb2 += db2
-                    la1 += da1
-                    la2 += da2
+        if (remaining > 0) {
+            for (f in 0 until frameCount) {
+                if (remaining > 0) {
+                    remaining--
+                    if (remaining == 0) {
+                        lb0 = targetB0
+                        lb1 = targetB1
+                        lb2 = targetB2
+                        la1 = targetA1
+                        la2 = targetA2
+                    } else {
+                        lb0 += db0
+                        lb1 += db1
+                        lb2 += db2
+                        la1 += da1
+                        la2 += da2
+                    }
+                }
+
+                val rawL = stereo[idx].toDouble()
+                val rawR = stereo[idx + 1].toDouble()
+                val xL = if (rawL.isFinite()) rawL else 0.0
+                val xR = if (rawR.isFinite()) rawR else 0.0
+
+                val yL = lb0 * xL + lz1L
+                lz1L = lb1 * xL - la1 * yL + lz2L
+                lz2L = lb2 * xL - la2 * yL
+
+                val yR = lb0 * xR + lz1R
+                lz1R = lb1 * xR - la1 * yR + lz2R
+                lz2R = lb2 * xR - la2 * yR
+
+                stereo[idx] = if (yL.isFinite()) yL.toFloat() else 0f
+                stereo[idx + 1] = if (yR.isFinite()) yR.toFloat() else 0f
+                idx += 2
+            }
+        } else {
+            // Branchless steady-state path (covers >99% of continuous playback blocks)
+            for (f in 0 until frameCount) {
+                val xL = stereo[idx].toDouble()
+                val xR = stereo[idx + 1].toDouble()
+
+                val yL = lb0 * xL + lz1L
+                lz1L = lb1 * xL - la1 * yL + lz2L
+                lz2L = lb2 * xL - la2 * yL
+
+                val yR = lb0 * xR + lz1R
+                lz1R = lb1 * xR - la1 * yR + lz2R
+                lz2R = lb2 * xR - la2 * yR
+
+                stereo[idx] = yL.toFloat()
+                stereo[idx + 1] = yR.toFloat()
+                idx += 2
+            }
+            if (!lz1L.isFinite() || !lz2L.isFinite() || !lz1R.isFinite() || !lz2R.isFinite()) {
+                lz1L = 0.0
+                lz2L = 0.0
+                lz1R = 0.0
+                lz2R = 0.0
+                for (i in 0 until frameCount * 2) {
+                    if (!stereo[i].isFinite()) stereo[i] = 0f
                 }
             }
-
-            val rawL = stereo[idx].toDouble()
-            val rawR = stereo[idx + 1].toDouble()
-            val xL = if (rawL.isFinite()) rawL else 0.0
-            val xR = if (rawR.isFinite()) rawR else 0.0
-
-            val yL = lb0 * xL + lz1L
-            lz1L = lb1 * xL - la1 * yL + lz2L
-            lz2L = lb2 * xL - la2 * yL
-
-            val yR = lb0 * xR + lz1R
-            lz1R = lb1 * xR - la1 * yR + lz2R
-            lz2R = lb2 * xR - la2 * yR
-
-            stereo[idx] = if (yL.isFinite()) yL.toFloat() else 0f
-            stereo[idx + 1] = if (yR.isFinite()) yR.toFloat() else 0f
-            idx += 2
         }
 
         // Flush tiny subnormals to prevent ARM denormal stalls

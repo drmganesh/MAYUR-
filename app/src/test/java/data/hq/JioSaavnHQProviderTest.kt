@@ -519,4 +519,87 @@ class JioSaavnHQProviderTest {
         assertFalse(candidate.isLossless)
         assertTrue(candidate.summaryLabel.contains("320 kbps"))
     }
+
+    @Test
+    fun queryParamSongLookupFallback_and_catalogEndpoints_workWithAnirudhanishalSchema() = runBlocking {
+        val reqs = AtomicInteger(0)
+        val client = buildClient(reqs) { url, _ ->
+            when {
+                url.contains("/api/songs/yDeAS8Eh") -> 404 to """{"success":false}"""
+                url.contains("/api/songs?id=yDeAS8Eh") -> 200 to songLookupJson(songJsonObj(urlToken = "openapi_v2"))
+                url.contains("/api/search?") -> 200 to """{"success":true,"data":{"songs":{"results":[${songJsonObj()}]},"albums":{"results":[{"id":"alb1","name":"Brahmastra","year":"2022","language":"hindi"}]},"artists":{"results":[{"id":"ar1","name":"Arijit Singh"}]},"playlists":{"results":[{"id":"pl1","name":"Bollywood Hits","songCount":20}]}}}"""
+                url.contains("/api/albums") -> 200 to """{"success":true,"data":{"id":"alb1","name":"Brahmastra","year":"2022","songs":[${songJsonObj()}]}}"""
+                url.contains("/api/artists/ar1") -> 200 to """{"success":true,"data":{"id":"ar1","name":"Arijit Singh","followerCount":123456,"topSongs":[${songJsonObj()}]}}"""
+                url.contains("/api/playlists") -> 200 to """{"success":true,"data":{"id":"pl1","name":"Bollywood Hits","songCount":1,"songs":[${songJsonObj()}]}}"""
+                url.contains("/api/lyrics") -> 200 to """{"success":true,"data":{"lyrics":"Kesariya tera ishq hai piya","syncedLyrics":"[00:10.00]Kesariya tera","copyright":"Sony Music"}}"""
+                else -> 404 to """{"success":false}"""
+            }
+        }
+        val provider = JioSaavnHQProvider(
+            isSignedInProvider = { true },
+            isNetworkOnlineProvider = { true },
+            okHttpClient = client
+        )
+
+        val meta = provider.metadataRepository.fetchTrackById("yDeAS8Eh", forceFreshStream = true)
+        assertTrue(meta is JioSaavnMetadataRepository.MetadataResponse.Success)
+        assertTrue((meta as JioSaavnMetadataRepository.MetadataResponse.Success).track.downloadUrls.first().url.contains("openapi_v2"))
+
+        val searchAll = provider.catalogRepository.searchAll("Kesariya")
+        assertTrue(searchAll is JioSaavnCatalogRepository.CatalogResult.Success)
+        val g = (searchAll as JioSaavnCatalogRepository.CatalogResult.Success).data
+        assertEquals(1, g.songs.size)
+        assertEquals(1, g.albums.size)
+        assertEquals(1, g.artists.size)
+        assertEquals(1, g.playlists.size)
+
+        val album = provider.catalogRepository.fetchAlbum(id = "alb1")
+        assertTrue(album is JioSaavnCatalogRepository.CatalogResult.Success)
+        assertEquals(1, (album as JioSaavnCatalogRepository.CatalogResult.Success).data.songs.size)
+
+        val artist = provider.catalogRepository.fetchArtist(id = "ar1")
+        assertTrue(artist is JioSaavnCatalogRepository.CatalogResult.Success)
+        assertEquals("Arijit Singh", (artist as JioSaavnCatalogRepository.CatalogResult.Success).data.name)
+
+        val playlist = provider.catalogRepository.fetchPlaylist(id = "pl1")
+        assertTrue(playlist is JioSaavnCatalogRepository.CatalogResult.Success)
+        assertEquals(1, (playlist as JioSaavnCatalogRepository.CatalogResult.Success).data.songs.size)
+
+        val lyrics = provider.catalogRepository.fetchLyrics("yDeAS8Eh")
+        assertTrue(lyrics is JioSaavnCatalogRepository.CatalogResult.Success)
+        assertEquals("[00:10.00]Kesariya tera", (lyrics as JioSaavnCatalogRepository.CatalogResult.Success).data.syncedLyrics)
+    }
+
+    @Test
+    fun verifyStreamUrl_blocksUnsafeHostsAndHttp_andAcceptsVerifiedAudio() = runBlocking {
+        val reqs = AtomicInteger(0)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                reqs.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "audio/mp4")
+                    .header("Content-Length", "1048576")
+                    .body("".toResponseBody(null))
+                    .build()
+            }).build()
+        val provider = JioSaavnHQProvider(
+            isSignedInProvider = { true },
+            isNetworkOnlineProvider = { true },
+            okHttpClient = client
+        )
+
+        assertFalse(provider.streamResolver.verifyStreamUrl("http://insecure.example.com/a.mp4").isValid)
+        assertFalse(provider.streamResolver.verifyStreamUrl("https://169.254.169.254/latest/meta-data").isValid)
+        assertFalse(provider.streamResolver.verifyStreamUrl("https://localhost/audio.mp4").isValid)
+        assertEquals("Blocked URLs must never hit the network", 0, reqs.get())
+
+        val valid = provider.streamResolver.verifyStreamUrl("https://aac.saavncdn.com/191/yDeAS8Eh_320.mp4")
+        assertTrue(valid.isValid)
+        assertEquals(200, valid.httpStatusCode)
+        assertEquals(1048576L, valid.contentLengthBytes)
+    }
 }

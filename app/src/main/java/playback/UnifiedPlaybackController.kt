@@ -6,7 +6,7 @@ import com.example.model.Song
 import data.hq.HQAudioFallbackManager
 import data.hq.JioSaavnStreamResolver
 import data.online.OnlineMusicRepository
-import domain.hq.HqResolutionDecision
+import domain.hq.ActiveStreamProviderInfo
 import domain.online.AudioQualityPreference
 import domain.online.OnlineErrorKind
 import domain.online.OnlineResult
@@ -36,6 +36,11 @@ class UnifiedPlaybackController(
     private val onlineRepository: OnlineMusicRepository,
     private val hqFallbackManager: HQAudioFallbackManager? = null
 ) {
+
+    val providerManager = OnlineProviderManager(
+        onlineRepository = onlineRepository,
+        hqFallbackManager = hqFallbackManager
+    )
 
     data class PreloadedNextTrack(
         val songId: Long,
@@ -72,6 +77,9 @@ class UnifiedPlaybackController(
 
     private val _currentResolvedStream = MutableStateFlow<ResolvedOnlineStreamResult?>(null)
     val currentResolvedStream: StateFlow<ResolvedOnlineStreamResult?> = _currentResolvedStream.asStateFlow()
+
+    private val _activeProviderInfo = MutableStateFlow(OnlineProviderManager.buildActiveProviderInfo(null))
+    val activeProviderInfo: StateFlow<ActiveStreamProviderInfo> = _activeProviderInfo.asStateFlow()
 
     private val activePlaybackGeneration = AtomicLong(0L)
     private val preloadGeneration = AtomicLong(0L)
@@ -138,25 +146,10 @@ class UnifiedPlaybackController(
 
         preloadJob = scope.launch {
             try {
-                val hqResolved: ResolvedOnlineStreamResult? = if (hqFallbackManager?.isHqActiveForPlayback() == true) {
-                    val decision = hqFallbackManager.resolveOptionalHqStream(
-                        song = song,
-                        qualityPreference = qualityPreference,
-                        excludedStreamIds = emptySet(),
-                        forceRefresh = false
-                    )
-                    (decision as? HqResolutionDecision.UseJioSaavnHq)?.resolvedStream
-                } else {
-                    null
-                }
-                val result = if (hqResolved != null) {
-                    OnlineResult.Success(hqResolved)
-                } else {
-                    onlineRepository.preloadNextTrackStream(
-                        song = song,
-                        qualityPreference = qualityPreference
-                    )
-                }
+                val result = providerManager.preloadTrack(
+                    song = song,
+                    qualityPreference = qualityPreference
+                )
                 if (myPreloadGen != preloadGeneration.get()) return@launch
                 if (targetContentUrl == activeTargetContentUrl) return@launch
 
@@ -249,6 +242,10 @@ class UnifiedPlaybackController(
                 preloadedNextTrack = null
                 stagedNextResolved = null
                 _currentResolvedStream.value = null
+                _activeProviderInfo.value = OnlineProviderManager.buildActiveProviderInfo(
+                    resolved = null,
+                    isOfflineLocal = true
+                )
                 onStageChanged(OnlinePlaybackStage.IDLE, "")
                 audioEngine.prepareAndPlay(
                     uri = source.uri,
@@ -346,62 +343,26 @@ class UnifiedPlaybackController(
         resolvingManualStreamId = manualStreamId
         resolveJob = scope.launch {
             try {
-                val hqResolved: ResolvedOnlineStreamResult? = if (
-                    !bypassHqProvider &&
-                    manualStreamId == null &&
-                    hqFallbackManager?.isHqActiveForPlayback() == true
-                ) {
-                    val decision = hqFallbackManager.resolveOptionalHqStream(
-                        song = song,
-                        qualityPreference = qualityPreference,
-                        excludedStreamIds = failedStreamIds,
-                        forceRefresh = forceRefresh
-                    )
-                    (decision as? HqResolutionDecision.UseJioSaavnHq)?.resolvedStream
-                } else {
-                    null
-                }
-
-                if (hqResolved != null) {
-                    if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != targetUrl) {
-                        return@launch
-                    }
-                    startResolvedOnlineStream(
-                        generation = generation,
-                        song = song,
-                        resolved = hqResolved,
-                        qualityPreference = qualityPreference,
-                        manualStreamId = manualStreamId,
-                        resumePositionMs = resumePositionMs,
-                        retriesRemaining = retriesRemaining,
-                        failedStreamIds = failedStreamIds,
-                        onStageChanged = onStageChanged,
-                        onPrepared = onPrepared,
-                        onCompletion = onCompletion,
-                        onError = onError,
-                        onAutoTransitionToNext = onAutoTransitionToNext
-                    )
+                // Primary-first resolution: NewPipe Extractor runs FIRST; JioSaavn is consulted
+                // strictly as secondary fallback or when NewPipe bitrate is below preferred quality.
+                val outcome = providerManager.resolveTrack(
+                    song = song,
+                    qualityPreference = qualityPreference,
+                    manualStreamId = manualStreamId,
+                    forceRefresh = forceRefresh,
+                    excludedStreamIds = failedStreamIds,
+                    allowSecondary = !bypassHqProvider
+                )
+                audioEngine.recordOnlineExtractionDurationMs(outcome.primaryExtractionDurationMs)
+                if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != targetUrl) {
                     return@launch
                 }
-
-                when (
-                    val result = onlineRepository.resolvePlayableStream(
-                        song = song,
-                        qualityPreference = qualityPreference,
-                        manualStreamId = manualStreamId,
-                        forceRefresh = forceRefresh,
-                        excludedStreamIds = failedStreamIds
-                    )
-                ) {
+                when (val result = outcome.result) {
                     is OnlineResult.Success -> {
-                        if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != targetUrl) {
-                            return@launch
-                        }
-                        val resolved = result.value
                         startResolvedOnlineStream(
                             generation = generation,
                             song = song,
-                            resolved = resolved,
+                            resolved = result.value,
                             qualityPreference = qualityPreference,
                             manualStreamId = manualStreamId,
                             resumePositionMs = resumePositionMs,
@@ -416,9 +377,6 @@ class UnifiedPlaybackController(
                     }
 
                     is OnlineResult.Error -> {
-                        if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != targetUrl) {
-                            return@launch
-                        }
                         onStageChanged(OnlinePlaybackStage.FAILED, OnlinePlaybackStage.FAILED.defaultMessage)
                         onError(result.message, result.kind)
                     }
@@ -457,6 +415,11 @@ class UnifiedPlaybackController(
         if (generation != activePlaybackGeneration.get() || activeTargetContentUrl != resolved.contentUrl) return
 
         _currentResolvedStream.value = resolved
+        _activeProviderInfo.value = OnlineProviderManager.buildActiveProviderInfo(
+            resolved = resolved,
+            secondaryEnabled = hqFallbackManager?.isHqActiveForPlayback() == true,
+            secondaryStatusLabel = if (hqFallbackManager?.isHqActiveForPlayback() == true) "Ready" else "Off"
+        )
         val extractedSampleRate = resolved.selectedStream.sampleRateHz.coerceAtLeast(0)
         val truthfulQualityLabel = if (JioSaavnStreamResolver.isJioSaavnResolvedStream(resolved)) {
             "${domain.hq.JioSaavnLegalNotice.PROVIDER_DISPLAY_NAME} • ${resolved.selectedStream.qualityLabel}"
@@ -495,6 +458,14 @@ class UnifiedPlaybackController(
                     isSampleRateKnown = realSampleRate > 0,
                     bitrateKbps = realBitrate,
                     isBitrateKnown = realBitrate > 0
+                )
+                _activeProviderInfo.value = OnlineProviderManager.buildActiveProviderInfo(
+                    resolved = resolved,
+                    secondaryEnabled = hqFallbackManager?.isHqActiveForPlayback() == true,
+                    secondaryStatusLabel = if (hqFallbackManager?.isHqActiveForPlayback() == true) "Ready" else "Off",
+                    decodedSampleRateHz = realSampleRate,
+                    decodedBitrateKbps = realBitrate,
+                    decodedCodec = resolved.selectedStream.codec
                 )
                 onStageChanged(OnlinePlaybackStage.PLAYING, OnlinePlaybackStage.PLAYING.defaultMessage)
                 onPrepared(finalSong, resolved, dur.coerceAtLeast(finalSong.durationMs))
@@ -675,6 +646,11 @@ class UnifiedPlaybackController(
                 preloadedNextTrack = null
                 stagedNextResolved = null
                 _currentResolvedStream.value = promoted
+                _activeProviderInfo.value = OnlineProviderManager.buildActiveProviderInfo(
+                    resolved = promoted,
+                    secondaryEnabled = hqFallbackManager?.isHqActiveForPlayback() == true,
+                    secondaryStatusLabel = if (hqFallbackManager?.isHqActiveForPlayback() == true) "Ready" else "Off"
+                )
                 onStageChanged(OnlinePlaybackStage.PLAYING, OnlinePlaybackStage.PLAYING.defaultMessage)
                 onAutoTransitionToNext?.invoke(promoted)
             }

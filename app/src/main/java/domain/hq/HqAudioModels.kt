@@ -66,7 +66,8 @@ data class JioSaavnAudioFormat(
     val container: String,
     val codec: String,
     val mimeType: String,
-    val isVerified320Kbps: Boolean = bitrateKbps >= 320 && qualityLabelRaw.contains("320")
+    val isVerified320Kbps: Boolean = bitrateKbps >= 320 && qualityLabelRaw.contains("320"),
+    val sampleRateHz: Int = 0
 ) {
     val truthfulQualityLabel: String
         get() = buildString {
@@ -76,11 +77,15 @@ data class JioSaavnAudioFormat(
                 append(bitrateKbps)
                 append(" kbps")
             }
+            if (sampleRateHz > 0) {
+                append(" • ")
+                append(String.format(java.util.Locale.US, "%.1f kHz", sampleRateHz / 1000.0))
+            }
         }
 }
 
 /**
- * Song metadata parsed from `sumitkolhe/jiosaavn-api` `/api/search/songs` or `/api/songs/{id}`.
+ * Song metadata parsed from JioSaavn API (`anirudhanishal/jiosaavn`, `/api/search/songs` or `/api/songs`).
  */
 data class JioSaavnTrack(
     val id: String,
@@ -93,6 +98,7 @@ data class JioSaavnTrack(
     val year: String = "",
     val label: String = "",
     val explicitContent: Boolean = false,
+    val hasLyrics: Boolean = false,
     val artworkUrl: String? = null,
     val pageUrl: String? = null,
     val downloadUrls: List<JioSaavnAudioFormat> = emptyList(),
@@ -107,6 +113,109 @@ data class JioSaavnTrack(
 
     val highestBitrateFormat: JioSaavnAudioFormat?
         get() = downloadUrls.maxByOrNull { it.bitrateKbps }
+}
+
+/**
+ * Album metadata parsed from `GET /api/albums`.
+ */
+data class JioSaavnAlbum(
+    val id: String,
+    val name: String,
+    val year: String = "",
+    val language: String = "",
+    val primaryArtists: List<String> = emptyList(),
+    val songCount: Int = 0,
+    val artworkUrl: String? = null,
+    val pageUrl: String? = null,
+    val songs: List<JioSaavnTrack> = emptyList()
+)
+
+/**
+ * Artist metadata parsed from `GET /api/artists`.
+ */
+data class JioSaavnArtist(
+    val id: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val followerCount: Long = 0L,
+    val bio: String = "",
+    val pageUrl: String? = null,
+    val topSongs: List<JioSaavnTrack> = emptyList(),
+    val topAlbums: List<JioSaavnAlbum> = emptyList()
+)
+
+/**
+ * Playlist metadata parsed from `GET /api/playlists`.
+ */
+data class JioSaavnPlaylist(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val language: String = "",
+    val songCount: Int = 0,
+    val artworkUrl: String? = null,
+    val pageUrl: String? = null,
+    val songs: List<JioSaavnTrack> = emptyList()
+)
+
+/**
+ * Lyrics payload parsed from `GET /api/lyrics`.
+ */
+data class JioSaavnLyrics(
+    val songId: String,
+    val lyrics: String,
+    val syncedLyrics: String? = null,
+    val copyright: String? = null,
+    val snippet: String? = null
+)
+
+/**
+ * Result of verifying a stream URL before handing it to Media3.
+ */
+data class StreamUrlVerificationResult(
+    val isValid: Boolean,
+    val httpStatusCode: Int? = null,
+    val contentType: String? = null,
+    val contentLengthBytes: Long = -1L,
+    val reason: String = ""
+)
+
+/**
+ * Live snapshot of MAYUR's primary/secondary provider routing and the currently playing stream.
+ */
+data class ActiveStreamProviderInfo(
+    val primaryProviderName: String = "NewPipe",
+    val secondaryProviderName: String = "JioSaavn",
+    val currentProviderKey: String = "",
+    val currentProviderName: String = "",
+    val isSecondaryActive: Boolean = false,
+    val isOfflineLocal: Boolean = false,
+    val verifiedCodec: String = "",
+    val verifiedBitrateKbps: Int = 0,
+    val verifiedSampleRateHz: Int = 0,
+    val verifiedChannelCount: Int = 0,
+    val availableQualityLabels: List<String> = emptyList(),
+    val isLossless: Boolean = false,
+    val statusNote: String = "Automatic (NewPipe primary)"
+) {
+    val verifiedQualitySummary: String
+        get() = buildString {
+            if (verifiedCodec.isNotBlank()) {
+                append(verifiedCodec.uppercase())
+            }
+            if (verifiedBitrateKbps > 0) {
+                if (isNotEmpty()) append(" • ")
+                append("$verifiedBitrateKbps kbps")
+            }
+            if (verifiedSampleRateHz > 0) {
+                if (isNotEmpty()) append(" • ")
+                append(String.format(java.util.Locale.US, "%.1f kHz", verifiedSampleRateHz / 1000.0))
+            }
+            if (verifiedChannelCount > 0) {
+                if (isNotEmpty()) append(" • ")
+                append(if (verifiedChannelCount == 1) "Mono" else if (verifiedChannelCount == 2) "Stereo" else "${verifiedChannelCount}ch")
+            }
+        }.ifBlank { "Unavailable until playback starts" }
 }
 
 /**
@@ -172,17 +281,21 @@ sealed class HqDownloadEligibility {
 }
 
 /**
- * Legal attribution and rights notice required for the optional `sumitkolhe/jiosaavn-api` integration.
+ * Legal attribution and rights notice required for the optional `anirudhanishal/jiosaavn` integration
+ * (and compatible upstream MIT-licensed JioSaavn API wrappers).
  */
 object JioSaavnLegalNotice {
-    const val REPOSITORY_NAME = "sumitkolhe/jiosaavn-api"
-    const val REPOSITORY_URL = "https://github.com/sumitkolhe/jiosaavn-api"
-    const val DOCS_URL = "https://sumitkolhe.gitbook.io/jiosaavn"
-    const val COPYRIGHT_NOTICE = "Copyright (c) Sumit Kolhe — MIT License"
+    const val REPOSITORY_NAME = "anirudhanishal/jiosaavn"
+    const val REPOSITORY_URL = "https://github.com/anirudhanishal/jiosaavn"
+    const val UPSTREAM_REPOSITORY_URL = "https://github.com/sumitkolhe/jiosaavn-api"
+    const val DOCS_URL = "https://github.com/anirudhanishal/jiosaavn#readme"
+    const val COPYRIGHT_NOTICE = "MIT License (unofficial API wrapper)"
     const val DISCLAIMER =
-        "HQ Audio uses the open-source unofficial JioSaavn API wrapper (MIT License, Copyright (c) Sumit Kolhe). " +
-            "The MIT license covers the API wrapper software only and does not grant rights to underlying music recordings or downloads. " +
-            "Streams are played at their actual verified bitrate without upsampling, and MAYUR automatically falls back to your default music source when HQ audio is unavailable."
+        "NewPipe Extractor remains MAYUR's primary online music provider. Optional secondary HQ Audio uses the unofficial open-source " +
+            "JioSaavn API wrapper (anirudhanishal/jiosaavn, compatible with shnwazdev-jiosaavn-api & sumitkolhe/jiosaavn-api — MIT License). " +
+            "The MIT license covers the wrapper software only and does not grant rights to underlying music recordings or downloads. " +
+            "Uptime, endpoints, and stream bitrates are not guaranteed. Streams are never upsampled or labeled lossless when AAC/MP3, " +
+            "and MAYUR falls back to NewPipe whenever JioSaavn is unavailable or fails verification."
     const val DOWNLOAD_RIGHTS_NOTICE =
         "HQ downloads are disabled unless permitted download rights are expressly established for the track. Streaming remains available when HQ Audio is enabled."
     const val PROVIDER_KEY = "jiosaavn_hq"

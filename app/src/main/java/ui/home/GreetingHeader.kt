@@ -196,18 +196,28 @@ fun GreetingHeader(
 
                 Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
 
+                val ny2027State = ui.celebration.LocalNewYear2027State.current
                 Column {
-                    Text(
-                        text = greeting,
-                        fontFamily = OutfitFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = greetingSize,
-                        lineHeight = 20.sp,
-                        letterSpacing = (-0.2).sp,
-                        color = colors.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = greeting,
+                            fontFamily = OutfitFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = greetingSize,
+                            lineHeight = 20.sp,
+                            letterSpacing = (-0.2).sp,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (ny2027State.isSeasonalVisualActive) {
+                            ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                        }
+                    }
                     AnimatedContent(
                         targetState = activeMode,
                         transitionSpec = {
@@ -418,5 +428,8 @@ fun GreetingHeader(
                 }
             }
         }
+        ui.celebration.NewYear2027TopAccentLine(
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }

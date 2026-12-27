@@ -33,6 +33,8 @@ import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.ParticleKind
 import domain.lyrics.SyncedLyricLine
 import domain.lyrics.WordAnimationTransform
+import domain.lyrics.applyWordCapitalization
+import data.lyrics.LyricsCustomFontManager
 import domain.story.StoryBackgroundMode
 import domain.story.StoryProject
 import kotlin.math.abs
@@ -67,6 +69,9 @@ class StoryCanvasRenderer(
     private val plusJakartaTypeface: Typeface by lazy {
         runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull() ?: Typeface.SANS_SERIF
     }
+    private val customImportedTypeface: Typeface? by lazy {
+        project.typography.customFontId?.let { LyricsCustomFontManager.getInstance(context).getAndroidTypeface(it) }
+    }
 
     private var cachedBgBitmap: Bitmap? = null
     private var albumGlowColor: Int = project.typography.activeWordColorArgb.toInt()
@@ -85,7 +90,7 @@ class StoryCanvasRenderer(
     private val scaleUnit = min(width, height).toFloat() / 1080f
 
     private fun resolveTypeface(base: LyricsFontBase, weightValue: Int, italic: Boolean): Typeface {
-        val raw = when (base) {
+        val raw = customImportedTypeface ?: when (base) {
             LyricsFontBase.OUTFIT -> outfitTypeface
             LyricsFontBase.PLUS_JAKARTA -> plusJakartaTypeface
             LyricsFontBase.SANS_SERIF -> Typeface.SANS_SERIF
@@ -314,7 +319,8 @@ class StoryCanvasRenderer(
         wordPaint.typeface = resolveTypeface(pair.activeBase, project.typography.fontWeight.weightValue, pair.italicActiveDefault)
         wordPaint.letterSpacing = (project.typography.letterSpacingSp + pair.activeLetterSpacingSp) * 0.03f
 
-        val textWidth = wordPaint.measureText(focused.text).coerceAtLeast(1f)
+        val focusedText = applyWordCapitalization(focused.text, project.typography.wordCapitalization)
+        val textWidth = wordPaint.measureText(focusedText).coerceAtLeast(1f)
         val fitScale = if (textWidth > usableWidth) usableWidth / textWidth else 1f
         val drawSize = fontSizePx * fitScale
         wordPaint.textSize = drawSize
@@ -326,7 +332,7 @@ class StoryCanvasRenderer(
             drawParticles(canvas, particles, boxLeft, boxTop, usableWidth, boxH)
         }
 
-        val w = wordPaint.measureText(focused.text)
+        val w = wordPaint.measureText(focusedText)
         val drawX = when (project.typography.textAlignment) {
             LyricsTextAlignMode.START -> boxLeft
             LyricsTextAlignMode.CENTER -> centerX - w * 0.5f
@@ -337,7 +343,7 @@ class StoryCanvasRenderer(
 
         drawStyledWord(
             canvas = canvas,
-            text = focused.text,
+            text = focusedText,
             x = drawX,
             y = baselineY,
             width = w,
@@ -384,11 +390,17 @@ class StoryCanvasRenderer(
             } else null
 
             val tokens = if (line.hasWordTiming) {
-                line.words
-            } else {
-                line.text.split(Regex("\\s+")).filter { it.isNotBlank() }.mapIndexed { i, t ->
-                    LyricWord(startTimeMs = line.startTimeMs, endTimeMs = line.endTimeMs, text = t, lineIndex = idx, trailingWhitespace = " ")
+                var capNext = true
+                line.words.map { w ->
+                    val transformed = applyWordCapitalization(w.text, typo.wordCapitalization, capitalizeFirstLetter = capNext)
+                    capNext = w.trailingWhitespace.isNotEmpty()
+                    w.copy(text = transformed)
                 }
+            } else {
+                applyWordCapitalization(line.text, typo.wordCapitalization)
+                    .split(Regex("\\s+")).filter { it.isNotBlank() }.map { t ->
+                        LyricWord(startTimeMs = line.startTimeMs, endTimeMs = line.endTimeMs, text = t, lineIndex = idx, trailingWhitespace = " ")
+                    }
             }
 
             wordPaint.textSize = lineSizePx

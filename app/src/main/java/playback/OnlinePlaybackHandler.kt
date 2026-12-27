@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.model.OnlinePlaybackStage
 import data.cache.SonoraMediaCacheManager
@@ -70,6 +71,9 @@ class OnlinePlaybackHandler(
 
     @Volatile
     private var stagedNextStreamUrl: String? = null
+
+    @Volatile
+    private var stagedNextProviderKey: String = ""
 
     @Volatile
     private var onPreparedCallback: ((durationMs: Long) -> Unit)? = null
@@ -159,6 +163,22 @@ class OnlinePlaybackHandler(
     private var volumeScale: Float = 1.0f
 
     private val loadErrorHandlingPolicy = OnlineAudioLoadErrorHandlingPolicy()
+    val audioDiagnostics = AudioPlaybackDiagnostics().also { diag ->
+        if (mayurAudioEngine != null) {
+            diag.dspPerformanceProvider = { mayurAudioEngine.performanceSnapshot() }
+        }
+    }
+
+    @Volatile
+    private var pendingExtractionDurationMs: Long = 0L
+
+    fun recordExtractionDurationMs(durationMs: Long) {
+        val safe = durationMs.coerceAtLeast(0L)
+        pendingExtractionDurationMs = safe
+        audioDiagnostics.recordExtractionDuration(safe)
+    }
+
+    fun audioDiagnosticsSnapshot(): AudioPlaybackMetricsSnapshot = audioDiagnostics.currentSnapshot()
 
     /**
      * Uses [NewPipeDownloader.mediaStreamingClient] (shared ConnectionPool/Dispatcher/CookieJar
@@ -297,10 +317,18 @@ class OnlinePlaybackHandler(
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean
             ): AudioSink {
-                val preferFloatOutput = enableFloatOutput || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                // Honor Media3's enableFloatOutput instead of forcing ENCODING_PCM_FLOAT on all API 26+
+                // devices, avoiding HAL float->int16 conversion & non-fast-mixer jitter on older OEM/BT stacks.
+                // MAYUR's internal DSP pipeline still processes in full Float32/Double64 precision.
+                val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(250_000)
+                    .setMaxPcmBufferDurationUs(750_000)
+                    .setPcmBufferMultiplicationFactor(4)
+                    .build()
                 val builder = DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(preferFloatOutput)
+                    .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                    .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                 if (mayurAudioEngine != null) {
                     builder.setAudioProcessors(
                         arrayOf(com.example.mayureq.playback.MayurMedia3AudioProcessor(mayurAudioEngine))
@@ -327,6 +355,7 @@ class OnlinePlaybackHandler(
             .build()
 
         player.volume = volumeScale
+        player.addAnalyticsListener(audioDiagnostics)
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -404,7 +433,17 @@ class OnlinePlaybackHandler(
                 isCurrentItemLive = player.isCurrentMediaItemLive
                 isCurrentItemSeekable = player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && dur > 0L
                 audioSessionId = player.audioSessionId
-                mayurAudioEngine?.onTrackDiscontinuity()
+                // Do NOT call mayurAudioEngine.onTrackDiscontinuity() from the Main thread on gapless
+                // auto-transition: the audio thread may still be draining Track A's tail, causing a click.
+                // MayurMedia3AudioProcessor.onFlush() resets filter registers safely on the audio thread
+                // whenever Media3 actually flushes (seek, hard track switch, or stop).
+                audioDiagnostics.markAudioLoadStarted(
+                    streamId = expectedStagedId,
+                    bufferProfileTier = activeBufferProfile?.tierLabel.orEmpty(),
+                    extractionDurationMs = 0L,
+                    providerKey = stagedNextProviderKey
+                )
+                stagedNextProviderKey = ""
                 onAudioSessionIdChanged(player.audioSessionId)
 
                 if (player.playbackState == Player.STATE_READY) {
@@ -595,6 +634,13 @@ class OnlinePlaybackHandler(
             cachedPositionMs = startPositionMs.coerceAtLeast(0L)
             cachedBufferedPositionMs = 0L
 
+            audioDiagnostics.markAudioLoadStarted(
+                streamId = resolved.contentUrl,
+                bufferProfileTier = activeBufferProfile?.tierLabel.orEmpty(),
+                extractionDurationMs = pendingExtractionDurationMs,
+                providerKey = resolved.providerKey
+            )
+            pendingExtractionDurationMs = 0L
             updateStage(OnlinePlaybackStage.PREPARING_PLAYER)
 
             val safeStartPos = startPositionMs.coerceAtLeast(0L)
@@ -698,6 +744,7 @@ class OnlinePlaybackHandler(
             player.addMediaSource(mediaSourceFactory.createMediaSource(nextItem))
             stagedNextContentUrl = resolvedNext.contentUrl
             stagedNextStreamUrl = resolvedNext.selectedStream.url
+            stagedNextProviderKey = resolvedNext.providerKey
             Log.d(tag, "Staged next stream into single ExoPlayer queue: ${resolvedNext.title}")
         }
     }

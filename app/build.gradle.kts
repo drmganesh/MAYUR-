@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sonora.musica"
     minSdk = 26
     targetSdk = 36
-    versionCode = 25
-    versionName = "1.5.8"
+    versionCode = 26
+    versionName = "1.5.9"
 
     val trustedReleaseCert = providers.environmentVariable("MAYUR_RELEASE_CERT_SHA256")
       .orElse("")
@@ -109,7 +109,11 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
   compilerOptions {
     freeCompilerArgs.addAll(
       "-Xbackend-threads=0",
-      "-Xno-optimize"
+      "-Xno-optimize",
+      // NewPipeExtractor v0.27.2 migrated 92 classes to Kotlin 2.5.0 (metadata 2.5.0) while
+      // referencing only long-standing Kotlin stdlib APIs. Suppress metadata version check so
+      // AGP 9.1.1 / Kotlin 2.2.10 stay cleanly pinned.
+      "-Xskip-metadata-version-check"
     )
   }
 }

@@ -206,6 +206,7 @@ fun LyricsFontPairsSection(
                             it.copy(
                                 useFontPair = true,
                                 fontPair = previewPair,
+                                customFontId = null,
                                 activeWordWeight = when {
                                     previewPair.activeWeightValue >= 800 -> LyricsFontWeightOption.EXTRABOLD
                                     previewPair.activeWeightValue >= 700 -> LyricsFontWeightOption.BOLD
@@ -228,7 +229,7 @@ fun LyricsFontPairsSection(
                         .testTag("lyrics_font_pair_apply_button")
                 ) {
                     Text(
-                        text = if (visual.useFontPair && visual.fontPair == previewPair) "Applied" else "Apply",
+                        text = if (visual.customFontId == null && visual.useFontPair && visual.fontPair == previewPair) "Applied" else "Apply",
                         fontFamily = OutfitFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -295,6 +296,32 @@ fun LyricsFontPairsSection(
             }
         }
 
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // User-imported custom fonts (.ttf / .otf) stored offline in app-private storage
+        LyricsCustomFontsSection(
+            visual = visual,
+            accentColor = accentColor,
+            colors = colors,
+            onUpdateVisual = onUpdateVisual
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Word-by-word capitalization style with live preview
+        LyricsWordCapitalizationSection(
+            visual = visual,
+            accentColor = accentColor,
+            colors = colors,
+            onUpdateVisual = onUpdateVisual
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))
         Spacer(modifier = Modifier.height(12.dp))
 
         // Granular word typography sliders

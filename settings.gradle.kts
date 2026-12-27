@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     maven {
       url = uri("third_party/newpipe-extractor/m2")
       content {
-        includeVersion("com.github.TeamNewPipe", "NewPipeExtractor", "v0.27.1-sonora.1")
+        includeVersion("com.github.TeamNewPipe", "NewPipeExtractor", "v0.27.2-sonora.1")
       }
     }
     google()

@@ -116,6 +116,9 @@ fun OnlineMusicSettingsScreen(
     val qualityPreference by viewModel.onlineQualityPreference.collectAsStateWithLifecycle()
     val privacySettings by viewModel.personalizationPrivacySettings.collectAsStateWithLifecycle()
     val feedbackEntries by viewModel.recommendationFeedbackEntries.collectAsStateWithLifecycle()
+    val activeProviderInfo by viewModel.activeProviderInfo.collectAsStateWithLifecycle()
+    val hqAudioSettings by viewModel.hqAudioSettings.collectAsStateWithLifecycle()
+    val hqProviderStatus by viewModel.hqProviderStatus.collectAsStateWithLifecycle()
 
     val savedOnlineTracks by viewModel.onlineSavedTracks.collectAsStateWithLifecycle()
     val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
@@ -446,6 +449,73 @@ fun OnlineMusicSettingsScreen(
                                     colors = colors,
                                     onClick = { viewModel.selectOnlineProvider(provider.key) }
                                 )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = colors.cardBorder)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Provider Hierarchy & Live Stream Information (automatic by default)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surfaceTinted,
+                            border = BorderStroke(0.75.dp, colors.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("online_settings_provider_info_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(id = R.string.settings_online_provider_info_title),
+                                    fontFamily = OutfitFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = stringResource(id = R.string.settings_online_provider_info_auto_hint),
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 11.5.sp,
+                                    color = colors.textSecondary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                ProviderInfoLine(
+                                    label = stringResource(id = R.string.settings_online_provider_primary_label),
+                                    value = "NewPipe (${selectedProvider?.displayName ?: "YT Music"})",
+                                    colors = colors
+                                )
+                                ProviderInfoLine(
+                                    label = stringResource(id = R.string.settings_online_provider_secondary_label),
+                                    value = if (hqAudioSettings.enabled) {
+                                        "JioSaavn (${hqProviderStatus.status.label})"
+                                    } else {
+                                        "JioSaavn (Off)"
+                                    },
+                                    colors = colors
+                                )
+                                ProviderInfoLine(
+                                    label = stringResource(id = R.string.settings_online_provider_current_label),
+                                    value = activeProviderInfo.currentProviderName.ifBlank { "Idle" },
+                                    colors = colors
+                                )
+                                ProviderInfoLine(
+                                    label = stringResource(id = R.string.settings_online_provider_quality_label),
+                                    value = activeProviderInfo.verifiedQualitySummary,
+                                    colors = colors
+                                )
+                                if (activeProviderInfo.availableQualityLabels.isNotEmpty()) {
+                                    ProviderInfoLine(
+                                        label = stringResource(id = R.string.settings_online_provider_available_label),
+                                        value = activeProviderInfo.availableQualityLabels.take(4).joinToString(" • "),
+                                        colors = colors
+                                    )
+                                }
                             }
                         }
                     }
@@ -967,6 +1037,36 @@ private fun LibraryMetricBadge(
             fontSize = 11.5.sp,
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun ProviderInfoLine(
+    label: String,
+    value: String,
+    colors: EditorialColors
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 11.5.sp,
+            color = colors.textMuted,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            fontFamily = PlusJakartaFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.5.sp,
+            color = colors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

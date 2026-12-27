@@ -85,8 +85,13 @@ class MainActivity : ComponentActivity() {
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED -> {
                     viewModel.recalculateAmbientMoviesForCurrentIstDate()
+                    val nowMs = System.currentTimeMillis()
+                    viewModel.refreshNewYear2027Phase(nowMs)
+                    val nySettings = viewModel.newYear2027Settings.value
                     newYear2027StateFlow.value = newYear2027StateFlow.value.onDateOrTimeChanged(
-                        System.currentTimeMillis()
+                        epochMs = nowMs,
+                        alreadyDismissed = nySettings.greetingDismissedFor2027,
+                        seasonalEnabled = nySettings.seasonalThemeEnabled
                     )
                 }
             }
@@ -107,19 +112,27 @@ class MainActivity : ComponentActivity() {
             viewModel.onStartupIntroCompleted()
         }
 
-        // New Year 2027 celebration: fresh launch & process recreation show it throughout 1 Jan 2027 IST;
-        // configuration changes preserve current foreground dismissed/visible state to prevent duplicates.
+        // New Year 2027 celebration: evaluated in user local timezone.
+        // Shows automatically once during 01 Jan 2027 unless already dismissed or disabled in Settings.
         val isNyConfigRestore = savedInstanceState?.getBoolean(KEY_NY2027_CONFIG_CHANGE, false) == true
+        val initialNyNow = System.currentTimeMillis()
+        viewModel.refreshNewYear2027Phase(initialNyNow)
+        val initialNySettings = viewModel.newYear2027Settings.value
         if (!isNyConfigRestore) {
-            newYear2027StateFlow.value = newYear2027StateFlow.value.onFreshLaunch(System.currentTimeMillis())
+            newYear2027StateFlow.value = newYear2027StateFlow.value.onFreshLaunch(
+                epochMs = initialNyNow,
+                alreadyDismissed = initialNySettings.greetingDismissedFor2027,
+                seasonalEnabled = initialNySettings.seasonalThemeEnabled
+            )
         } else {
             val restoredVisible = savedInstanceState?.getBoolean(KEY_NY2027_VISIBLE, false) == true
             val restoredDismissed = savedInstanceState?.getBoolean(KEY_NY2027_DISMISSED, false) == true
-            newYear2027StateFlow.value = if (domain.celebration.NewYear2027Policy.isActive(System.currentTimeMillis())) {
+            newYear2027StateFlow.value = if (domain.celebration.NewYear2027Policy.isActive(initialNyNow)) {
                 domain.celebration.NewYear2027LifecycleState(
                     isPopupVisible = restoredVisible,
                     wentToBackground = false,
-                    dismissedInCurrentForeground = restoredDismissed
+                    dismissedInCurrentForeground = restoredDismissed || initialNySettings.greetingDismissedFor2027,
+                    dismissedForWindow = restoredDismissed || initialNySettings.greetingDismissedFor2027
                 )
             } else {
                 domain.celebration.NewYear2027LifecycleState()
@@ -154,6 +167,23 @@ class MainActivity : ComponentActivity() {
                     .distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = false)
             val ny2027State by newYear2027StateFlow.collectAsStateWithLifecycle()
+            val ny2027Settings by viewModel.newYear2027Settings.collectAsStateWithLifecycle()
+            val ny2027ManualTrigger by viewModel.newYear2027ManualGreetingTrigger.collectAsStateWithLifecycle()
+
+            // Guard against race before DataStore finishes initial load so dismissed users aren't interrupted.
+            androidx.compose.runtime.LaunchedEffect(ny2027Settings.greetingDismissedFor2027, ny2027Settings.seasonalThemeEnabled) {
+                if ((ny2027Settings.greetingDismissedFor2027 || !ny2027Settings.seasonalThemeEnabled) &&
+                    newYear2027StateFlow.value.isPopupVisible
+                ) {
+                    newYear2027StateFlow.value = newYear2027StateFlow.value.onDismissed()
+                }
+            }
+
+            androidx.compose.runtime.LaunchedEffect(ny2027ManualTrigger) {
+                if (ny2027ManualTrigger > 0L) {
+                    newYear2027StateFlow.value = newYear2027StateFlow.value.onOpenManually(System.currentTimeMillis())
+                }
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 if (isHomeContentMounted || isSystemPipVideoOnly) {
@@ -163,6 +193,7 @@ class MainActivity : ComponentActivity() {
                         showNewYear2027Popup = ny2027State.isPopupVisible && !isSystemPipVideoOnly,
                         onDismissNewYear2027Popup = {
                             newYear2027StateFlow.value = newYear2027StateFlow.value.onDismissed()
+                            viewModel.markNewYear2027GreetingDismissed()
                         },
                         onVideoViewportBoundsChanged = { rect ->
                             pipSourceRectHintFlow.value = rect
@@ -330,7 +361,14 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppForegroundedForFestivalSync()
         viewModel.onAppForegroundedForMovieAmbient()
         viewModel.onAppForegroundedForAuthAndAnalytics()
-        newYear2027StateFlow.value = newYear2027StateFlow.value.onAppForegrounded(System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
+        viewModel.refreshNewYear2027Phase(nowMs)
+        val nySettings = viewModel.newYear2027Settings.value
+        newYear2027StateFlow.value = newYear2027StateFlow.value.onAppForegrounded(
+            epochMs = nowMs,
+            alreadyDismissed = nySettings.greetingDismissedFor2027,
+            seasonalEnabled = nySettings.seasonalThemeEnabled
+        )
     }
 
     private fun registerDateChangeReceiver() {

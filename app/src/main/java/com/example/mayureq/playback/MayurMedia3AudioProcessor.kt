@@ -42,13 +42,24 @@ class MayurMedia3AudioProcessor(
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
+        // Bit-perfect zero-conversion pass-through when EQ is disabled and all ramps are settled
+        if (engine.pipeline.isBypassSettled()) {
+            val outBuf = replaceOutputBuffer(remaining).order(inputBuffer.order())
+            outBuf.put(inputBuffer)
+            outBuf.flip()
+            return
+        }
+
         val channels = inputAudioFormat.channelCount
         val encoding = inputAudioFormat.encoding
         val sampleRate = inputAudioFormat.sampleRate
         val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         val bytesPerFrame = channels * bytesPerSample
         val frameCount = remaining / bytesPerFrame
-        if (frameCount <= 0) return
+        if (frameCount <= 0) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
 
         val neededFloats = frameCount * 2
         if (scratchStereo.size < neededFloats) {
@@ -82,6 +93,10 @@ class MayurMedia3AudioProcessor(
                     scratchStereo[f * 2 + 1] = safe
                 }
             }
+        }
+        // Always consume any trailing unaligned byte(s) so ExoPlayer never stalls
+        if (inputBuffer.hasRemaining()) {
+            inputBuffer.position(inputBuffer.limit())
         }
 
         engine.pipeline.processStereoFloatInPlace(scratchStereo, frameCount, sampleRate)

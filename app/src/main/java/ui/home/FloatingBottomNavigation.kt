@@ -86,6 +86,16 @@ fun FloatingBottomNavigation(
     val triggerHaptic = rememberMotionAwareHaptic()
     val labelDuration = motionState.durationMillis(SonoraMotionSpecs.SELECTION_MS, essential = true)
 
+    val ny2027State = ui.celebration.LocalNewYear2027State.current
+    val navBorder = if (ny2027State.isSeasonalVisualActive) {
+        BorderStroke(
+            width = 1.dp,
+            color = ui.celebration.NewYear2027Palette.ChampagneGold.copy(alpha = 0.42f)
+        )
+    } else {
+        BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.85f))
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -98,7 +108,7 @@ fun FloatingBottomNavigation(
         Surface(
             shape = pillShape,
             color = colors.floatingNavBackground.copy(alpha = 0.96f),
-            border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.85f)),
+            border = navBorder,
             shadowElevation = 10.dp,
             modifier = Modifier
                 .widthIn(max = responsiveMetrics.bottomNavMaxWidthDp.dp)

@@ -215,6 +215,10 @@ fun NowPlayingTopHeader(
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.5.dp),
                                 modifier = Modifier.testTag("now_playing_source_badge")
                             )
+                            if (ui.celebration.LocalNewYear2027State.current.isSeasonalVisualActive) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                            }
                         }
                         Text(
                             text = formatString,

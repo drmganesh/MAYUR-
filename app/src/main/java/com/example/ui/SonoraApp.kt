@@ -347,7 +347,7 @@ fun SonoraApp(
         }
     }
 
-    val editorialColors = rememberEditorialColors(
+    val baseEditorialColors = rememberEditorialColors(
         mode = homeThemeMode,
         customAccentArgb = customAccentArgb,
         dynamicPalette = dynamicPalette,
@@ -355,6 +355,18 @@ fun SonoraApp(
         animatedColorsEnabled = motionState.animatedAlbumColorsEnabled,
         colorDurationMs = motionState.durationMillis(SonoraMotionSpecs.COLOR_TRANSITION_MS, essential = true)
     )
+    val ny2027Phase by viewModel.newYear2027Phase.collectAsStateWithLifecycle()
+    val ny2027Settings by viewModel.newYear2027Settings.collectAsStateWithLifecycle()
+    val ny2027RuntimeState = remember(ny2027Phase, ny2027Settings, effectiveReduceAnimations) {
+        ui.celebration.NewYear2027RuntimeState(
+            phase = ny2027Phase,
+            settings = ny2027Settings,
+            globalReduceAnimations = effectiveReduceAnimations
+        )
+    }
+    val editorialColors = remember(baseEditorialColors, ny2027RuntimeState) {
+        ui.celebration.applyNewYear2027SeasonalOverlay(baseEditorialColors, ny2027RuntimeState)
+    }
 
     val sharedBackdropClock = remember { ui.backdrop.BackdropSharedClock() }
     val (adaptiveGestureController, adaptiveGestureState) = rememberAdaptiveGesturePerformanceController(motionState)
@@ -369,6 +381,7 @@ fun SonoraApp(
         ui.backdrop.LocalDynamicBackdropState provides dynamicBackdropRuntimeState,
         ui.backdrop.LocalBackdropMusicReactiveState provides viewModel.backdropMusicReactiveState,
         ui.backdrop.LocalBackdropSharedClock provides sharedBackdropClock,
+        ui.celebration.LocalNewYear2027State provides ny2027RuntimeState,
         ui.backdrop.LocalBackdropStudioLauncher provides { targetScreen ->
             backdropStudioTargetScreen = targetScreen
             showBackdropStudioScreen = true
@@ -2003,10 +2016,19 @@ fun SonoraApp(
                 )
             }
 
-            // MAYUR Happy New Year 2027 Full-Screen Celebration Popup (01 Jan 2027 00:00 – 02 Jan 2027 00:00 IST)
+            // Lightweight app-wide New Year 2027 ambient particle layer (softens during playback/lyrics/video)
+            if (ny2027RuntimeState.isAmbientEffectsActive && !isIntroOverlayActive && !showNewYear2027Popup) {
+                val calmMode = isNowPlayingExpanded || showLyricsScreen || videoChromeState.hasActiveVideo
+                ui.celebration.NewYear2027AmbientOverlay(
+                    state = ny2027RuntimeState,
+                    isCalmMode = calmMode
+                )
+            }
+
+            // MAYUR Happy New Year 2027 Full-Screen Celebration Popup (01 Jan 2027 local time, first 24h)
             if (showNewYear2027Popup && !isIntroOverlayActive) {
                 ui.celebration.NewYear2027GreetingDialog(
-                    reduceAnimations = effectiveReduceAnimations,
+                    reduceAnimations = effectiveReduceAnimations || !ny2027Settings.decorativeAnimationsEnabled,
                     isAppMusicPlaying = viewModel.playbackStatusSummary.value.isPlaying,
                     onDismiss = onDismissNewYear2027Popup
                 )

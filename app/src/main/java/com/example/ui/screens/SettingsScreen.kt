@@ -352,14 +352,23 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.width(14.dp))
                 }
-                Column {
-                    Text(
-                        text = "Settings",
-                        fontFamily = OutfitFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 28.sp,
-                        color = colors.textPrimary
-                    )
+                val ny2027SettingsState = ui.celebration.LocalNewYear2027State.current
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Settings",
+                            fontFamily = OutfitFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 28.sp,
+                            color = colors.textPrimary
+                        )
+                        if (ny2027SettingsState.isSeasonalVisualActive) {
+                            ui.celebration.NewYear2027SeasonalChip(label = "2027")
+                        }
+                    }
                     Text(
                         text = "${domain.branding.AppBranding.APP_NAME} Aesthetic UI • Audio & Library",
                         fontFamily = PlusJakartaFontFamily,
@@ -368,6 +377,10 @@ fun SettingsScreen(
                     )
                 }
             }
+            ui.celebration.NewYear2027TopAccentLine(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+            val ny2027SettingsCardState = ui.celebration.LocalNewYear2027State.current
 
             LazyColumn(
                 state = listState,
@@ -377,6 +390,22 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 100.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Temporary New Year 2027 Celebration Settings (account-free, auto-expires 2 Jan 2027 local)
+                if (ny2027SettingsCardState.phase.isSeasonalThemeActive) {
+                    item(key = "settings_section_ny2027") {
+                        ui.celebration.NewYear2027SettingsSection(
+                            state = ny2027SettingsCardState,
+                            colors = colors,
+                            onUpdateSettings = { transform ->
+                                viewModel.updateNewYear2027Settings(transform)
+                            },
+                            onOpenGreetingCard = {
+                                viewModel.requestOpenNewYear2027GreetingCard()
+                            }
+                        )
+                    }
+                }
+
                 // 0. PROFILE (Local User Profile)
                 item(key = "settings_section_profile") {
                     Surface(
@@ -1892,7 +1921,7 @@ fun SettingsScreen(
                             "• Account Sign-In (Optional): Free Email/Password or Google Sign-In via Firebase Authentication. Offline music and Guest Mode work without an account, and local data is never uploaded.\n" +
                             "• Optional App Analytics: Off by default until enabled in Settings → Account & Privacy. Records only non-identifying feature counts with zero personal details or ad tracking.\n" +
                             "• Online Music, Video & Shorts: Direct HTTPS queries via NewPipe Extractor to YouTube / SoundCloud.\n" +
-                            "• Optional HQ Audio (JioSaavn): Off by default and requires sign-in. When enabled, sends track title and artist queries over HTTPS to open-source JioSaavn API endpoints to look up higher-bitrate streams, with automatic fallback to your default provider.\n" +
+                            "• Optional HQ Audio (JioSaavn): Secondary provider, off by default and requires sign-in. NewPipe remains primary. When enabled, sends track title and artist queries over HTTPS to open-source JioSaavn API endpoints when NewPipe cannot satisfy requested quality or fails, with automatic fallback back to NewPipe.\n" +
                             "• Optional Spotify Playlist Import: Contacts official Spotify Web API endpoints over HTTPS only when you import a Spotify playlist; OAuth tokens are encrypted with Android Keystore and excluded from cloud backup.\n" +
                             "• Synced Lyrics: Track title & artist lookup via LRCLIB (lrclib.net).\n" +
                             "• Weather Atmosphere: Optional manual town name lookup via Open-Meteo (no GPS).\n" +
@@ -1924,10 +1953,10 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "• NewPipe Extractor v0.27.1-sonora.1 — TeamNewPipe (GNU GPL-3.0)\n" +
+                    text = "• NewPipe Extractor v0.27.2-sonora.1 — TeamNewPipe (GNU GPL-3.0)\n" +
                         "  https://github.com/TeamNewPipe/NewPipeExtractor\n" +
-                        "• JioSaavn API Wrapper (sumitkolhe/jiosaavn-api) — Sumit Kolhe (MIT License; wrapper only)\n" +
-                        "  https://github.com/sumitkolhe/jiosaavn-api\n" +
+                        "• JioSaavn API Wrapper (anirudhanishal/jiosaavn; upstream shnwazdev-jiosaavn-api & sumitkolhe/jiosaavn-api) — MIT License (wrapper only)\n" +
+                        "  https://github.com/anirudhanishal/jiosaavn\n" +
                         "• Jetpack Media3 ExoPlayer & OkHttp DataSource (Apache 2.0)\n" +
                         "• AndroidX Core, Activity Compose & Lifecycle (Apache 2.0)\n" +
                         "• Jetpack Compose & Material Design 3 (Apache 2.0)\n" +

@@ -420,11 +420,19 @@ fun CircularFloatingMiniPlayer(
                 },
             contentAlignment = Alignment.Center
         ) {
+            val ny2027Circular = ui.celebration.LocalNewYear2027State.current
             Surface(
                 shape = CircleShape,
                 color = colors.miniPlayerBackground,
                 shadowElevation = 10.dp,
-                border = BorderStroke(1.dp, colors.accentStrong.copy(alpha = 0.55f)),
+                border = BorderStroke(
+                    width = if (ny2027Circular.isSeasonalVisualActive) 1.3.dp else 1.dp,
+                    color = if (ny2027Circular.isSeasonalVisualActive) {
+                        ui.celebration.NewYear2027Palette.ChampagneGold.copy(alpha = 0.72f)
+                    } else {
+                        colors.accentStrong.copy(alpha = 0.55f)
+                    }
+                ),
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(
@@ -437,7 +445,11 @@ fun CircularFloatingMiniPlayer(
                         fallbackProgress = fallbackProgress,
                         playbackInfoFlow = playbackInfoFlow,
                         trackColor = colors.cardBorder.copy(alpha = 0.45f),
-                        accentColor = colors.accentStrong,
+                        accentColor = if (ny2027Circular.isSeasonalVisualActive) {
+                            ui.celebration.NewYear2027Palette.BrightGold
+                        } else {
+                            colors.accentStrong
+                        },
                         modifier = Modifier.fillMaxSize().padding(2.dp)
                     )
 
