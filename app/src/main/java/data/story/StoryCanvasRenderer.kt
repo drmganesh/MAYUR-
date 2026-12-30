@@ -27,6 +27,7 @@ import domain.lyrics.LyricsFontBase
 import domain.lyrics.LyricsFontPairId
 import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
+import domain.lyrics.LyricsRevealEffects
 import domain.lyrics.LyricsSyncEngine
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
@@ -93,10 +94,6 @@ class StoryCanvasRenderer(
         val raw = customImportedTypeface ?: when (base) {
             LyricsFontBase.OUTFIT -> outfitTypeface
             LyricsFontBase.PLUS_JAKARTA -> plusJakartaTypeface
-            LyricsFontBase.SANS_SERIF -> Typeface.SANS_SERIF
-            LyricsFontBase.SERIF -> Typeface.SERIF
-            LyricsFontBase.MONOSPACE -> Typeface.MONOSPACE
-            LyricsFontBase.CURSIVE -> Typeface.create("cursive", Typeface.NORMAL)
         }
         val styleFlags = when {
             weightValue >= 600 && italic -> Typeface.BOLD_ITALIC
@@ -104,9 +101,7 @@ class StoryCanvasRenderer(
             italic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
-        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
-            (base == LyricsFontBase.OUTFIT || base == LyricsFontBase.PLUS_JAKARTA || base == LyricsFontBase.SANS_SERIF)
-        ) {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             Typeface.create(raw, weightValue.coerceIn(300, 900), italic)
         } else {
             Typeface.create(raw, styleFlags)
@@ -319,7 +314,16 @@ class StoryCanvasRenderer(
         wordPaint.typeface = resolveTypeface(pair.activeBase, project.typography.fontWeight.weightValue, pair.italicActiveDefault)
         wordPaint.letterSpacing = (project.typography.letterSpacingSp + pair.activeLetterSpacingSp) * 0.03f
 
-        val focusedText = applyWordCapitalization(focused.text, project.typography.wordCapitalization)
+        val capitalizedFocusedText = applyWordCapitalization(focused.text, project.typography.wordCapitalization)
+        val focusedText = if (LyricsRevealEffects.isTypingStyle(project.animationStyle)) {
+            LyricsRevealEffects.computeRevealedText(
+                text = capitalizedFocusedText,
+                style = project.animationStyle,
+                progress = focused.progress,
+                speed = project.animationSpeed,
+                reduceMotion = false
+            )
+        } else capitalizedFocusedText
         val textWidth = wordPaint.measureText(focusedText).coerceAtLeast(1f)
         val fitScale = if (textWidth > usableWidth) usableWidth / textWidth else 1f
         val drawSize = fontSizePx * fitScale
@@ -469,10 +473,20 @@ class StoryCanvasRenderer(
                         )
                     } else WordAnimationTransform.IDENTITY
 
-                    if (drawText.isNotEmpty()) {
+                    val projectedDrawText = if (isWordActive && LyricsRevealEffects.isTypingStyle(project.animationStyle)) {
+                        LyricsRevealEffects.computeRevealedText(
+                            text = drawText,
+                            style = project.animationStyle,
+                            progress = wProgress,
+                            speed = project.animationSpeed,
+                            reduceMotion = false
+                        )
+                    } else drawText
+
+                    if (projectedDrawText.isNotEmpty()) {
                         drawStyledWord(
                             canvas = canvas,
-                            text = drawText,
+                            text = projectedDrawText,
                             x = cursorX,
                             y = baselineY,
                             width = wordWidth,

@@ -86,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -737,13 +738,18 @@ fun QueueScreen(
                     ) { offsetIdx, queuedItem ->
                         val song = queuedItem.song
                         val actualQueueIndex = safeIndex + 1 + offsetIdx
+                        val latestRowIndex by rememberUpdatedState(actualQueueIndex)
+                        val latestSong by rememberUpdatedState(song)
+                        val latestQueueLastIndex by rememberUpdatedState(queue.lastIndex)
+                        val latestSafeIndex by rememberUpdatedState(safeIndex)
                         var dragOffsetY by remember(queuedItem.queueItemId) { mutableFloatStateOf(0f) }
+                        var isThisRowDragging by remember(queuedItem.queueItemId) { mutableStateOf(false) }
 
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
                                 if (value == SwipeToDismissBoxValue.EndToStart || value == SwipeToDismissBoxValue.StartToEnd) {
-                                    lastRemovedTrack = actualQueueIndex to song
-                                    viewModel.removeFromQueue(actualQueueIndex)
+                                    lastRemovedTrack = latestRowIndex to latestSong
+                                    viewModel.removeFromQueue(latestRowIndex)
                                     true
                                 } else {
                                     false
@@ -773,21 +779,33 @@ fun QueueScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer { translationY = dragOffsetY.coerceIn(-48f, 48f) }
+                                .animateItem()
+                                .zIndex(if (isThisRowDragging) 2f else 0f)
+                                .graphicsLayer {
+                                    val maxDragPx = (rowDragStepPx * 1.15f).coerceAtLeast(48f)
+                                    translationY = dragOffsetY.coerceIn(-maxDragPx, maxDragPx)
+                                    val dragScale = if (isThisRowDragging) 1.02f else 1f
+                                    scaleX = dragScale
+                                    scaleY = dragScale
+                                }
                                 .testTag("queue_item_${queuedItem.queueItemId}")
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = colors.surface,
-                                border = BorderStroke(0.75.dp, colors.cardBorder),
+                                shadowElevation = if (isThisRowDragging) 8.dp else 0.dp,
+                                border = BorderStroke(
+                                    if (isThisRowDragging) 1.25.dp else 0.75.dp,
+                                    if (isThisRowDragging) colors.accentStrong.copy(alpha = 0.75f) else colors.cardBorder
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(20.dp))
                                     .combinedClickable(
-                                        onClick = { viewModel.playSong(song, queue, actualQueueIndex) },
+                                        onClick = { viewModel.playSong(song, queue, latestRowIndex) },
                                         onLongClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            longPressTarget = actualQueueIndex to queuedItem
+                                            longPressTarget = latestRowIndex to queuedItem
                                         }
                                     )
                             ) {
@@ -797,9 +815,6 @@ fun QueueScreen(
                                 ) {
                                     // Drag-to-reorder handle keyed on stable queueItemId so
                                     // reordering across multiple rows never cancels the active gesture.
-                                    val latestRowIndex by rememberUpdatedState(actualQueueIndex)
-                                    val latestQueueLastIndex by rememberUpdatedState(queue.lastIndex)
-                                    val latestSafeIndex by rememberUpdatedState(safeIndex)
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
@@ -810,17 +825,20 @@ fun QueueScreen(
                                                     onDragStart = {
                                                         currentIdx = latestRowIndex
                                                         isReorderingItem = true
+                                                        isThisRowDragging = true
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         accum = 0f
                                                         dragOffsetY = 0f
                                                     },
                                                     onDragEnd = {
                                                         isReorderingItem = false
+                                                        isThisRowDragging = false
                                                         accum = 0f
                                                         dragOffsetY = 0f
                                                     },
                                                     onDragCancel = {
                                                         isReorderingItem = false
+                                                        isThisRowDragging = false
                                                         accum = 0f
                                                         dragOffsetY = 0f
                                                     },

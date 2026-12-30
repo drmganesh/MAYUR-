@@ -635,17 +635,23 @@ private fun FavoriteArtistChipCard(
                         .border(1.5.dp, colors.accentStrong.copy(alpha = 0.6f), CircleShape)
                         .background(colors.surfaceElevated)
                 ) {
+                    ArtistMonogramPlaceholder(artist.name, colors)
                     if (!artist.imageUrl.isNullOrBlank()) {
-                        SubcomposeAsyncImage(
-                            model = artist.imageUrl,
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val request = androidx.compose.runtime.remember(context, artist.imageUrl) {
+                            coil.request.ImageRequest.Builder(context)
+                                .data(artist.imageUrl)
+                                .size(192, 192)
+                                .precision(coil.size.Precision.INEXACT)
+                                .crossfade(160)
+                                .build()
+                        }
+                        coil.compose.AsyncImage(
+                            model = request,
                             contentDescription = artist.name,
                             contentScale = ContentScale.Crop,
-                            loading = { ArtistMonogramPlaceholder(artist.name, colors) },
-                            error = { ArtistMonogramPlaceholder(artist.name, colors) },
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        ArtistMonogramPlaceholder(artist.name, colors)
                     }
                 }
                 Surface(
@@ -701,27 +707,27 @@ private fun DiscoveryTrackReviewRow(
                 .background(colors.surfaceTinted),
             contentAlignment = Alignment.Center
         ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = colors.accentStrong,
+                modifier = Modifier.size(20.dp)
+            )
             if (!track.artworkUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
-                    model = track.artworkUrl,
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val request = androidx.compose.runtime.remember(context, track.artworkUrl) {
+                    coil.request.ImageRequest.Builder(context)
+                        .data(track.artworkUrl)
+                        .size(144, 144)
+                        .precision(coil.size.Precision.INEXACT)
+                        .crossfade(160)
+                        .build()
+                }
+                coil.compose.AsyncImage(
+                    model = request,
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
-                    error = {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = colors.accentStrong,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
                     modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = colors.accentStrong,
-                    modifier = Modifier.size(20.dp)
                 )
             }
         }

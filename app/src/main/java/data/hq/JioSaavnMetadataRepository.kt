@@ -216,7 +216,7 @@ class JioSaavnMetadataRepository(
     }
 
     companion object {
-        private const val USER_AGENT = "MAYUR-Android/1.6.0 (OptionalSecondaryProvider)"
+        private const val USER_AGENT = "MAYUR-Android/1.6.1 (OptionalSecondaryProvider)"
         private const val MAX_CACHE_ENTRIES = 64
         private const val STREAM_URL_CACHE_TTL_MS = 8L * 60_000L
         private const val MAX_RESPONSE_BYTES = 750_000L

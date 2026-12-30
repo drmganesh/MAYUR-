@@ -57,12 +57,17 @@ import domain.lyrics.LyricWord
 import domain.lyrics.LyricsAnimationMath
 import domain.lyrics.LyricsAnimationStyle
 import domain.lyrics.LyricsAppearanceConfig
+import android.os.Build
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.withStyle
 import domain.lyrics.LyricsFontFamilyOption
 import domain.lyrics.LyricsFontWeightOption
 import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
 import domain.lyrics.LyricsParticleMarker
 import domain.lyrics.LyricsPreset
+import domain.lyrics.LyricsRevealEffects
 import domain.lyrics.applyWordCapitalization
 import domain.lyrics.LyricsSyncEngine
 import domain.lyrics.LyricsTextAlignMode
@@ -91,6 +96,84 @@ internal fun buildWordBrush(
     val softEdge = (0.10f + 0.16f * visual.highlightTransitionSmoothness).coerceIn(0.06f, 0.30f)
     val leadStop = (wordProgress * (1f + softEdge) - softEdge).coerceIn(0f, 0.99f)
     val trailStop = (wordProgress * (1f + softEdge)).coerceIn(leadStop + 0.01f, 1f)
+
+    val style = visual.animationStyle
+    if (visual.animationEnabled && LyricsRevealEffects.isLightBrushStyle(style)) {
+        val k = visual.animationIntensity.coerceIn(0.15f, 1f)
+        val p = wordProgress.coerceIn(0f, 1f)
+        val accentEnd = lerp(completedColor, Color(visual.gradientEndArgb), 0.72f * k)
+        val highlightBeam = lerp(completedColor, Color.White, 0.78f * k)
+        when (style) {
+            LyricsAnimationStyle.LIGHT_SWEEP -> {
+                val center = (p * 1.3f - 0.15f).coerceIn(0.05f, 0.95f)
+                val band = 0.18f
+                return Brush.horizontalGradient(
+                    0f to completedColor.copy(alpha = 0.85f),
+                    (center - band).coerceAtLeast(0.01f) to completedColor,
+                    center to highlightBeam,
+                    (center + band).coerceAtMost(0.99f) to accentEnd,
+                    1f to upcomingColor.copy(alpha = upcomingColor.alpha.coerceAtLeast(0.55f))
+                )
+            }
+            LyricsAnimationStyle.SHIMMER_REVEAL -> {
+                val center = ((p * 1.6f) % 1.2f - 0.1f).coerceIn(0.04f, 0.96f)
+                return Brush.horizontalGradient(
+                    0f to completedColor,
+                    (center - 0.14f).coerceAtLeast(0.01f) to completedColor,
+                    center to Color.White,
+                    (center + 0.14f).coerceAtMost(0.99f) to accentEnd,
+                    1f to completedColor
+                )
+            }
+            LyricsAnimationStyle.GRADIENT_FLOW -> {
+                val g1 = lerp(completedColor, Color(visual.gradientStartArgb), k)
+                val g2 = lerp(completedColor, Color(visual.gradientMiddleArgb), k)
+                val g3 = lerp(completedColor, Color(visual.gradientEndArgb), k)
+                val shift = (p * 220f)
+                return Brush.linearGradient(
+                    colors = listOf(g1, g2, g3, g1),
+                    start = Offset(-shift, 0f),
+                    end = Offset(340f - shift, 60f)
+                )
+            }
+            LyricsAnimationStyle.NEON_PULSE -> {
+                val pulse = (0.5f + 0.5f * kotlin.math.abs(kotlin.math.sin(p * Math.PI.toFloat() * 3f))) * k
+                return Brush.horizontalGradient(
+                    0f to lerp(completedColor, highlightBeam, pulse),
+                    0.5f to lerp(accentEnd, Color.White, pulse * 0.65f),
+                    1f to lerp(completedColor, accentEnd, 0.5f + 0.5f * pulse)
+                )
+            }
+            LyricsAnimationStyle.PROGRESSIVE_REVEAL -> {
+                val softStart = (p - 0.18f).coerceIn(0f, 0.95f)
+                val softEnd = (p + 0.08f).coerceIn(softStart + 0.02f, 1f)
+                return Brush.horizontalGradient(
+                    0f to completedColor,
+                    softStart to completedColor,
+                    softEnd to upcomingColor.copy(alpha = upcomingColor.alpha * 0.45f),
+                    1f to upcomingColor.copy(alpha = upcomingColor.alpha * 0.35f)
+                )
+            }
+            LyricsAnimationStyle.SPLIT_REVEAL -> {
+                val half = (0.04f + p * 0.48f).coerceIn(0.04f, 0.5f)
+                return Brush.horizontalGradient(
+                    0f to upcomingColor.copy(alpha = 0.35f),
+                    (0.5f - half).coerceAtLeast(0.01f) to completedColor,
+                    0.5f to highlightBeam,
+                    (0.5f + half).coerceAtMost(0.99f) to completedColor,
+                    1f to upcomingColor.copy(alpha = 0.35f)
+                )
+            }
+            LyricsAnimationStyle.RIPPLE_REVEAL -> {
+                return Brush.radialGradient(
+                    colors = listOf(highlightBeam, completedColor, accentEnd.copy(alpha = 0.72f)),
+                    center = Offset(120f, 32f),
+                    radius = (40f + p * 260f).coerceAtLeast(40f)
+                )
+            }
+            else -> Unit
+        }
+    }
 
     if (visual.gradientMode == LyricsGradientMode.SOLID || visual.gradientIntensity <= 0.02f) {
         return Brush.horizontalGradient(
@@ -149,15 +232,26 @@ internal fun buildWordBrush(
 internal fun buildWordShadow(
     visual: LyricsVisualConfig,
     isActive: Boolean,
-    effectiveGlowIntensity: Float
+    effectiveGlowIntensity: Float,
+    fallbackGlowColor: Color? = null
 ): Shadow? {
-    val useGlow = visual.glowEnabled && (!visual.glowActiveWordOnly || isActive) && effectiveGlowIntensity > 0.02f
+    val styleGlowActive = isActive && visual.animationEnabled &&
+        LyricsRevealEffects.isGlowEffectStyle(visual.animationStyle)
+    val useGlow = (visual.glowEnabled || styleGlowActive) &&
+        (!visual.glowActiveWordOnly || isActive) &&
+        effectiveGlowIntensity > 0.02f
     if (useGlow) {
         val glowAlpha = (0.45f + 0.50f * effectiveGlowIntensity).coerceIn(0f, 0.95f)
+        val glowColor = if (visual.glowEnabled || fallbackGlowColor == null) {
+            Color(visual.glowColorArgb)
+        } else {
+            fallbackGlowColor
+        }
+        val baseRadius = if (visual.glowEnabled) visual.glowRadiusPx else 18f
         return Shadow(
-            color = Color(visual.glowColorArgb).copy(alpha = glowAlpha),
+            color = glowColor.copy(alpha = glowAlpha),
             offset = Offset.Zero,
-            blurRadius = (visual.glowRadiusPx * (0.6f + 0.65f * effectiveGlowIntensity)).coerceAtLeast(2f)
+            blurRadius = (baseRadius * (0.6f + 0.65f * effectiveGlowIntensity)).coerceAtLeast(2f)
         )
     }
     if (visual.shadowEnabled && visual.shadowOpacity > 0.02f) {
@@ -168,6 +262,56 @@ internal fun buildWordShadow(
         )
     }
     return null
+}
+
+/**
+ * Applies blur only on Android 12+ (API 31+) where GPU RenderEffect blur is fast and native;
+ * Android 8–11 stay silky smooth using the paired alpha/scale transform fallback.
+ */
+internal fun Modifier.lyricsBlurIfSupported(blurRadiusDp: Float): Modifier =
+    if (blurRadiusDp > 0.25f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        this.blur(blurRadiusDp.dp)
+    } else {
+        this
+    }
+
+/**
+ * Builds a single-node [AnnotatedString] for [LETTER_STAGGER] / [WORD_STAGGER] styles
+ * with grapheme-safe splitting so Indic scripts render without broken matras.
+ */
+internal fun buildStaggeredAnnotatedText(
+    text: String,
+    style: LyricsAnimationStyle,
+    progress: Float,
+    speed: Float,
+    baseColor: Color
+): AnnotatedString = buildAnnotatedString {
+    if (style == LyricsAnimationStyle.LETTER_STAGGER) {
+        val graphemes = LyricsRevealEffects.splitGraphemes(text)
+        graphemes.forEachIndexed { idx, cluster ->
+            val alpha = LyricsRevealEffects.computeStaggerAlpha(idx, graphemes.size, progress, speed)
+            withStyle(SpanStyle(color = baseColor.copy(alpha = baseColor.alpha * alpha))) {
+                append(cluster)
+            }
+        }
+    } else {
+        val tokens = text.split(Regex("(\\s+)"))
+        val wordCount = tokens.count { it.isNotBlank() }.coerceAtLeast(1)
+        var wordIdx = 0
+        val regex = Regex("\\s+|\\S+")
+        regex.findAll(text).forEach { match ->
+            val part = match.value
+            if (part.isBlank()) {
+                append(part)
+            } else {
+                val alpha = LyricsRevealEffects.computeStaggerAlpha(wordIdx, wordCount, progress, speed)
+                withStyle(SpanStyle(color = baseColor.copy(alpha = baseColor.alpha * alpha))) {
+                    append(part)
+                }
+                wordIdx++
+            }
+        }
+    }
 }
 
 /**
@@ -596,6 +740,32 @@ internal fun SyncedLyricLineRow(
                                         else -> baseFontFamily
                                     }
 
+                                    val effectiveWordGlow = if (isActiveWord) {
+                                        LyricsRevealEffects.computeEffectiveGlowIntensity(
+                                            style = visual.animationStyle,
+                                            progress = wordProgress,
+                                            intensity = visual.animationIntensity,
+                                            baseGlow = visual.glowIntensity,
+                                            reduceMotion = effectiveReduceMotion
+                                        )
+                                    } else visual.glowIntensity
+                                    val wordBlurDp = if (isActiveWord && animEnabledForLine) {
+                                        LyricsRevealEffects.computeBlurRadiusDp(
+                                            style = visual.animationStyle,
+                                            progress = wordProgress,
+                                            intensity = visual.animationIntensity,
+                                            reduceMotion = effectiveReduceMotion
+                                        )
+                                    } else 0f
+                                    val resolvedActiveWordShadow = if (isActiveWord) {
+                                        buildWordShadow(
+                                            visual = visual,
+                                            isActive = true,
+                                            effectiveGlowIntensity = effectiveWordGlow,
+                                            fallbackGlowColor = resolvedActiveBaseColor
+                                        )
+                                    } else inactiveShadow
+
                                     val textStyle = if (isActiveWord) {
                                         TextStyle(
                                             fontFamily = wordFontFamily,
@@ -604,7 +774,7 @@ internal fun SyncedLyricLineRow(
                                             fontWeight = activeWeight,
                                             fontStyle = activeFontStyle,
                                             letterSpacing = wordLetterSpacing,
-                                            shadow = activeShadow,
+                                            shadow = resolvedActiveWordShadow,
                                             brush = buildWordBrush(
                                                 visual = visual,
                                                 wordProgress = wordProgress,
@@ -626,6 +796,23 @@ internal fun SyncedLyricLineRow(
                                     }
 
                                     val rawDisplay = primaryWordTexts?.getOrNull(wordIdx) ?: word.displayText
+                                    val capitalizedDisplay = applyWordCapitalization(
+                                        text = rawDisplay,
+                                        mode = visual.wordCapitalization,
+                                        capitalizeFirstLetter = syllableIdx == 0
+                                    )
+                                    val finalDisplay = if (isActiveWord && animEnabledForLine &&
+                                        LyricsRevealEffects.isTypingStyle(visual.animationStyle)
+                                    ) {
+                                        LyricsRevealEffects.computeRevealedText(
+                                            text = capitalizedDisplay,
+                                            style = visual.animationStyle,
+                                            progress = wordProgress,
+                                            speed = visual.animationSpeed,
+                                            reduceMotion = effectiveReduceMotion
+                                        )
+                                    } else capitalizedDisplay
+
                                     Box(
                                         modifier = Modifier
                                             .graphicsLayer {
@@ -640,6 +827,7 @@ internal fun SyncedLyricLineRow(
                                                 cameraDistance = transform.cameraDistanceFactor * density
                                                 transformOrigin = TransformOrigin(0.5f, 0.7f)
                                             }
+                                            .lyricsBlurIfSupported(wordBlurDp)
                                             .combinedClickable(
                                                 onClick = { onTapWord(word) },
                                                 onDoubleClick = onDoubleTap,
@@ -647,19 +835,184 @@ internal fun SyncedLyricLineRow(
                                             )
                                             .testTag("lyrics_word_${line.index}_${wordIdx}")
                                     ) {
-                                        Text(
-                                            text = applyWordCapitalization(
-                                                text = rawDisplay,
-                                                mode = visual.wordCapitalization,
-                                                capitalizeFirstLetter = syllableIdx == 0
-                                            ),
-                                            style = textStyle
-                                        )
+                                        if (isActiveWord && animEnabledForLine &&
+                                            visual.animationStyle == LyricsAnimationStyle.LETTER_STAGGER
+                                        ) {
+                                            Text(
+                                                text = buildStaggeredAnnotatedText(
+                                                    text = finalDisplay,
+                                                    style = visual.animationStyle,
+                                                    progress = wordProgress,
+                                                    speed = visual.animationSpeed,
+                                                    baseColor = resolvedActiveBaseColor
+                                                ),
+                                                style = textStyle.copy(brush = null)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = finalDisplay,
+                                                style = textStyle
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        } else if (isCurrent && isSynchronizedDoc && animEnabledForLine) {
+            val lineProgress = if (line.isTimed) {
+                val effectivePos = LyricsSyncEngine.effectivePositionMs(currentPositionMs, userOffsetMs, embeddedOffsetMs)
+                val lineDuration = (line.endTimeMs - line.startTimeMs).coerceAtLeast(1L)
+                when {
+                    effectivePos <= line.startTimeMs -> 0f
+                    effectivePos >= line.endTimeMs -> 1f
+                    else -> ((effectivePos - line.startTimeMs).toFloat() / lineDuration.toFloat()).coerceIn(0f, 1f)
+                }
+            } else 0f
+
+            val lineTransform = LyricsAnimationMath.computeWordTransform(
+                style = visual.animationStyle,
+                wordIndex = 0,
+                wordCount = 1,
+                activeWordIndex = 0,
+                wordProgress = lineProgress,
+                config = visual,
+                reduceMotion = effectiveReduceMotion
+            )
+            val lineParticles = LyricsAnimationMath.computeEffectParticles(
+                style = visual.animationStyle,
+                activeWordIndex = 0,
+                wordCount = 1,
+                wordProgress = lineProgress,
+                config = visual,
+                lineText = primaryLineText,
+                reduceMotion = effectiveReduceMotion
+            )
+            val resolvedLineFamily = if (line.isBackgroundVocal) supportingFontFamily else activeFontFamily
+            val resolvedLetterSpacing = (visual.letterSpacingSp + (resolvedPair?.activeLetterSpacingSp ?: 0f)).sp
+            val effectiveLineGlow = LyricsRevealEffects.computeEffectiveGlowIntensity(
+                style = visual.animationStyle,
+                progress = lineProgress,
+                intensity = visual.animationIntensity,
+                baseGlow = visual.glowIntensity,
+                reduceMotion = effectiveReduceMotion
+            )
+            val lineBlurDp = LyricsRevealEffects.computeBlurRadiusDp(
+                style = visual.animationStyle,
+                progress = lineProgress,
+                intensity = visual.animationIntensity,
+                reduceMotion = effectiveReduceMotion
+            )
+            val resolvedLineShadow = buildWordShadow(
+                visual = visual,
+                isActive = true,
+                effectiveGlowIntensity = effectiveLineGlow,
+                fallbackGlowColor = resolvedActiveBaseColor
+            )
+            val usesLineBrush = (visual.gradientMode != LyricsGradientMode.SOLID && visual.gradientIntensity > 0.02f) ||
+                LyricsRevealEffects.isLightBrushStyle(visual.animationStyle)
+            val lineTextStyle = if (usesLineBrush) {
+                TextStyle(
+                    fontFamily = resolvedLineFamily,
+                    fontSize = baseFontSizeSp.sp,
+                    lineHeight = lineHeightSp.sp,
+                    fontWeight = activeWeight,
+                    fontStyle = activeFontStyle,
+                    letterSpacing = resolvedLetterSpacing,
+                    shadow = resolvedLineShadow,
+                    brush = buildWordBrush(
+                        visual = visual,
+                        wordProgress = lineProgress,
+                        completedColor = resolvedActiveBaseColor,
+                        upcomingColor = resolvedUpcomingColor
+                    )
+                )
+            } else {
+                TextStyle(
+                    fontFamily = resolvedLineFamily,
+                    fontSize = baseFontSizeSp.sp,
+                    lineHeight = lineHeightSp.sp,
+                    fontWeight = activeWeight,
+                    fontStyle = activeFontStyle,
+                    letterSpacing = resolvedLetterSpacing,
+                    shadow = resolvedLineShadow,
+                    color = animatedLineColor
+                )
+            }
+
+            val capitalizedLineText = applyWordCapitalization(primaryLineText, visual.wordCapitalization)
+            val projectedLineText = if (LyricsRevealEffects.isTypingStyle(visual.animationStyle)) {
+                LyricsRevealEffects.computeRevealedText(
+                    text = capitalizedLineText,
+                    style = visual.animationStyle,
+                    progress = lineProgress,
+                    speed = visual.animationSpeed,
+                    reduceMotion = effectiveReduceMotion
+                )
+            } else capitalizedLineText
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lyrics_animated_line_${line.index}"),
+                contentAlignment = when (effectiveHorizontalAlign) {
+                    Alignment.CenterHorizontally -> Alignment.Center
+                    Alignment.End -> Alignment.CenterEnd
+                    else -> Alignment.CenterStart
+                }
+            ) {
+                if (lineParticles.isNotEmpty()) {
+                    LyricsWordParticleOverlay(
+                        particles = lineParticles,
+                        accentColor = resolvedActiveBaseColor,
+                        secondaryColor = Color(visual.gradientEndArgb),
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                val textModifier = Modifier
+                    .graphicsLayer {
+                        translationX = lineTransform.translationX
+                        translationY = lineTransform.translationY
+                        scaleX = lineTransform.scaleX
+                        scaleY = lineTransform.scaleY
+                        rotationX = lineTransform.rotationX
+                        rotationY = lineTransform.rotationY
+                        rotationZ = lineTransform.rotationZ
+                        alpha = lineTransform.alphaMultiplier
+                        cameraDistance = lineTransform.cameraDistanceFactor * density
+                        transformOrigin = TransformOrigin(transformOriginX, 0.5f)
+                    }
+                    .lyricsBlurIfSupported(lineBlurDp)
+                    .testTag(
+                        if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION) {
+                            "lyrics_translit_line_${line.index}"
+                        } else {
+                            "lyrics_animated_line_text_${line.index}"
+                        }
+                    )
+
+                if (LyricsRevealEffects.isStaggerStyle(visual.animationStyle) && !effectiveReduceMotion) {
+                    Text(
+                        text = buildStaggeredAnnotatedText(
+                            text = projectedLineText,
+                            style = visual.animationStyle,
+                            progress = lineProgress,
+                            speed = visual.animationSpeed,
+                            baseColor = animatedLineColor
+                        ),
+                        style = lineTextStyle.copy(brush = null),
+                        textAlign = effectiveTextAlign,
+                        modifier = textModifier
+                    )
+                } else {
+                    Text(
+                        text = projectedLineText,
+                        style = lineTextStyle,
+                        textAlign = effectiveTextAlign,
+                        modifier = textModifier
+                    )
                 }
             }
         } else {

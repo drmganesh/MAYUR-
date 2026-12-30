@@ -94,12 +94,18 @@ fun UserProfileAvatar(
         Modifier
     }
 
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            colors.accentStrong.copy(alpha = 0.65f),
-            colors.cardBorder.copy(alpha = 0.9f)
+    val borderBrush = remember(colors.accentStrong, colors.cardBorder) {
+        Brush.linearGradient(
+            colors = listOf(
+                colors.accentStrong.copy(alpha = 0.65f),
+                colors.cardBorder.copy(alpha = 0.9f)
+            )
         )
-    )
+    }
+
+    val avatarSizePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        size.roundToPx().coerceIn(64, 512)
+    }
 
     Box(
         modifier = modifier
@@ -122,9 +128,11 @@ fun UserProfileAvatar(
         contentAlignment = Alignment.Center
     ) {
         if (validAvatarUri != null) {
-            val imageRequest = remember(validAvatarUri, reduceAnimations, context) {
+            val imageRequest = remember(validAvatarUri, reduceAnimations, avatarSizePx, context) {
                 ImageRequest.Builder(context)
                     .data(validAvatarUri)
+                    .size(avatarSizePx, avatarSizePx)
+                    .precision(coil.size.Precision.INEXACT)
                     .crossfade(!reduceAnimations)
                     .listener(
                         onError = { _, result ->
@@ -133,17 +141,13 @@ fun UserProfileAvatar(
                     )
                     .build()
             }
-            SubcomposeAsyncImage(
+            // Fallback stays composed behind the AsyncImage so zero subcomposition is needed
+            DefaultPersonAvatarContent(colors = colors, iconSize = size * 0.52f)
+            coil.compose.AsyncImage(
                 model = imageRequest,
                 contentDescription = "Profile avatar for ${userProfile.displayName}",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    DefaultPersonAvatarContent(colors = colors, iconSize = size * 0.52f)
-                },
-                error = {
-                    DefaultPersonAvatarContent(colors = colors, iconSize = size * 0.52f)
-                }
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             DefaultPersonAvatarContent(

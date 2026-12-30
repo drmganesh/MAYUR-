@@ -57,14 +57,14 @@ class LyricsAnimationSystemTest {
     @get:Rule
     val composeTestRule = createComposeRule()
 
-    // 1. All 27 animations: count, unique names, finite bounded transforms, distinct equations, static fallback
+    // 1. All 66 animations (27 existing + 39 new): count, unique names, finite bounded transforms, distinct equations, static fallback
     @Test
     fun all27Animations_produceFiniteDistinctTransformsAndRespectDisableAndReduceMotion() {
         val styles = LyricsAnimationStyle.entries
-        assertEquals("Expected exactly 27 lyrics animations", 27, styles.size)
+        assertEquals("Expected 66 lyrics animations (27 existing + 39 new)", 66, styles.size)
         assertEquals(
-            "Expected all 27 animation display names to be unique",
-            27,
+            "Expected all 66 animation display names to be unique",
+            66,
             styles.map { it.displayName }.toSet().size
         )
 
@@ -199,14 +199,14 @@ class LyricsAnimationSystemTest {
         assertTrue(noEmoji.isEmpty())
     }
 
-    // 3. All 32 font pairs: exact count, unique names, valid real font families
+    // 3. Exactly 2 retained built-in fonts: unique names, valid real bundled font families
     @Test
     fun all32FontPairs_haveUniqueNamesAndResolveToValidComposeFontFamilies() {
         val pairs = LyricsFontPairId.entries
-        assertEquals("Expected exactly 32 font pairs", 32, pairs.size)
+        assertEquals("Expected exactly 2 retained built-in fonts", 2, pairs.size)
         assertEquals(
-            "Expected all 32 font-pair display names to be unique",
-            32,
+            "Expected all retained built-in font display names to be unique",
+            2,
             pairs.map { it.displayName }.toSet().size
         )
 
@@ -274,7 +274,7 @@ class LyricsAnimationSystemTest {
             id = "mix_1",
             name = "Aurora Helix",
             animationStyle = LyricsAnimationStyle.HELIX,
-            fontPair = LyricsFontPairId.CINEMA_SERIF,
+            fontPair = LyricsFontPairId.STUDIO_CLEAN,
             useCustomWordColors = true,
             activeWordColorArgb = 0xFF4DD0E1L,
             completedWordColorArgb = 0xFFFFFFFFL,
@@ -303,7 +303,7 @@ class LyricsAnimationSystemTest {
                 particleDensity = 0.90f,
                 glowIntensity = 0.65f,
                 backgroundVisualIntensity = 0.45f,
-                fontPair = LyricsFontPairId.EDITORIAL_CONTRAST,
+                fontPair = LyricsFontPairId.STUDIO_CLEAN,
                 useFontPair = true,
                 activeWordSizeMultiplier = 1.18f,
                 completedWordSizeMultiplier = 1.02f,
@@ -366,7 +366,7 @@ class LyricsAnimationSystemTest {
         assertEquals(LyricsAnimationStyle.DNA, v.animationStyle)
         assertEquals(1.4f, v.animationSpeed, 0.01f)
         assertEquals(0.90f, v.particleDensity, 0.01f)
-        assertEquals(LyricsFontPairId.EDITORIAL_CONTRAST, v.fontPair)
+        assertEquals(LyricsFontPairId.STUDIO_CLEAN, v.fontPair)
         assertTrue(v.useFontPair)
         assertEquals(LyricsTextAlignMode.CENTER, v.textAlignment)
         assertEquals(LyricsGradientMode.LINEAR, v.gradientMode)
@@ -430,18 +430,18 @@ class LyricsAnimationSystemTest {
         assertTrue(config.visualConfig.animationEnabled)
         assertEquals(LyricsAnimationStyle.CLASSIC, config.visualConfig.animationStyle)
 
-        // Switch to Fonts tab, select Cinema Serif, and apply
+        // Switch to Fonts tab, select Studio Clean, and apply
         composeTestRule.onNodeWithTag("lyrics_tab_fonts").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("lyrics_font_pair_gallery")
-            .performScrollToNode(hasTestTag("lyrics_font_pair_cinema_serif"))
+            .performScrollToNode(hasTestTag("lyrics_font_pair_studio_clean"))
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("lyrics_font_pair_cinema_serif").performClick()
+        composeTestRule.onNodeWithTag("lyrics_font_pair_studio_clean").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("lyrics_font_pair_apply_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(config.visualConfig.useFontPair)
-        assertEquals(LyricsFontPairId.CINEMA_SERIF, config.visualConfig.fontPair)
+        assertEquals(LyricsFontPairId.STUDIO_CLEAN, config.visualConfig.fontPair)
 
         // Switch to Layout tab and save a mixed custom preset
         composeTestRule.onNodeWithTag("lyrics_tab_layout").performClick()

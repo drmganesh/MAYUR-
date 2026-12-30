@@ -368,8 +368,15 @@ fun FullScreenLyricsContent(
     val shouldInterpolate = playbackInfo.isPlaying &&
         !playbackInfo.isBuffering &&
         !reduceAnimations &&
-        appearance.wordHighlightEnabled &&
-        loadedDocument?.hasAuthenticWordTiming == true
+        (
+            (appearance.wordHighlightEnabled && loadedDocument?.hasAuthenticWordTiming == true) ||
+            (
+                visual.animationEnabled &&
+                visual.animationStyle != domain.lyrics.LyricsAnimationStyle.CLASSIC &&
+                loadedDocument?.isSynchronized == true &&
+                loadedDocument.lines.any { it.isTimed }
+            )
+        )
 
     LaunchedEffect(
         shouldInterpolate,
@@ -950,6 +957,101 @@ fun FullScreenLyricsContent(
                                 onImportLrc = onRequestImportLrc,
                                 onEdit = { showEditorSheet = true }
                             )
+                        } else if (visual.focusWordSingleLineEnabled && doc.isSynchronized && doc.lines.any { it.isTimed }) {
+                            val combinedValidation = remember(doc.trackKey, doc.syncType, doc.lines) {
+                                domain.lyrics.FocusWordSingleLineResolver.validateDocument(doc)
+                            }
+                            if (combinedValidation is domain.lyrics.CombinedLyricsValidationResult.Unsynchronized) {
+                                LyricsEmptyStateCard(
+                                    title = "Timestamps Unavailable",
+                                    message = combinedValidation.reason,
+                                    accentColor = activeHighlightColor,
+                                    primaryTextColor = primaryTextColor,
+                                    secondaryTextColor = secondaryTextColor,
+                                    isDarkStage = isDarkStage,
+                                    onSearch = { showSearchSheet = true },
+                                    onImportLrc = onRequestImportLrc,
+                                    onEdit = { showEditorSheet = true }
+                                )
+                            } else {
+                                val combinedState by remember(
+                                    doc,
+                                    combinedValidation,
+                                    activeLineIndex,
+                                    effectivePlaybackPosMs,
+                                    timingState.effectiveOffsetMs
+                                ) {
+                                    derivedStateOf {
+                                        domain.lyrics.FocusWordSingleLineResolver.resolveStageState(
+                                            document = doc,
+                                            validation = combinedValidation,
+                                            activeLineIndex = activeLineIndex,
+                                            playbackPositionMs = effectivePlaybackPosMs,
+                                            userOffsetMs = timingState.effectiveOffsetMs,
+                                            embeddedOffsetMs = doc.embeddedOffsetMs
+                                        )
+                                    }
+                                }
+                                val singleLineState by remember(doc.trackKey, doc.lines, activeLineIndex) {
+                                    derivedStateOf {
+                                        resolveSingleLineLyricState(
+                                            trackKey = doc.trackKey,
+                                            lines = doc.lines,
+                                            activeLineIndex = activeLineIndex
+                                        )
+                                    }
+                                }
+                                FocusWordSingleLineStage(
+                                    stageState = combinedState,
+                                    singleLineState = singleLineState,
+                                    currentPositionMs = effectivePlaybackPosMs,
+                                    userOffsetMs = timingState.effectiveOffsetMs,
+                                    embeddedOffsetMs = doc.embeddedOffsetMs,
+                                    appearance = appearance,
+                                    fontFamily = lyricFontFamily,
+                                    highlightColor = activeHighlightColor,
+                                    primaryTextColor = primaryTextColor,
+                                    secondaryTextColor = secondaryTextColor,
+                                    mutedTextColor = mutedLineColor,
+                                    isPlaying = playbackInfo.isPlaying && !playbackInfo.isBuffering,
+                                    reduceAnimations = reduceAnimations,
+                                    onTapLine = { line ->
+                                        if (line.isTimed) {
+                                            performHaptic(HapticFeedbackType.TextHandleMove)
+                                            onSeekToLyricLine(line)
+                                        }
+                                    },
+                                    onTapWord = { line, word ->
+                                        if (line.hasWordTiming && word.startTimeMs >= 0L) {
+                                            performHaptic(HapticFeedbackType.TextHandleMove)
+                                            onSeekToLyricWord(word)
+                                        } else if (line.isTimed) {
+                                            performHaptic(HapticFeedbackType.TextHandleMove)
+                                            onSeekToLyricLine(line)
+                                        }
+                                    },
+                                    onDoubleTap = {
+                                        performHaptic(HapticFeedbackType.TextHandleMove)
+                                        onTogglePlayPause()
+                                        showDoubleTapIndicator = true
+                                    },
+                                    onLongPressLine = { _, line ->
+                                        performHaptic(HapticFeedbackType.LongPress)
+                                        clipboardManager.setText(AnnotatedString(line.text))
+                                        localCopyToast = "Line copied"
+                                    },
+                                    onExitCombinedMode = {
+                                        performHaptic(HapticFeedbackType.TextHandleMove)
+                                        onUpdateAppearance { current ->
+                                            current.copy(
+                                                visualConfig = current.visualConfig.copy(
+                                                    focusWordSingleLineEnabled = false
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
+                            }
                         } else if (visual.focusedWordAnimationEnabled && doc.hasAuthenticWordTiming) {
                             val focusedWord by remember(
                                 doc.trackKey,
@@ -1161,6 +1263,27 @@ fun FullScreenLyricsContent(
                                         }
                                     }
                                 }
+                                if (visual.focusWordSingleLineEnabled && (!doc.isSynchronized || doc.lines.none { it.isTimed })) {
+                                    item(key = "focus_word_single_line_unavailable_banner") {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = activeHighlightColor.copy(alpha = 0.14f),
+                                            border = BorderStroke(0.75.dp, activeHighlightColor.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp)
+                                                .testTag("focus_word_single_line_unavailable_banner")
+                                        ) {
+                                            Text(
+                                                text = "Timestamps unavailable for this track — showing full lyrics.",
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontSize = 12.sp,
+                                                color = primaryTextColor,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (visual.focusedWordAnimationEnabled && !doc.hasAuthenticWordTiming) {
                                     item(key = "focused_word_unavailable_banner") {
                                         Surface(
@@ -1340,12 +1463,15 @@ fun FullScreenLyricsContent(
                 }
 
                 // Floating "Resume Auto Scroll" button when user manually scrolls synchronized full lyrics
+                val inCombinedFocusSingleLineMode = visual.focusWordSingleLineEnabled &&
+                    loadedDocument?.isSynchronized == true &&
+                    loadedDocument.lines.any { it.isTimed }
                 val inFocusedWordMode = visual.focusedWordAnimationEnabled && loadedDocument?.hasAuthenticWordTiming == true
                 val inSingleLineMode = visual.singleLineAnimatedLyricsEnabled &&
                     loadedDocument?.isSynchronized == true &&
                     loadedDocument.lines.any { it.isTimed }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = !inFocusedWordMode && !inSingleLineMode && (autoScrollPaused || !appearance.autoScrollEnabled) && loadedDocument?.isSynchronized == true,
+                    visible = !inCombinedFocusSingleLineMode && !inFocusedWordMode && !inSingleLineMode && (autoScrollPaused || !appearance.autoScrollEnabled) && loadedDocument?.isSynchronized == true,
                     enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
                     exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
                     modifier = Modifier

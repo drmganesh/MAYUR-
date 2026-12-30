@@ -469,9 +469,14 @@ fun DeveloperPortraitAvatar(
         contentAlignment = Alignment.Center
     ) {
         if (portraitModel != null) {
-            val request = remember(portraitModel, context) {
+            val portraitSizePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                size.roundToPx().coerceIn(96, 512)
+            }
+            val request = remember(portraitModel, portraitSizePx, context) {
                 ImageRequest.Builder(context)
                     .data(portraitModel)
+                    .size(portraitSizePx, portraitSizePx)
+                    .precision(coil.size.Precision.INEXACT)
                     .crossfade(false)
                     .listener(
                         onError = { _, result ->
@@ -480,19 +485,14 @@ fun DeveloperPortraitAvatar(
                     )
                     .build()
             }
-            SubcomposeAsyncImage(
+            DeveloperPortraitFallback(colors = colors, iconSize = size * 0.42f)
+            coil.compose.AsyncImage(
                 model = request,
                 contentDescription = portraitDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(CircleShape),
-                loading = {
-                    DeveloperPortraitFallback(colors = colors, iconSize = size * 0.42f)
-                },
-                error = {
-                    DeveloperPortraitFallback(colors = colors, iconSize = size * 0.42f)
-                }
+                    .clip(CircleShape)
             )
         } else {
             DeveloperPortraitFallback(

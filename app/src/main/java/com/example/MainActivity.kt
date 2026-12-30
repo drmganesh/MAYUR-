@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var showSplashOverlay by rememberSaveable { mutableStateOf(!alreadyPlayedInSession) }
             var isHomeContentMounted by rememberSaveable { mutableStateOf(alreadyPlayedInSession) }
-            val reduceAnimations by viewModel.reduceAnimations.collectAsState()
+            val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
             val isSystemPipVideoOnly by androidx.compose.runtime.remember(viewModel) {
                 viewModel.videoController.playerState
                     .map { SystemPipPolicy.shouldRenderVideoOnlyPipUi(it) }

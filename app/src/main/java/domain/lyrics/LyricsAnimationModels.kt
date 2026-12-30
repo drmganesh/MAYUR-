@@ -4,9 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Categories for organizing the 27 word-by-word lyrics animation styles.
+ * Categories for organizing all lyrics animation styles.
  */
 enum class LyricsAnimationCategory(val displayName: String) {
+    TYPING("Typing"),
+    ZOOM("Zoom"),
+    MOVEMENT("Movement"),
+    LIGHT("Light"),
+    CREATIVE("Creative"),
     CLASSIC("Classic"),
     SPATIAL("Spatial"),
     ORGANIC("Organic"),
@@ -16,10 +21,11 @@ enum class LyricsAnimationCategory(val displayName: String) {
 }
 
 /**
- * All 27 functional word-by-word lyrics animations.
+ * Complete collection of lyrics animations (27 existing + 39 new = 66 total, covering all
+ * 40 requested Typing, Zoom, Movement, Light, and Creative animations with DRIFT preserved).
  *
- * Each style drives real GPU-accelerated transforms and optional lightweight decorative particles
- * strictly synchronized to authentic word timestamps from Media3/ExoPlayer playback position.
+ * Each style drives real GPU-accelerated transforms, text reveal, dynamic glow/sweep/blur,
+ * or lightweight decorative particles strictly synchronized to authentic timestamps.
  * Capability flags ensure the UI exposes only controls relevant to the selected style.
  */
 enum class LyricsAnimationStyle(
@@ -33,6 +39,268 @@ enum class LyricsAnimationStyle(
     val usesGlowIntensity: Boolean = true,
     val supportsEmoji: Boolean = false
 ) {
+    // ─── A. Typing Animations (6) ──────────────────────────────────────────────
+    TYPEWRITER(
+        displayName = "Typewriter",
+        subtitle = "Characters appear one by one in sync",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = false,
+        usesGlowIntensity = false
+    ),
+    REVERSE_TYPING(
+        displayName = "Reverse Typing",
+        subtitle = "Characters disappear one by one from the end",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = false,
+        usesGlowIntensity = false
+    ),
+    WORD_TYPING(
+        displayName = "Word Typing",
+        subtitle = "Words appear progressively one after another",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = true,
+        usesGlowIntensity = false
+    ),
+    CURSOR_TYPING(
+        displayName = "Cursor Typing",
+        subtitle = "Typewriter reveal paired with a blinking cursor",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = false,
+        usesGlowIntensity = true
+    ),
+    TERMINAL_REVEAL(
+        displayName = "Terminal Reveal",
+        subtitle = "Crisp stepped terminal burst with block cursor",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = false,
+        usesGlowIntensity = true
+    ),
+    PROGRESSIVE_REVEAL(
+        displayName = "Progressive Reveal",
+        subtitle = "Text gradually unveils left to right with soft fade",
+        category = LyricsAnimationCategory.TYPING,
+        usesScaleIntensity = false,
+        usesGlowIntensity = true
+    ),
+
+    // ─── B. Zoom Animations (6) ────────────────────────────────────────────────
+    ZOOM_IN(
+        displayName = "Zoom In",
+        subtitle = "Text smoothly enlarges into clear view",
+        category = LyricsAnimationCategory.ZOOM
+    ),
+    ZOOM_OUT(
+        displayName = "Zoom Out",
+        subtitle = "Text smoothly shrinks from bold scale into view",
+        category = LyricsAnimationCategory.ZOOM
+    ),
+    ZOOM_THROUGH(
+        displayName = "Zoom Through",
+        subtitle = "Text approaches dramatically from perspective depth",
+        category = LyricsAnimationCategory.ZOOM,
+        usesPerspectiveDepth = true
+    ),
+    ZOOM_FOCUS(
+        displayName = "Zoom Focus",
+        subtitle = "Soft out-of-focus text sharpens into focus",
+        category = LyricsAnimationCategory.ZOOM,
+        usesPerspectiveDepth = true
+    ),
+    MICRO_ZOOM(
+        displayName = "Micro Zoom",
+        subtitle = "Subtle restrained scale breathing transition",
+        category = LyricsAnimationCategory.ZOOM
+    ),
+    CINEMATIC_ZOOM(
+        displayName = "Cinematic Zoom",
+        subtitle = "Slow dramatic wide-screen push-in entrance",
+        category = LyricsAnimationCategory.ZOOM,
+        usesPerspectiveDepth = true
+    ),
+
+    // ─── C. Movement Animations (8: 7 new + existing DRIFT) ────────────────────
+    SLIDE_UP(
+        displayName = "Slide Up",
+        subtitle = "Clean upward entrance into active position",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    SLIDE_DOWN(
+        displayName = "Slide Down",
+        subtitle = "Gentle downward drop into active position",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    SLIDE_LEFT(
+        displayName = "Slide Left",
+        subtitle = "Horizontal sweep gliding in from the right",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    SLIDE_RIGHT(
+        displayName = "Slide Right",
+        subtitle = "Horizontal sweep gliding in from the left",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    FLOATING_TEXT(
+        displayName = "Floating Text",
+        subtitle = "Weightless buoyant hover with soft sway",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    DRIFT(
+        displayName = "Drift",
+        subtitle = "Gentle ambient drift through space",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    ELASTIC_ENTRANCE(
+        displayName = "Elastic Entrance",
+        subtitle = "Springy elastic overshoot settling smoothly",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+    SMOOTH_BOUNCE(
+        displayName = "Smooth Bounce",
+        subtitle = "Cushioned damped vertical bounce on activation",
+        category = LyricsAnimationCategory.MOVEMENT,
+        usesMovementDistance = true
+    ),
+
+    // ─── D. Opacity & Light Animations (8) ─────────────────────────────────────
+    FADE_IN(
+        displayName = "Fade In",
+        subtitle = "Pure smooth opacity entrance into focus",
+        category = LyricsAnimationCategory.LIGHT,
+        usesScaleIntensity = false,
+        usesGlowIntensity = false
+    ),
+    FADE_OUT(
+        displayName = "Fade Out",
+        subtitle = "Bright hold that gently dissolves away",
+        category = LyricsAnimationCategory.LIGHT,
+        usesScaleIntensity = false,
+        usesGlowIntensity = false
+    ),
+    GLOW_REVEAL(
+        displayName = "Glow Reveal",
+        subtitle = "Soft luminous aura blooming behind active lyrics",
+        category = LyricsAnimationCategory.LIGHT,
+        usesGlowIntensity = true
+    ),
+    NEON_PULSE(
+        displayName = "Neon Pulse",
+        subtitle = "Rhythmic neon glow pulsing with playback",
+        category = LyricsAnimationCategory.LIGHT,
+        usesGlowIntensity = true
+    ),
+    LIGHT_SWEEP(
+        displayName = "Light Sweep",
+        subtitle = "Diagonal specular beam gliding across the text",
+        category = LyricsAnimationCategory.LIGHT,
+        usesGlowIntensity = true
+    ),
+    BLUR_TO_CLEAR(
+        displayName = "Blur to Clear",
+        subtitle = "Soft atmospheric haze sharpening crisply into view",
+        category = LyricsAnimationCategory.LIGHT,
+        usesScaleIntensity = false,
+        usesGlowIntensity = true
+    ),
+    SHIMMER_REVEAL(
+        displayName = "Shimmer Reveal",
+        subtitle = "Radiant shimmering highlight sweep across words",
+        category = LyricsAnimationCategory.LIGHT,
+        usesGlowIntensity = true,
+        usesParticleDensity = true
+    ),
+    GRADIENT_FLOW(
+        displayName = "Gradient Flow",
+        subtitle = "Flowing chromatic light band moving through text",
+        category = LyricsAnimationCategory.LIGHT,
+        usesGlowIntensity = true
+    ),
+
+    // ─── E. Creative Animations (12) ───────────────────────────────────────────
+    LETTER_STAGGER(
+        displayName = "Letter Stagger",
+        subtitle = "Individual letters cascade smoothly into clarity",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true
+    ),
+    WORD_STAGGER(
+        displayName = "Word Stagger",
+        subtitle = "Words stagger rhythmically into full brightness",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true
+    ),
+    WAVE_REVEAL(
+        displayName = "Wave Reveal",
+        subtitle = "Rising sine wave unveiling active lyrics",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true
+    ),
+    ROTATION_ENTRANCE(
+        displayName = "Rotation Entrance",
+        subtitle = "Graceful angled rotation snapping into balance",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesPerspectiveDepth = true
+    ),
+    FLIP_REVEAL(
+        displayName = "Flip Reveal",
+        subtitle = "3D card flip revealing each line or word",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesPerspectiveDepth = true
+    ),
+    SPLIT_REVEAL(
+        displayName = "Split Reveal",
+        subtitle = "Parting curtain reveal expanding from the center",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true
+    ),
+    GLITCH_REVEAL(
+        displayName = "Glitch Reveal",
+        subtitle = "Controlled digital jitter snapping sharply clean",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true,
+        usesParticleDensity = true
+    ),
+    CINEMATIC_FADE(
+        displayName = "Cinematic Fade",
+        subtitle = "Measured theatrical fade paired with slow drift",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesGlowIntensity = true
+    ),
+    PARTICLE_REVEAL(
+        displayName = "Particle Reveal",
+        subtitle = "Floating spark motes converging around active text",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesParticleDensity = true,
+        usesGlowIntensity = true
+    ),
+    MAGNETIC_TEXT(
+        displayName = "Magnetic Text",
+        subtitle = "Subtle magnetic pull snapping cleanly toward center",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true,
+        usesPerspectiveDepth = true
+    ),
+    RIPPLE_REVEAL(
+        displayName = "Ripple Reveal",
+        subtitle = "Expanding concentric ripple pulse across lyrics",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesParticleDensity = true,
+        usesGlowIntensity = true
+    ),
+    ELASTIC_WAVE(
+        displayName = "Elastic Wave",
+        subtitle = "Resonant elastic undulation rippling along the beat",
+        category = LyricsAnimationCategory.CREATIVE,
+        usesMovementDistance = true
+    ),
+
+    // ─── Existing Built-in Styles (26 retained + DRIFT above = all 27 intact) ─
     TOWER(
         displayName = "Tower",
         subtitle = "Active words rise vertically in a stacked tower",
@@ -50,12 +318,6 @@ enum class LyricsAnimationStyle(
         displayName = "Pop",
         subtitle = "Crisp elastic scale pop into focus",
         category = LyricsAnimationCategory.CLASSIC
-    ),
-    DRIFT(
-        displayName = "Drift",
-        subtitle = "Gentle ambient drift through space",
-        category = LyricsAnimationCategory.ORGANIC,
-        usesMovementDistance = true
     ),
     WALL(
         displayName = "Wall",
@@ -218,23 +480,18 @@ enum class LyricsAnimationStyle(
 }
 
 /**
- * Underlying real font family keys guaranteed to exist on Android with full Unicode/Indic fallback
- * (Devanagari, Odia, Bengali, Tamil, etc. fall back natively via Android font fallback chains).
+ * Bundled built-in font families guaranteed to exist in res/font/ with full native Android
+ * Unicode/Indic fallback chains (Devanagari, Odia, Bengali, Tamil, etc.).
  */
 enum class LyricsFontBase {
     OUTFIT,
-    PLUS_JAKARTA,
-    SANS_SERIF,
-    SERIF,
-    MONOSPACE,
-    CURSIVE
+    PLUS_JAKARTA
 }
 
 /**
- * Exactly 32 coordinated font-pair styles combining real bundled Outfit / Plus Jakarta Sans
- * and Android system font families (with native Devanagari / Odia / Unicode fallbacks).
- *
- * Each pair defines distinct typography for active, completed, upcoming, and supporting words.
+ * Exactly 2 retained built-in font styles backed by MAYUR's real bundled Outfit and
+ * Plus Jakarta Sans fonts (30 legacy system-based font pairs removed).
+ * Unlimited user-imported TTF/OTF fonts continue to be supported via [LyricsCustomFontManager].
  */
 enum class LyricsFontPairId(
     val displayName: String,
@@ -251,37 +508,7 @@ enum class LyricsFontPairId(
     val italicSupportingDefault: Boolean = true
 ) {
     STAGE_GEOMETRIC("Stage Geometric", "Geometric", LyricsFontBase.OUTFIT, LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, 800, 600, -0.3f, 0f),
-    STUDIO_CLEAN("Studio Clean", "Modern Sans", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, 700, 500, 0f, 0.1f),
-    EDITORIAL_CONTRAST("Editorial Contrast", "Editorial", LyricsFontBase.SERIF, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SERIF, 700, 500, 0.2f, 0f),
-    CINEMA_SERIF("Cinema Serif", "Cinematic", LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SERIF, 700, 400, 0.4f, 0.1f),
-    MIDNIGHT_OUTFIT("Midnight Outfit", "Bold Display", LyricsFontBase.OUTFIT, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.PLUS_JAKARTA, 800, 500, -0.5f, 0f),
-    SILK_MINIMAL("Silk Minimal", "Minimal", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, 600, 400, 0.3f, 0.2f),
-    ROUNDED_PULSE("Rounded Pulse", "Rounded", LyricsFontBase.OUTFIT, LyricsFontBase.OUTFIT, LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, 700, 500, 0.1f, 0f),
-    POETIC_ITALIC("Poetic Italic", "Serif Italic", LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.SERIF, 700, 400, 0.2f, 0.1f, italicActiveDefault = true),
-    MONO_STUDIO("Mono Studio", "Monospace", LyricsFontBase.MONOSPACE, LyricsFontBase.MONOSPACE, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.MONOSPACE, 700, 400, 0.2f, 0f),
-    TERMINAL_WAVE("Terminal Wave", "Tech Mono", LyricsFontBase.MONOSPACE, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.MONOSPACE, 700, 500, 0.5f, 0.1f),
-    GALLERY_DISPLAY("Gallery Display", "Display", LyricsFontBase.OUTFIT, LyricsFontBase.SERIF, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SERIF, 800, 500, 0.4f, 0f),
-    VELVET_SCRIPT("Velvet Script", "Expressive", LyricsFontBase.CURSIVE, LyricsFontBase.SERIF, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SERIF, 700, 500, 0.5f, 0.1f),
-    ARCHITECT_SANS("Architect Sans", "Geometric", LyricsFontBase.SANS_SERIF, LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SANS_SERIF, 800, 400, 0.6f, 0.3f),
-    CLASSIC_LIBRETTO("Classic Libretto", "Editorial", LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.SANS_SERIF, 600, 400, 0.1f, 0.05f),
-    NEON_POP("Neon Pop", "Expressive", LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.OUTFIT, 800, 600, -0.2f, 0.1f),
-    GLASS_SANS("Glass Sans", "Minimal", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, 700, 400, 0.4f, 0.2f),
-    JOURNAL_TYPE("Journal Type", "Editorial", LyricsFontBase.SERIF, LyricsFontBase.MONOSPACE, LyricsFontBase.SANS_SERIF, LyricsFontBase.SERIF, 700, 400, 0f, 0.2f),
-    BALLAD_WARMTH("Ballad Warmth", "Serif", LyricsFontBase.SERIF, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.CURSIVE, 600, 400, 0.25f, 0.05f, italicActiveDefault = true),
-    SYNTH_GRID("Synth Grid", "Geometric", LyricsFontBase.MONOSPACE, LyricsFontBase.OUTFIT, LyricsFontBase.SANS_SERIF, LyricsFontBase.MONOSPACE, 800, 500, 0.8f, 0.2f),
-    ACOUSTIC_NOTE("Acoustic Note", "Soft Sans", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.PLUS_JAKARTA, 600, 400, 0.15f, 0.1f),
-    POSTER_IMPACT("Poster Impact", "Bold Display", LyricsFontBase.OUTFIT, LyricsFontBase.OUTFIT, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, 800, 600, -0.6f, -0.1f),
-    WHISPER_LIGHT("Whisper Light", "Minimal", LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.SANS_SERIF, 500, 400, 0.55f, 0.3f),
-    RETRO_CASSETTE("Retro Cassette", "Vintage", LyricsFontBase.MONOSPACE, LyricsFontBase.SERIF, LyricsFontBase.SERIF, LyricsFontBase.MONOSPACE, 700, 500, 0.3f, 0.1f),
-    ORCHESTRA_HALL("Orchestra Hall", "Cinematic", LyricsFontBase.SERIF, LyricsFontBase.OUTFIT, LyricsFontBase.SANS_SERIF, LyricsFontBase.SERIF, 700, 500, 0.45f, 0.1f),
-    PAPER_INK("Paper & Ink", "Editorial", LyricsFontBase.SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SERIF, 700, 400, 0.1f, 0f),
-    CALLIGRAPHY_DUO("Calligraphy Duo", "Expressive", LyricsFontBase.CURSIVE, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.CURSIVE, 700, 400, 0.6f, 0f),
-    URBAN_GROOVE("Urban Groove", "Modern Sans", LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.OUTFIT, LyricsFontBase.PLUS_JAKARTA, 800, 500, -0.2f, 0.15f),
-    LOFI_DREAM("Lo-Fi Dream", "Rounded", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.MONOSPACE, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, 600, 400, 0.3f, 0.2f),
-    CHROME_MONO("Chrome Mono", "Monospace", LyricsFontBase.MONOSPACE, LyricsFontBase.MONOSPACE, LyricsFontBase.MONOSPACE, LyricsFontBase.SANS_SERIF, 800, 400, 0.4f, 0.1f),
-    OPERA_GLAM("Opera Glam", "Display", LyricsFontBase.SERIF, LyricsFontBase.CURSIVE, LyricsFontBase.SERIF, LyricsFontBase.SERIF, 700, 400, 0.35f, 0.1f, italicActiveDefault = true),
-    MONO_HEADLINE("Mono Headline", "Tech Sans", LyricsFontBase.OUTFIT, LyricsFontBase.MONOSPACE, LyricsFontBase.MONOSPACE, LyricsFontBase.SANS_SERIF, 800, 500, -0.1f, 0.2f),
-    SYSTEM_HARMONY("System Harmony", "Script Safe", LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, LyricsFontBase.SANS_SERIF, 700, 400, 0f, 0f)
+    STUDIO_CLEAN("Studio Clean", "Modern Sans", LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, LyricsFontBase.PLUS_JAKARTA, 700, 500, 0f, 0.1f)
 }
 
 enum class LyricsGradientMode(val displayName: String) {
@@ -399,6 +626,7 @@ data class LyricsVisualConfig(
     // Display Mode
     val focusedWordAnimationEnabled: Boolean = false,
     val singleLineAnimatedLyricsEnabled: Boolean = false,
+    val focusWordSingleLineEnabled: Boolean = false,
 
     // English Transliteration (optional, default OFF, never translates or modifies original lyrics)
     val transliterationEnabled: Boolean = false,
@@ -423,7 +651,7 @@ data class LyricsVisualConfig(
     val glowIntensity: Float = 0.55f,
     val backgroundVisualIntensity: Float = 0.50f,
 
-    // 32 Font Pairs + Custom Imported Font + Granular Typography
+    // 2 Retained Built-in Fonts + Unlimited Custom Imported Fonts + Granular Typography
     val fontPair: LyricsFontPairId = LyricsFontPairId.STAGE_GEOMETRIC,
     val useFontPair: Boolean = false,
     val customFontId: String? = null,

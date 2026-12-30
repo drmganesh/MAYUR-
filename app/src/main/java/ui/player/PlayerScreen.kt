@@ -249,9 +249,9 @@ fun PlayerScreen(
     var showOutputDeviceSheet by remember { mutableStateOf(false) }
     var showQualitySelectorSheet by remember { mutableStateOf(false) }
     var showSongRadioSheet by remember { mutableStateOf(false) }
-    val songRadioSession by viewModel.songRadioSession.collectAsState()
-    val currentSongRecommendations by viewModel.currentSongRecommendations.collectAsState()
-    val isLoadingCurrentSongRecs by viewModel.isLoadingCurrentSongRecommendations.collectAsState()
+    val songRadioSession by viewModel.songRadioSession.collectAsStateWithLifecycle()
+    val currentSongRecommendations by viewModel.currentSongRecommendations.collectAsStateWithLifecycle()
+    val isLoadingCurrentSongRecs by viewModel.isLoadingCurrentSongRecommendations.collectAsStateWithLifecycle()
 
     BackHandler(enabled = showEqualizerSheet) {
         showEqualizerSheet = false

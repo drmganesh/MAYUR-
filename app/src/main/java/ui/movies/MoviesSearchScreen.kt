@@ -86,7 +86,8 @@ fun MoviesSearchScreen(
     onSelectPerson: (Int) -> Unit,
     onRemoveRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     var showFiltersSheet by remember { mutableStateOf(false) }
 
@@ -147,7 +148,11 @@ fun MoviesSearchScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(MoviesSearchCategory.entries) { category ->
+            items(
+                items = MoviesSearchCategory.entries,
+                key = { "search_cat_${it.name}" },
+                contentType = { "search_category_chip" }
+            ) { category ->
                 FilterChip(
                     selected = state.filter.category == category,
                     onClick = { onCategoryChange(category) },
@@ -156,7 +161,7 @@ fun MoviesSearchScreen(
                 )
             }
             if (state.filter.hasActiveFilters) {
-                item {
+                item(key = "reset_filters_chip", contentType = "search_category_chip") {
                     FilterChip(
                         selected = true,
                         onClick = { onApplyFilter(state.filter.clearFiltersKeepingCategoryAndQuery()) },
@@ -176,6 +181,7 @@ fun MoviesSearchScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize().testTag("movies_search_results")

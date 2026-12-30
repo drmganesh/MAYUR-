@@ -153,13 +153,16 @@ internal fun LyricsSettingsContent(
             )
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("lyrics_settings_lazy_column"),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item(key = "lyrics_live_preview_card") {
                     ExperienceCard(
                         title = when {
+                            visual.focusWordSingleLineEnabled -> "FOCUS WORD + SINGLE-LINE PREVIEW"
                             visual.singleLineAnimatedLyricsEnabled -> "SINGLE-LINE PREVIEW"
                             visual.focusedWordAnimationEnabled -> "FOCUSED WORD PREVIEW"
                             else -> "FULL LYRICS PREVIEW"
@@ -194,7 +197,8 @@ internal fun LyricsSettingsContent(
                                     current.copy(
                                         visualConfig = current.visualConfig.copy(
                                             singleLineAnimatedLyricsEnabled = enabled,
-                                            focusedWordAnimationEnabled = if (enabled) false else current.visualConfig.focusedWordAnimationEnabled
+                                            focusedWordAnimationEnabled = if (enabled) false else current.visualConfig.focusedWordAnimationEnabled,
+                                            focusWordSingleLineEnabled = if (enabled) false else current.visualConfig.focusWordSingleLineEnabled
                                         )
                                     )
                                 }
@@ -212,7 +216,8 @@ internal fun LyricsSettingsContent(
                                     current.copy(
                                         visualConfig = current.visualConfig.copy(
                                             focusedWordAnimationEnabled = enabled,
-                                            singleLineAnimatedLyricsEnabled = if (enabled) false else current.visualConfig.singleLineAnimatedLyricsEnabled
+                                            singleLineAnimatedLyricsEnabled = if (enabled) false else current.visualConfig.singleLineAnimatedLyricsEnabled,
+                                            focusWordSingleLineEnabled = if (enabled) false else current.visualConfig.focusWordSingleLineEnabled
                                         )
                                     )
                                 }
@@ -223,6 +228,8 @@ internal fun LyricsSettingsContent(
                         HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
                         Text(
                             text = when {
+                                visual.focusWordSingleLineEnabled ->
+                                    "Active on synchronized tracks. Displays one animated word when genuine word timestamps exist, and automatically falls back to single-line lyrics otherwise."
                                 visual.singleLineAnimatedLyricsEnabled ->
                                     "Active on synchronized tracks. Only the current lyric line renders with smooth transitions while keeping your fonts, colors, capitalization, and word highlighting."
                                 visual.focusedWordAnimationEnabled ->
@@ -251,6 +258,25 @@ internal fun LyricsSettingsContent(
                         title = "ANIMATION STYLE (${LyricsAnimationStyle.entries.size})",
                         colors = colors
                     ) {
+                        ExperienceSwitchRow(
+                            title = "Focus Word + Single-Line Animation",
+                            subtitle = "Display and animate only the currently active word. Automatically fall back to single-line lyrics when word synchronization is unavailable.",
+                            checked = visual.focusWordSingleLineEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAppearance { current ->
+                                    current.copy(
+                                        visualConfig = current.visualConfig.copy(
+                                            focusWordSingleLineEnabled = enabled,
+                                            focusedWordAnimationEnabled = if (enabled) false else current.visualConfig.focusedWordAnimationEnabled,
+                                            singleLineAnimatedLyricsEnabled = if (enabled) false else current.visualConfig.singleLineAnimatedLyricsEnabled
+                                        )
+                                    )
+                                }
+                            },
+                            colors = colors,
+                            tag = "settings_focus_word_single_line_switch"
+                        )
+                        HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(end = 6.dp),

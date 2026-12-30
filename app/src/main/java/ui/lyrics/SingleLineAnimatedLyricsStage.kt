@@ -2,16 +2,6 @@ package ui.lyrics
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +32,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.MayurM3Motion
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import domain.lyrics.LyricWord
@@ -75,64 +64,28 @@ fun resolveSingleLineLyricState(
     val line = lines[activeLineIndex]
     if (!line.isTimed || line.text.isBlank()) return null
     return SingleLineLyricState(
-        lineKey = "${trackKey}_${activeLineIndex}_${line.startTimeMs}",
+        lineKey = "${trackKey}_${activeLineIndex}_${line.startTimeMs}_${line.endTimeMs}_${line.text.hashCode()}",
         lineIndex = activeLineIndex,
         line = line
     )
 }
 
 /**
- * Smooth fade + subtle scale + gentle vertical motion transform for Single-Line Animated Lyrics.
- * Honors reduced motion, disabled animation preferences, playback speed, and paused seeking.
+ * Style-matched transition transform for Single-Line Animated Lyrics reusing the shared
+ * [buildStyleContentTransform] engine so every existing animation style, speed, intensity,
+ * movement distance, and scale setting applies consistently across modes.
  */
 internal fun singleLineContentTransform(
     visual: LyricsVisualConfig,
     reduceMotion: Boolean,
     isPlaying: Boolean
-): ContentTransform {
-    if (reduceMotion) {
-        return ContentTransform(
-            targetContentEnter = fadeIn(snap()),
-            initialContentExit = fadeOut(snap()),
-            sizeTransform = SizeTransform(clip = false)
-        )
-    }
-    if (!visual.animationEnabled || !isPlaying) {
-        val quickMs = if (!isPlaying) 80 else 110
-        return fadeIn(tween(quickMs)) togetherWith fadeOut(tween((quickMs * 0.75f).toInt().coerceAtLeast(50)))
-    }
-
-    val speed = visual.animationSpeed.coerceIn(
-        LyricsVisualConfig.MIN_ANIM_SPEED,
-        LyricsVisualConfig.MAX_ANIM_SPEED
-    )
-    val inMs = (240f / speed).toInt().coerceIn(130, 340)
-    val outMs = (160f / speed).toInt().coerceIn(90, 220)
-
-    val enter = fadeIn(tween(inMs, easing = MayurM3Motion.EmphasizedDecelerate)) +
-        scaleIn(
-            animationSpec = tween(inMs, easing = MayurM3Motion.EmphasizedDecelerate),
-            initialScale = 0.93f
-        ) +
-        slideInVertically(
-            animationSpec = tween(inMs, easing = MayurM3Motion.EmphasizedDecelerate)
-        ) { fullHeight -> fullHeight / 5 }
-
-    val exit = fadeOut(tween(outMs, easing = MayurM3Motion.EmphasizedAccelerate)) +
-        scaleOut(
-            animationSpec = tween(outMs, easing = MayurM3Motion.EmphasizedAccelerate),
-            targetScale = 0.96f
-        ) +
-        slideOutVertically(
-            animationSpec = tween(outMs, easing = MayurM3Motion.EmphasizedAccelerate)
-        ) { fullHeight -> -fullHeight / 6 }
-
-    return ContentTransform(
-        targetContentEnter = enter,
-        initialContentExit = exit,
-        sizeTransform = SizeTransform(clip = false)
-    )
-}
+): ContentTransform = buildStyleContentTransform(
+    style = visual.animationStyle,
+    visual = visual,
+    reduceMotion = reduceMotion,
+    isPlaying = isPlaying,
+    isLineMode = true
+)
 
 /**
  * Single-Line Animated Lyrics stage that mounts ONLY the currently active synchronized lyric line
@@ -161,7 +114,8 @@ fun SingleLineAnimatedLyricsStage(
     onDoubleTap: () -> Unit,
     onLongPressLine: (Int, SyncedLyricLine) -> Unit,
     onExitSingleLineMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showFooter: Boolean = true
 ) {
     val visual = appearance.visualConfig
     val effectiveReduceMotion = reduceAnimations || appearance.reduceMotion
@@ -253,6 +207,7 @@ fun SingleLineAnimatedLyricsStage(
             }
         }
 
+        if (showFooter) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -309,6 +264,7 @@ fun SingleLineAnimatedLyricsStage(
                     )
                 }
             }
+        }
         }
     }
 }

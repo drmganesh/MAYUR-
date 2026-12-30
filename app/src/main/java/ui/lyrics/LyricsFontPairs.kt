@@ -14,16 +14,12 @@ import domain.lyrics.LyricsFontBase
 import domain.lyrics.LyricsFontPairId
 
 /**
- * Resolves each of the 32 [LyricsFontPairId] entries to genuine bundled/system Compose [FontFamily]
+ * Resolves each of the 2 retained [LyricsFontPairId] entries to genuine bundled Compose [FontFamily]
  * instances with full native Android Unicode fallback for Devanagari, Odia, and other scripts.
  */
 internal fun LyricsFontBase.toComposeFontFamily(): FontFamily = when (this) {
     LyricsFontBase.OUTFIT -> OutfitFontFamily
     LyricsFontBase.PLUS_JAKARTA -> PlusJakartaFontFamily
-    LyricsFontBase.SANS_SERIF -> FontFamily.SansSerif
-    LyricsFontBase.SERIF -> FontFamily.Serif
-    LyricsFontBase.MONOSPACE -> FontFamily.Monospace
-    LyricsFontBase.CURSIVE -> FontFamily.Cursive
 }
 
 internal fun Int.toComposeWeight(): FontWeight = when {

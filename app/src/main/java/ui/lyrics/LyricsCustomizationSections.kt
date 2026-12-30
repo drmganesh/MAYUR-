@@ -94,7 +94,7 @@ private val BgColorSwatches = listOf(
 )
 
 /**
- * 32 coordinated font-pair gallery with live preview-before-apply + granular word typography controls.
+ * 2 retained built-in fonts with live preview-before-apply + granular word typography controls.
  */
 @Composable
 fun LyricsFontPairsSection(
@@ -117,7 +117,7 @@ fun LyricsFontPairsSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "FONT PAIRS (32)",
+                text = "BUILT-IN FONTS (${LyricsFontPairId.entries.size})",
                 fontFamily = OutfitFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.5.sp,
@@ -240,7 +240,7 @@ fun LyricsFontPairsSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Scrollable gallery of all 32 distinct font pairs
+        // Scrollable gallery of the retained built-in fonts
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(end = 8.dp),

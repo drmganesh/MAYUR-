@@ -55,9 +55,176 @@ import domain.lyrics.LyricsAnimationMath
 import domain.lyrics.LyricsAnimationStyle
 import domain.lyrics.LyricsAppearanceConfig
 import domain.lyrics.LyricsTextAlignMode
+import domain.lyrics.LyricsRevealEffects
 import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.WordAnimationTransform
 import domain.lyrics.applyWordCapitalization
+
+/**
+ * Shared style-matched enter/exit transition builder used by both [FocusedWordStage] and
+ * [SingleLineAnimatedLyricsStage] so all 27 existing animation styles behave consistently
+ * across display modes without duplicating transition definitions.
+ */
+internal fun buildStyleContentTransform(
+    style: LyricsAnimationStyle,
+    visual: LyricsVisualConfig,
+    reduceMotion: Boolean,
+    isPlaying: Boolean,
+    isLineMode: Boolean
+): ContentTransform {
+    if (reduceMotion) {
+        return ContentTransform(
+            targetContentEnter = fadeIn(snap()),
+            initialContentExit = fadeOut(snap()),
+            sizeTransform = SizeTransform(clip = false)
+        )
+    }
+    if (!visual.animationEnabled || !isPlaying || style == LyricsAnimationStyle.CLASSIC) {
+        val enterMs = when {
+            !isPlaying -> 80
+            isLineMode -> 180
+            else -> 90
+        }
+        val exitMs = when {
+            !isPlaying -> 60
+            isLineMode -> 120
+            else -> 60
+        }
+        return if (isLineMode && visual.animationEnabled && isPlaying) {
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { it / 8 },
+                initialContentExit = fadeOut(tween(exitMs)),
+                sizeTransform = SizeTransform(clip = false)
+            )
+        } else {
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(enterMs)),
+                initialContentExit = fadeOut(tween(exitMs)),
+                sizeTransform = SizeTransform(clip = false)
+            )
+        }
+    }
+
+    val speed = visual.animationSpeed.coerceIn(LyricsVisualConfig.MIN_ANIM_SPEED, LyricsVisualConfig.MAX_ANIM_SPEED)
+    val intensity = visual.animationIntensity.coerceIn(0.15f, 1f)
+    val move = visual.movementDistance.coerceIn(0.1f, 1f) * intensity
+    val scaleFactor = visual.scaleIntensity.coerceIn(0.1f, 1f) * intensity
+    val baseIn = if (isLineMode) 220f else 150f
+    val baseOut = if (isLineMode) 140f else 85f
+    val inMs = (baseIn / speed).toInt().coerceIn(75, if (isLineMode) 340 else 220)
+    val outMs = (baseOut / speed).toInt().coerceIn(45, if (isLineMode) 220 else 130)
+
+    val slideDivisor = (5f - move * 2.5f).coerceIn(2.5f, 6f).toInt()
+    val popInitialScale = (1f - 0.22f * scaleFactor).coerceIn(0.76f, 0.96f)
+    val snapInitialScale = (1f + 0.16f * scaleFactor).coerceIn(1.04f, 1.20f)
+    val subtleInitialScale = (1f - 0.10f * scaleFactor).coerceIn(0.86f, 0.97f)
+    val exitShrinkScale = (1f - 0.26f * scaleFactor).coerceIn(0.72f, 0.94f)
+
+    val enter = when (style) {
+        LyricsAnimationStyle.TOWER,
+        LyricsAnimationStyle.TORNADO,
+        LyricsAnimationStyle.HELIX,
+        LyricsAnimationStyle.DNA,
+        LyricsAnimationStyle.SLIDE_UP,
+        LyricsAnimationStyle.WAVE_REVEAL,
+        LyricsAnimationStyle.ELASTIC_ENTRANCE,
+        LyricsAnimationStyle.SMOOTH_BOUNCE ->
+            fadeIn(tween(inMs)) + slideInVertically(tween(inMs)) { it / slideDivisor }
+
+        LyricsAnimationStyle.SLIDE_DOWN ->
+            fadeIn(tween(inMs)) + slideInVertically(tween(inMs)) { -it / slideDivisor }
+
+        LyricsAnimationStyle.ZOOM_IN,
+        LyricsAnimationStyle.ZOOM_THROUGH,
+        LyricsAnimationStyle.MICRO_ZOOM,
+        LyricsAnimationStyle.CINEMATIC_ZOOM,
+        LyricsAnimationStyle.POP,
+        LyricsAnimationStyle.LENS,
+        LyricsAnimationStyle.FISHEYE,
+        LyricsAnimationStyle.FISHEYE_EMOJI,
+        LyricsAnimationStyle.TUNNEL,
+        LyricsAnimationStyle.FIREWORKS,
+        LyricsAnimationStyle.PARTICLE_REVEAL,
+        LyricsAnimationStyle.RIPPLE_REVEAL ->
+            fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = popInitialScale)
+
+        LyricsAnimationStyle.ZOOM_OUT,
+        LyricsAnimationStyle.ZOOM_FOCUS,
+        LyricsAnimationStyle.SHATTER,
+        LyricsAnimationStyle.CUBE,
+        LyricsAnimationStyle.WALL,
+        LyricsAnimationStyle.FLIP_REVEAL,
+        LyricsAnimationStyle.ROTATION_ENTRANCE ->
+            fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = snapInitialScale)
+
+        LyricsAnimationStyle.TYPEWRITER,
+        LyricsAnimationStyle.REVERSE_TYPING,
+        LyricsAnimationStyle.WORD_TYPING,
+        LyricsAnimationStyle.CURSOR_TYPING,
+        LyricsAnimationStyle.TERMINAL_REVEAL,
+        LyricsAnimationStyle.PROGRESSIVE_REVEAL,
+        LyricsAnimationStyle.FADE_IN,
+        LyricsAnimationStyle.FADE_OUT,
+        LyricsAnimationStyle.BLUR_TO_CLEAR,
+        LyricsAnimationStyle.GLOW_REVEAL,
+        LyricsAnimationStyle.NEON_PULSE,
+        LyricsAnimationStyle.LIGHT_SWEEP,
+        LyricsAnimationStyle.SHIMMER_REVEAL,
+        LyricsAnimationStyle.GRADIENT_FLOW,
+        LyricsAnimationStyle.CINEMATIC_FADE ->
+            fadeIn(tween(inMs))
+
+        LyricsAnimationStyle.WAVE,
+        LyricsAnimationStyle.RIBBON,
+        LyricsAnimationStyle.DRIFT,
+        LyricsAnimationStyle.FLOATING_TEXT,
+        LyricsAnimationStyle.ELASTIC_WAVE,
+        LyricsAnimationStyle.MAGNETIC_TEXT,
+        LyricsAnimationStyle.SPIRAL,
+        LyricsAnimationStyle.ORBIT,
+        LyricsAnimationStyle.MOBIUS,
+        LyricsAnimationStyle.KNOT ->
+            fadeIn(tween(inMs)) +
+                scaleIn(tween(inMs), initialScale = subtleInitialScale) +
+                slideInVertically(tween(inMs)) { it / (slideDivisor + 1) }
+
+        else ->
+            fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = subtleInitialScale)
+    }
+
+    val exit = when (style) {
+        LyricsAnimationStyle.TOWER,
+        LyricsAnimationStyle.TORNADO,
+        LyricsAnimationStyle.HELIX,
+        LyricsAnimationStyle.DNA,
+        LyricsAnimationStyle.SLIDE_UP,
+        LyricsAnimationStyle.WAVE_REVEAL ->
+            fadeOut(tween(outMs)) + slideOutVertically(tween(outMs)) { -it / (slideDivisor + 1) }
+
+        LyricsAnimationStyle.SLIDE_DOWN ->
+            fadeOut(tween(outMs)) + slideOutVertically(tween(outMs)) { it / (slideDivisor + 1) }
+
+        LyricsAnimationStyle.TUNNEL,
+        LyricsAnimationStyle.BLACK_HOLE,
+        LyricsAnimationStyle.ZOOM_THROUGH,
+        LyricsAnimationStyle.ZOOM_OUT ->
+            fadeOut(tween(outMs)) + scaleOut(tween(outMs), targetScale = exitShrinkScale)
+
+        LyricsAnimationStyle.WAVE,
+        LyricsAnimationStyle.RIBBON,
+        LyricsAnimationStyle.DRIFT,
+        LyricsAnimationStyle.FLOATING_TEXT ->
+            fadeOut(tween(outMs)) + slideOutVertically(tween(outMs)) { -it / (slideDivisor + 2) }
+
+        else -> fadeOut(tween(outMs))
+    }
+
+    return ContentTransform(
+        targetContentEnter = enter,
+        initialContentExit = exit,
+        sizeTransform = SizeTransform(clip = false)
+    )
+}
 
 /**
  * Builds a crisp word-swap transition keyed strictly by the selected animation style and speed.
@@ -68,46 +235,13 @@ internal fun focusedWordContentTransform(
     visual: LyricsVisualConfig,
     reduceMotion: Boolean,
     isPlaying: Boolean
-): ContentTransform {
-    if (reduceMotion || !visual.animationEnabled || !isPlaying || style == LyricsAnimationStyle.CLASSIC) {
-        return fadeIn(animationSpec = if (reduceMotion || !isPlaying) snap() else tween(90)) togetherWith
-            fadeOut(animationSpec = if (reduceMotion || !isPlaying) snap() else tween(60))
-    }
-    val speed = visual.animationSpeed.coerceIn(LyricsVisualConfig.MIN_ANIM_SPEED, LyricsVisualConfig.MAX_ANIM_SPEED)
-    val inMs = (150f / speed).toInt().coerceIn(75, 220)
-    val outMs = (85f / speed).toInt().coerceIn(45, 130)
-
-    val enter = when (style) {
-        LyricsAnimationStyle.TOWER,
-        LyricsAnimationStyle.TORNADO,
-        LyricsAnimationStyle.HELIX,
-        LyricsAnimationStyle.DNA -> fadeIn(tween(inMs)) + slideInVertically(tween(inMs)) { it / 3 }
-        LyricsAnimationStyle.POP,
-        LyricsAnimationStyle.LENS,
-        LyricsAnimationStyle.FISHEYE,
-        LyricsAnimationStyle.FISHEYE_EMOJI,
-        LyricsAnimationStyle.TUNNEL,
-        LyricsAnimationStyle.FIREWORKS -> fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = 0.78f)
-        LyricsAnimationStyle.SHATTER,
-        LyricsAnimationStyle.CUBE,
-        LyricsAnimationStyle.WALL -> fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = 1.16f)
-        else -> fadeIn(tween(inMs)) + scaleIn(tween(inMs), initialScale = 0.90f)
-    }
-
-    val exit = when (style) {
-        LyricsAnimationStyle.TOWER,
-        LyricsAnimationStyle.TORNADO -> fadeOut(tween(outMs)) + slideOutVertically(tween(outMs)) { -it / 4 }
-        LyricsAnimationStyle.TUNNEL,
-        LyricsAnimationStyle.BLACK_HOLE -> fadeOut(tween(outMs)) + scaleOut(tween(outMs), targetScale = 0.72f)
-        else -> fadeOut(tween(outMs))
-    }
-
-    return ContentTransform(
-        targetContentEnter = enter,
-        initialContentExit = exit,
-        sizeTransform = SizeTransform(clip = false)
-    )
-}
+): ContentTransform = buildStyleContentTransform(
+    style = style,
+    visual = visual,
+    reduceMotion = reduceMotion,
+    isPlaying = isPlaying,
+    isLineMode = false
+)
 
 /**
  * Focused Word Animation stage displaying ONLY the single currently active word
@@ -127,7 +261,8 @@ fun FocusedWordStage(
     isPlaying: Boolean,
     reduceAnimations: Boolean,
     onExitFocusedMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showFooter: Boolean = true
 ) {
     val visual = appearance.visualConfig
     val effectiveReduceMotion = reduceAnimations || appearance.reduceMotion
@@ -294,10 +429,72 @@ fun FocusedWordStage(
                                 capitalizeFirstLetter = visual.wordCapitalization == domain.lyrics.LyricsWordCapitalization.ORIGINAL
                             )
                         }
-                        val heroWordText = applyWordCapitalization(
+                        val capitalizedWord = applyWordCapitalization(
                             transliteratedWord ?: wordState.text,
                             visual.wordCapitalization
                         )
+                        val heroWordText = if (animEnabled && LyricsRevealEffects.isTypingStyle(visual.animationStyle)) {
+                            LyricsRevealEffects.computeRevealedText(
+                                text = capitalizedWord,
+                                style = visual.animationStyle,
+                                progress = wordState.progress,
+                                speed = visual.animationSpeed,
+                                reduceMotion = effectiveReduceMotion
+                            )
+                        } else capitalizedWord
+                        val effectiveFocusedGlow = LyricsRevealEffects.computeEffectiveGlowIntensity(
+                            style = visual.animationStyle,
+                            progress = wordState.progress,
+                            intensity = visual.animationIntensity,
+                            baseGlow = visual.glowIntensity,
+                            reduceMotion = effectiveReduceMotion
+                        )
+                        val focusedBlurDp = if (animEnabled) {
+                            LyricsRevealEffects.computeBlurRadiusDp(
+                                style = visual.animationStyle,
+                                progress = wordState.progress,
+                                intensity = visual.animationIntensity,
+                                reduceMotion = effectiveReduceMotion
+                            )
+                        } else 0f
+                        val resolvedFocusedShadow = buildWordShadow(
+                            visual = visual,
+                            isActive = true,
+                            effectiveGlowIntensity = effectiveFocusedGlow,
+                            fallbackGlowColor = activeBaseColor
+                        )
+                        val focusedStyle = TextStyle(
+                            fontFamily = wordFontFamily,
+                            fontSize = wordFontSizeSp.sp,
+                            lineHeight = (wordFontSizeSp * 1.12f).sp,
+                            fontWeight = visual.activeWordWeight.toComposeFontWeight(),
+                            fontStyle = if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
+                                FontStyle.Italic
+                            } else FontStyle.Normal,
+                            letterSpacing = (visual.letterSpacingSp + (resolvedPair?.activeLetterSpacingSp ?: 0f)).sp,
+                            shadow = resolvedFocusedShadow,
+                            brush = buildWordBrush(
+                                visual = visual,
+                                wordProgress = wordState.progress,
+                                completedColor = activeBaseColor,
+                                upcomingColor = sweepTrailColor
+                            )
+                        )
+                        val focusedModifier = Modifier
+                            .graphicsLayer {
+                                translationX = transform.translationX * 1.35f
+                                translationY = transform.translationY * 1.35f
+                                scaleX = transform.scaleX
+                                scaleY = transform.scaleY
+                                rotationX = transform.rotationX
+                                rotationY = transform.rotationY
+                                rotationZ = transform.rotationZ
+                                alpha = transform.alphaMultiplier
+                                cameraDistance = transform.cameraDistanceFactor * density
+                                transformOrigin = TransformOrigin(transformOriginX, 0.55f)
+                            }
+                            .lyricsBlurIfSupported(focusedBlurDp)
+                            .testTag("focused_word_active_text")
 
                         Column(
                             horizontalAlignment = when (visual.textAlignment) {
@@ -307,43 +504,31 @@ fun FocusedWordStage(
                             },
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = heroWordText,
-                                textAlign = textAlign,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(
-                                    fontFamily = wordFontFamily,
-                                    fontSize = wordFontSizeSp.sp,
-                                    lineHeight = (wordFontSizeSp * 1.12f).sp,
-                                    fontWeight = visual.activeWordWeight.toComposeFontWeight(),
-                                    fontStyle = if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
-                                        FontStyle.Italic
-                                    } else FontStyle.Normal,
-                                    letterSpacing = (visual.letterSpacingSp + (resolvedPair?.activeLetterSpacingSp ?: 0f)).sp,
-                                    shadow = activeShadow,
-                                    brush = buildWordBrush(
-                                        visual = visual,
-                                        wordProgress = wordState.progress,
-                                        completedColor = activeBaseColor,
-                                        upcomingColor = sweepTrailColor
-                                    )
-                                ),
-                                modifier = Modifier
-                                    .graphicsLayer {
-                                        translationX = transform.translationX * 1.35f
-                                        translationY = transform.translationY * 1.35f
-                                        scaleX = transform.scaleX
-                                        scaleY = transform.scaleY
-                                        rotationX = transform.rotationX
-                                        rotationY = transform.rotationY
-                                        rotationZ = transform.rotationZ
-                                        alpha = transform.alphaMultiplier
-                                        cameraDistance = transform.cameraDistanceFactor * density
-                                        transformOrigin = TransformOrigin(transformOriginX, 0.55f)
-                                    }
-                                    .testTag("focused_word_active_text")
-                            )
+                            if (animEnabled && visual.animationStyle == LyricsAnimationStyle.LETTER_STAGGER) {
+                                Text(
+                                    text = buildStaggeredAnnotatedText(
+                                        text = heroWordText,
+                                        style = visual.animationStyle,
+                                        progress = wordState.progress,
+                                        speed = visual.animationSpeed,
+                                        baseColor = activeBaseColor
+                                    ),
+                                    textAlign = textAlign,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = focusedStyle.copy(brush = null),
+                                    modifier = focusedModifier
+                                )
+                            } else {
+                                Text(
+                                    text = heroWordText,
+                                    textAlign = textAlign,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = focusedStyle,
+                                    modifier = focusedModifier
+                                )
+                            }
 
                             if (effectiveMode == domain.lyrics.TransliterationDisplayMode.BOTH) {
                                 Text(
@@ -362,6 +547,7 @@ fun FocusedWordStage(
         }
 
         // Subtle status caption + 1-tap exit back to normal full-lyrics view
+        if (showFooter) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -412,6 +598,7 @@ fun FocusedWordStage(
                     )
                 }
             }
+        }
         }
     }
 }

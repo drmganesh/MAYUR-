@@ -40,7 +40,7 @@ private val Context.lyricsDataStore: DataStore<Preferences> by preferencesDataSt
 
 /**
  * DataStore-backed persistence for Full-Screen Lyrics appearance customization,
- * all 27 animation settings, 32 font pairs, effects, layout, emojis, custom presets,
+ * all 66 animation settings, 2 retained built-in fonts, effects, layout, emojis, custom presets,
  * and global timing offset.
  *
  * Preserves 100% of legacy preference keys so updates never reset user settings.
@@ -71,6 +71,7 @@ class LyricsPreferences(private val context: Context) {
         // Display Mode
         val FOCUSED_WORD_ANIM = booleanPreferencesKey("lyrics_focused_word_anim")
         val SINGLE_LINE_ANIMATED_LYRICS = booleanPreferencesKey("lyrics_single_line_animated_lyrics")
+        val FOCUS_WORD_SINGLE_LINE = booleanPreferencesKey("lyrics_focus_word_single_line")
 
         // English Transliteration
         val TRANSLITERATION_ENABLED = booleanPreferencesKey("lyrics_transliteration_enabled")
@@ -165,6 +166,7 @@ class LyricsPreferences(private val context: Context) {
             val visual = LyricsVisualConfig(
                 focusedWordAnimationEnabled = prefs[Keys.FOCUSED_WORD_ANIM] ?: false,
                 singleLineAnimatedLyricsEnabled = prefs[Keys.SINGLE_LINE_ANIMATED_LYRICS] ?: false,
+                focusWordSingleLineEnabled = prefs[Keys.FOCUS_WORD_SINGLE_LINE] ?: false,
                 transliterationEnabled = prefs[Keys.TRANSLITERATION_ENABLED] ?: false,
                 transliterationDisplayMode = prefs[Keys.TRANSLITERATION_DISPLAY_MODE]
                     ?.let { runCatching { TransliterationDisplayMode.valueOf(it) }.getOrNull() }
@@ -367,6 +369,7 @@ class LyricsPreferences(private val context: Context) {
             // Display Mode
             prefs[Keys.FOCUSED_WORD_ANIM] = v.focusedWordAnimationEnabled
             prefs[Keys.SINGLE_LINE_ANIMATED_LYRICS] = v.singleLineAnimatedLyricsEnabled
+            prefs[Keys.FOCUS_WORD_SINGLE_LINE] = v.focusWordSingleLineEnabled
 
             // English Transliteration
             prefs[Keys.TRANSLITERATION_ENABLED] = v.transliterationEnabled

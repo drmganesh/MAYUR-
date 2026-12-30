@@ -614,17 +614,23 @@ private fun SwipeableDiscoverySongCard(
                     .testTag("music_taste_discover_artwork_preview_button"),
                 contentAlignment = Alignment.Center
             ) {
+                TrackArtworkPlaceholder(colors)
                 if (!track.artworkUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = track.artworkUrl,
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val request = remember(context, track.artworkUrl) {
+                        coil.request.ImageRequest.Builder(context)
+                            .data(track.artworkUrl)
+                            .size(720, 720)
+                            .precision(coil.size.Precision.INEXACT)
+                            .crossfade(180)
+                            .build()
+                    }
+                    coil.compose.AsyncImage(
+                        model = request,
                         contentDescription = "${track.title} album artwork",
                         contentScale = ContentScale.Crop,
-                        loading = { TrackArtworkPlaceholder(colors) },
-                        error = { TrackArtworkPlaceholder(colors) },
                         modifier = Modifier.fillMaxSize()
                     )
-                } else {
-                    TrackArtworkPlaceholder(colors)
                 }
 
                 // Subtle bottom scrim for play button contrast

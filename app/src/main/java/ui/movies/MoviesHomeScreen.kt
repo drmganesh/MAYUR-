@@ -1,9 +1,8 @@
 package ui.movies
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,8 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +89,8 @@ fun MoviesHomeScreen(
     onSelectCollection: (Int) -> Unit,
     onSelectSouthLanguage: (SouthIndianLanguage) -> Unit,
     onClearRecentlyViewed: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     LaunchedEffect(Unit) {
         onEnsureLoaded()
@@ -114,6 +118,7 @@ fun MoviesHomeScreen(
             is MoviesLoadState.Content -> {
                 val feed = homeState.data
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("movies_home_list"),
@@ -309,7 +314,11 @@ fun MoviesHomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(SouthIndianLanguage.entries) { lang ->
+                                items(
+                                    items = SouthIndianLanguage.entries,
+                                    key = { "south_lang_${it.name}" },
+                                    contentType = { "south_lang_chip" }
+                                ) { lang ->
                                     FilterChip(
                                         selected = selectedSouthLanguage == lang,
                                         onClick = { onSelectSouthLanguage(lang) },
@@ -331,7 +340,11 @@ fun MoviesHomeScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(displaySouth, key = { "south_${it.uniqueKey}" }) { item ->
+                                    items(
+                                        items = displaySouth,
+                                        key = { "south_${it.uniqueKey}" },
+                                        contentType = { "tmdb_poster" }
+                                    ) { item ->
                                         TmdbPosterCard(
                                             item = item,
                                             isWatched = item.id in watchedMovieIds,
@@ -467,15 +480,32 @@ private fun CinematicHeroCarousel(
     onViewDetails: (TmdbMediaSummary) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
+    val reduceAnimations = ui.theme.LocalReduceAnimations.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
+            key = { page -> items[page].uniqueKey },
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp
         ) { page ->
             val item = items[page]
             val genreMap = if (item.mediaType == TmdbMediaType.TV) tvGenres else movieGenres
-            val genreLabel = item.genreIds.mapNotNull { genreMap[it] }.take(3).joinToString(" • ")
+            val genreLabel = remember(item.uniqueKey, item.genreIds, genreMap) {
+                item.genreIds.mapNotNull { genreMap[it] }.take(3).joinToString(" • ")
+            }
+            val heroBackdropUrl = remember(item.backdropPath, item.posterPath) {
+                TmdbImageUrls.backdrop(item.backdropPath ?: item.posterPath, highRes = true)
+            }
+            val heroScrimBrush = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.08f),
+                        Color.Black.copy(alpha = 0.45f),
+                        Color.Black.copy(alpha = 0.90f)
+                    )
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -485,30 +515,18 @@ private fun CinematicHeroCarousel(
                     .clickable { onViewDetails(item) }
                     .testTag("movies_hero_card_${item.uniqueKey}")
             ) {
-                AnimatedContent(
-                    targetState = TmdbImageUrls.backdrop(item.backdropPath ?: item.posterPath, highRes = true),
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "hero_backdrop"
-                ) { url ->
-                    TmdbAsyncArtwork(
-                        imageUrl = url,
-                        contentDescription = item.title,
-                        fallbackIcon = Icons.Outlined.Movie,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                TmdbAsyncArtwork(
+                    imageUrl = heroBackdropUrl,
+                    contentDescription = item.title,
+                    fallbackIcon = Icons.Outlined.Movie,
+                    decodeWidthPx = 1080,
+                    decodeHeightPx = 675,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.08f),
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.Black.copy(alpha = 0.90f)
-                                )
-                            )
-                        )
+                        .background(heroScrimBrush)
                 )
                 if (item.voteAverage > 0.0) {
                     RatingPill(
@@ -524,15 +542,17 @@ private fun CinematicHeroCarousel(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val meta = buildString {
-                        append(item.mediaType.label)
-                        if (!item.releaseDate.isNullOrBlank()) {
-                            append(" • ")
-                            append(TmdbDisplayFormatters.formatDate(item.releaseDate))
-                        }
-                        if (genreLabel.isNotBlank()) {
-                            append(" • ")
-                            append(genreLabel)
+                    val meta = remember(item.mediaType, item.releaseDate, genreLabel) {
+                        buildString {
+                            append(item.mediaType.label)
+                            if (!item.releaseDate.isNullOrBlank()) {
+                                append(" • ")
+                                append(TmdbDisplayFormatters.formatDate(item.releaseDate))
+                            }
+                            if (genreLabel.isNotBlank()) {
+                                append(" • ")
+                                append(genreLabel)
+                            }
                         }
                     }
                     Text(
@@ -588,11 +608,16 @@ private fun CinematicHeroCarousel(
             ) {
                 repeat(items.size) { index ->
                     val selected = pagerState.currentPage == index
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (selected) 20.dp else 6.dp,
+                        animationSpec = if (reduceAnimations) snap() else spring(dampingRatio = 0.82f, stiffness = 420f),
+                        label = "hero_dot_width_$index"
+                    )
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
                             .height(6.dp)
-                            .width(if (selected) 20.dp else 6.dp)
+                            .width(dotWidth)
                             .clip(CircleShape)
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primary
@@ -619,7 +644,11 @@ private fun PosterCarouselSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(items, key = { "${title}_${it.uniqueKey}" }) { item ->
+            items(
+                items = items,
+                key = { "${title}_${it.uniqueKey}" },
+                contentType = { "tmdb_poster" }
+            ) { item ->
                 TmdbPosterCard(
                     item = item,
                     isWatched = item.mediaType == TmdbMediaType.MOVIE && item.id in watchedMovieIds,

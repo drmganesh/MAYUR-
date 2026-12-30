@@ -110,12 +110,13 @@ fun DailyMixAnimatedArtworkStage(
 
     // Rhythmic PULSE scale kept as State<Float> and read strictly inside graphicsLayer (draw phase)
     // so DailyMixAnimatedArtworkStage never recomposes at 60-120fps while music is playing.
+    val sharedClock = LocalHomeAmbientClock.current
     val isPulseActive = motionEnabled &&
         style == DailyMixAnimationStyle.PULSE &&
         isPlaying &&
         level.amplitudeScale > 0f
-    val pulseScaleState: androidx.compose.runtime.State<Float> = if (isPulseActive) {
-        val pulseAmp = (0.042f * level.amplitudeScale).coerceIn(0.015f, 0.068f)
+    val pulseAmp = (0.042f * level.amplitudeScale).coerceIn(0.015f, 0.068f)
+    val pulseScaleState: androidx.compose.runtime.State<Float>? = if (isPulseActive && sharedClock == null) {
         val infinite = rememberInfiniteTransition(label = "daily_mix_pulse_${mix.id}")
         infinite.animateFloat(
             initialValue = 1.0f,
@@ -127,7 +128,7 @@ fun DailyMixAnimatedArtworkStage(
             label = "daily_mix_pulse_scale"
         )
     } else {
-        remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
+        null
     }
 
     // Brief one-shot GLITCH burst ONLY on mix change or shuffle trigger; returns cleanly to 0f
@@ -203,7 +204,14 @@ fun DailyMixAnimatedArtworkStage(
                                 } else {
                                     0f
                                 }
-                                val scale = pulseScaleState.value
+                                val scale = when {
+                                    isPulseActive && sharedClock != null -> sharedClock.computePulseScale(
+                                        pulseDelta = pulseAmp,
+                                        durationMillis = 1500
+                                    )
+                                    pulseScaleState != null -> pulseScaleState.value
+                                    else -> 1.0f
+                                }
                                 scaleX = scale
                                 scaleY = scale
                             }

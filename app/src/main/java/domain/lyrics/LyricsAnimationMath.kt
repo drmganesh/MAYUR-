@@ -9,8 +9,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin deterministic transform computed for each synchronized lyric word or syllable.
- * Zero Android dependencies so all 27 animation styles are directly unit-testable on the JVM.
+ * Pure-Kotlin deterministic transform computed for each synchronized lyric word, syllable, or line.
+ * Zero Android dependencies so all 66 animation styles are directly unit-testable on the JVM.
  *
  * All values are finite and bounded so GPU `graphicsLayer` rendering stays stable at 60+ FPS.
  */
@@ -59,9 +59,10 @@ enum class ParticleKind {
 }
 
 /**
- * Pure-Kotlin mathematical engine implementing all 27 genuinely distinct lyrics animations.
+ * Pure-Kotlin mathematical engine implementing all 66 genuinely distinct lyrics animations
+ * (all 27 existing + 39 new across Typing, Zoom, Movement, Light, and Creative categories).
  *
- * Every transform is driven directly by the active word index and playback-derived `wordProgress`
+ * Every transform is driven directly by the active word/line index and playback-derived `wordProgress`
  * (0f..1f) from Media3/ExoPlayer — never by a separate drifting timer.
  */
 object LyricsAnimationMath {
@@ -113,6 +114,423 @@ object LyricsAnimationMath {
         val raw = when (style) {
             LyricsAnimationStyle.CLASSIC -> WordAnimationTransform.IDENTITY
 
+            // ─── A. Typing Animations ──────────────────────────────────────────
+            LyricsAnimationStyle.TYPEWRITER -> {
+                val pulse = if (isActive) sin(clampedProgress * PI.toFloat() * 6f) * 0.45f * intensity else 0f
+                WordAnimationTransform(
+                    translationY = pulse,
+                    scaleX = if (isActive) 1.015f else 1f,
+                    scaleY = if (isActive) 1.015f else 1f,
+                    alphaMultiplier = if (isActive) 1f else if (isDone) 0.94f else 0.72f
+                )
+            }
+
+            LyricsAnimationStyle.REVERSE_TYPING -> {
+                val fadeOutTail = if (isActive && clampedProgress > 0.72f) {
+                    1f - ((clampedProgress - 0.72f) / 0.28f) * 0.45f
+                } else 1f
+                WordAnimationTransform(
+                    translationX = if (isActive) -(clampedProgress * 3.2f * intensity) else 0f,
+                    alphaMultiplier = (if (isActive) fadeOutTail else if (isDone) 0.86f else 0.74f).coerceIn(0.42f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.WORD_TYPING -> {
+                val enter = if (isActive) (clampedProgress / 0.28f).coerceIn(0f, 1f) else 1f
+                val sc = 0.93f + enter * (0.07f + scaleBoost * 0.45f)
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - enter) * 6.5f * intensity else 0f,
+                    scaleX = if (isActive) sc else 1f,
+                    scaleY = if (isActive) sc else 1f,
+                    alphaMultiplier = if (isActive) (0.45f + 0.55f * enter) else if (isDone) 0.96f else 0.65f
+                )
+            }
+
+            LyricsAnimationStyle.CURSOR_TYPING -> {
+                val caretBeat = if (isActive) (1f + 0.028f * intensity * sin(clampedProgress * TWO_PI * 2f)) else 1f
+                WordAnimationTransform(
+                    translationX = if (isActive) sin(clampedProgress * TWO_PI) * 1.1f * intensity else 0f,
+                    scaleX = caretBeat,
+                    scaleY = caretBeat,
+                    alphaMultiplier = if (isActive) 1f else if (isDone) 0.94f else 0.74f
+                )
+            }
+
+            LyricsAnimationStyle.TERMINAL_REVEAL -> {
+                val step = if (isActive) ((clampedProgress * 6f).toInt() % 2) else 0
+                WordAnimationTransform(
+                    translationX = if (isActive && clampedProgress < 0.6f) (if (step == 0) -1.2f else 1.2f) * intensity else 0f,
+                    scaleY = if (isActive) 1f + (1f - (clampedProgress / 0.3f).coerceIn(0f, 1f)) * 0.06f * intensity else 1f,
+                    alphaMultiplier = if (isActive) 0.96f + 0.04f * step else if (isDone) 0.90f else 0.70f
+                )
+            }
+
+            LyricsAnimationStyle.PROGRESSIVE_REVEAL -> {
+                val reveal = if (isActive) (clampedProgress / 0.55f).coerceIn(0f, 1f) else if (isDone) 1f else 0.6f
+                WordAnimationTransform(
+                    translationX = if (isActive) (1f - reveal) * -4.2f * intensity else 0f,
+                    alphaMultiplier = (0.38f + 0.62f * reveal).coerceIn(0.35f, 1f)
+                )
+            }
+
+            // ─── B. Zoom Animations ────────────────────────────────────────────
+            LyricsAnimationStyle.ZOOM_IN -> {
+                val enter = if (isActive) (1f - (1f - (clampedProgress / 0.48f).coerceIn(0f, 1f)).pow(2.4f)) else 1f
+                val sc = if (isActive) (0.76f + 0.24f * enter) + scaleBoost * 0.55f * enter else if (isDone) 1.0f else 0.92f
+                WordAnimationTransform(
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = if (isActive) (0.42f + 0.58f * enter) else if (isDone) 0.92f else 0.72f
+                )
+            }
+
+            LyricsAnimationStyle.ZOOM_OUT -> {
+                val enter = if (isActive) (1f - (1f - (clampedProgress / 0.48f).coerceIn(0f, 1f)).pow(2.2f)) else 1f
+                val sc = if (isActive) (1.30f - 0.30f * enter) + scaleBoost * 0.35f * (1f - enter) else if (isDone) 0.96f else 1.04f
+                WordAnimationTransform(
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = if (isActive) (0.46f + 0.54f * enter) else if (isDone) 0.90f else 0.72f
+                )
+            }
+
+            LyricsAnimationStyle.ZOOM_THROUGH -> {
+                val z = if (isActive) (1f - (1f - (clampedProgress / 0.60f).coerceIn(0f, 1f)).pow(2.0f)) else 1f
+                val sc = (0.72f + 0.28f * z) + (if (isActive) scaleBoost * 0.95f * z else 0f)
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - z) * 14f * depth else 0f,
+                    scaleX = sc,
+                    scaleY = sc,
+                    rotationX = if (isActive) (1f - z) * 20f * depth else 0f,
+                    alphaMultiplier = (0.36f + 0.64f * z).coerceIn(0.32f, 1f),
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            LyricsAnimationStyle.ZOOM_FOCUS -> {
+                val sharpen = if (isActive) (clampedProgress / 0.50f).coerceIn(0f, 1f) else if (isDone) 1f else 0.4f
+                val sc = if (isActive) 1.16f - 0.16f * sharpen + scaleBoost * 0.45f * sharpen else 0.96f
+                WordAnimationTransform(
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = (0.40f + 0.60f * sharpen).coerceIn(0.38f, 1f),
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            LyricsAnimationStyle.MICRO_ZOOM -> {
+                val breath = if (isActive) sin(clampedProgress * PI.toFloat()) else 0f
+                val sc = 1f + breath * (0.045f + scaleBoost * 0.28f)
+                WordAnimationTransform(
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = if (isActive) 0.90f + 0.10f * breath else if (isDone) 0.94f else 0.80f
+                )
+            }
+
+            LyricsAnimationStyle.CINEMATIC_ZOOM -> {
+                val glide = if (isActive) clampedProgress else if (isDone) 1f else 0f
+                val sc = 0.92f + glide * (0.14f + scaleBoost * 0.72f)
+                WordAnimationTransform(
+                    translationY = if (isActive) (0.5f - glide) * 5.0f * intensity else 0f,
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = if (isActive) (0.48f + 0.52f * (glide / 0.35f).coerceIn(0f, 1f)) else if (isDone) 0.88f else 0.66f,
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            // ─── C. Movement Animations ────────────────────────────────────────
+            LyricsAnimationStyle.SLIDE_UP -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.40f).coerceIn(0f, 1f)).pow(2.5f)) else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - t) * move * 1.45f else 0f,
+                    alphaMultiplier = if (isActive) (0.35f + 0.65f * t) else if (isDone) 0.94f else 0.74f
+                )
+            }
+
+            LyricsAnimationStyle.SLIDE_DOWN -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.40f).coerceIn(0f, 1f)).pow(2.5f)) else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) -(1f - t) * move * 1.45f else 0f,
+                    alphaMultiplier = if (isActive) (0.35f + 0.65f * t) else if (isDone) 0.94f else 0.74f
+                )
+            }
+
+            LyricsAnimationStyle.SLIDE_LEFT -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.42f).coerceIn(0f, 1f)).pow(2.4f)) else 1f
+                WordAnimationTransform(
+                    translationX = if (isActive) (1f - t) * move * 1.65f else 0f,
+                    alphaMultiplier = if (isActive) (0.35f + 0.65f * t) else if (isDone) 0.94f else 0.74f
+                )
+            }
+
+            LyricsAnimationStyle.SLIDE_RIGHT -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.42f).coerceIn(0f, 1f)).pow(2.4f)) else 1f
+                WordAnimationTransform(
+                    translationX = if (isActive) -(1f - t) * move * 1.65f else 0f,
+                    alphaMultiplier = if (isActive) (0.35f + 0.65f * t) else if (isDone) 0.94f else 0.74f
+                )
+            }
+
+            LyricsAnimationStyle.FLOATING_TEXT -> {
+                val floatT = focusPhase * 1.15f + wordIndex * 0.55f
+                WordAnimationTransform(
+                    translationX = sin(floatT * 0.65f) * move * 0.34f,
+                    translationY = -abs(sin(floatT * 0.85f)) * move * 0.88f,
+                    scaleX = 1f + envelope * scaleBoost * 0.38f,
+                    scaleY = 1f + envelope * scaleBoost * 0.38f,
+                    rotationZ = sin(floatT * 0.5f) * 1.6f * intensity
+                )
+            }
+
+            LyricsAnimationStyle.ELASTIC_ENTRANCE -> {
+                val t = if (isActive) clampedProgress.coerceIn(0f, 1f) else 1f
+                val elastic = if (isActive) 1f - exp(-6.5f * t) * cos(t * 14f) else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - elastic) * move * 1.25f else 0f,
+                    scaleX = 0.90f + 0.10f * elastic + envelope * scaleBoost * 0.65f,
+                    scaleY = 0.90f + 0.10f * elastic + envelope * scaleBoost * 0.65f,
+                    alphaMultiplier = if (isActive) (0.45f + 0.55f * (t / 0.25f).coerceIn(0f, 1f)) else 0.90f
+                )
+            }
+
+            LyricsAnimationStyle.SMOOTH_BOUNCE -> {
+                val t = if (isActive) clampedProgress else 1f
+                val hop = if (isActive) abs(sin(t * PI.toFloat() * 2.2f)) * exp(-3.4f * t) else 0f
+                WordAnimationTransform(
+                    translationY = -hop * move * 1.35f,
+                    scaleX = 1f - hop * 0.04f * intensity + envelope * scaleBoost * 0.55f,
+                    scaleY = 1f + hop * 0.10f * intensity + envelope * scaleBoost * 0.55f,
+                    alphaMultiplier = if (isActive) 1f else if (isDone) 0.94f else 0.78f
+                )
+            }
+
+            // ─── D. Opacity & Light Animations ─────────────────────────────────
+            LyricsAnimationStyle.FADE_IN -> {
+                val fade = if (isActive) (clampedProgress / 0.52f).coerceIn(0f, 1f) else if (isDone) 0.94f else 0.34f
+                val settle = 1f - fade
+                val microScale = if (isActive) 0.975f + 0.025f * fade else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) settle * move * 0.16f else 0f,
+                    scaleX = microScale,
+                    scaleY = microScale,
+                    alphaMultiplier = (0.30f + 0.70f * fade).coerceIn(0.30f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.FADE_OUT -> {
+                val outProgress = if (isActive) {
+                    ((clampedProgress - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                } else 0f
+                val alpha = if (isActive) {
+                    1f - outProgress * 0.68f
+                } else if (isDone) 0.42f else 0.86f
+                val microScale = if (isActive) 1f - outProgress * 0.045f else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) -outProgress * move * 0.18f else 0f,
+                    scaleX = microScale,
+                    scaleY = microScale,
+                    alphaMultiplier = alpha.coerceIn(0.30f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.GLOW_REVEAL -> {
+                val bloom = if (isActive) sin(clampedProgress * PI.toFloat()).coerceIn(0f, 1f) else 0f
+                WordAnimationTransform(
+                    scaleX = 1f + bloom * (0.04f + scaleBoost * 0.55f),
+                    scaleY = 1f + bloom * (0.04f + scaleBoost * 0.55f),
+                    alphaMultiplier = (0.58f + 0.42f * bloom + (if (isDone) 0.25f else 0f)).coerceIn(0.42f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.NEON_PULSE -> {
+                val pulse = if (isActive) 0.5f + 0.5f * abs(sin(clampedProgress * PI.toFloat() * 3f)) else 0f
+                WordAnimationTransform(
+                    scaleX = 1f + pulse * (0.03f + scaleBoost * 0.42f),
+                    scaleY = 1f + pulse * (0.03f + scaleBoost * 0.42f),
+                    alphaMultiplier = if (isActive) (0.80f + 0.20f * pulse) else if (isDone) 0.88f else 0.62f
+                )
+            }
+
+            LyricsAnimationStyle.LIGHT_SWEEP -> {
+                val sweep = if (isActive) sin(clampedProgress * PI.toFloat()) else 0f
+                WordAnimationTransform(
+                    translationX = if (isActive) (clampedProgress - 0.5f) * 4.5f * intensity else 0f,
+                    scaleX = 1f + sweep * scaleBoost * 0.36f,
+                    scaleY = 1f + sweep * scaleBoost * 0.36f,
+                    alphaMultiplier = if (isActive) (0.72f + 0.28f * sweep) else if (isDone) 0.92f else 0.68f
+                )
+            }
+
+            LyricsAnimationStyle.BLUR_TO_CLEAR -> {
+                val clear = if (isActive) (clampedProgress / 0.55f).coerceIn(0f, 1f) else if (isDone) 1f else 0.42f
+                WordAnimationTransform(
+                    scaleX = 1.04f - 0.04f * clear,
+                    scaleY = 1.04f - 0.04f * clear,
+                    alphaMultiplier = (0.36f + 0.64f * clear).coerceIn(0.32f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.SHIMMER_REVEAL -> {
+                val sparkle = if (isActive) abs(sin(clampedProgress * PI.toFloat() * 2.5f)) else 0f
+                WordAnimationTransform(
+                    translationY = -sparkle * 2.8f * intensity,
+                    scaleX = 1f + sparkle * scaleBoost * 0.48f,
+                    scaleY = 1f + sparkle * scaleBoost * 0.48f,
+                    alphaMultiplier = if (isActive) (0.76f + 0.24f * sparkle) else if (isDone) 0.94f else 0.66f
+                )
+            }
+
+            LyricsAnimationStyle.GRADIENT_FLOW -> {
+                val flow = focusPhase * 1.4f + wordIndex * 0.6f
+                WordAnimationTransform(
+                    translationY = sin(flow) * 2.4f * intensity,
+                    scaleX = 1f + envelope * scaleBoost * 0.40f,
+                    scaleY = 1f + envelope * scaleBoost * 0.40f,
+                    alphaMultiplier = (0.78f + 0.22f * focusBell).coerceIn(0.55f, 1f)
+                )
+            }
+
+            // ─── E. Creative Animations ────────────────────────────────────────
+            LyricsAnimationStyle.LETTER_STAGGER -> {
+                val wave = if (isActive) sin(clampedProgress * PI.toFloat()) else 0f
+                WordAnimationTransform(
+                    translationY = (1f - wave) * move * 0.28f - wave * 3.0f * intensity,
+                    scaleX = 1f + wave * scaleBoost * 0.35f,
+                    scaleY = 1f + wave * scaleBoost * 0.35f,
+                    alphaMultiplier = if (isActive) (0.65f + 0.35f * wave) else if (isDone) 0.94f else 0.60f
+                )
+            }
+
+            LyricsAnimationStyle.WORD_STAGGER -> {
+                val stagger = (wordIndex * 0.14f).coerceAtMost(0.55f)
+                val local = if (isActive) ((clampedProgress - stagger * 0.3f) / 0.45f).coerceIn(0f, 1f) else if (isDone) 1f else 0f
+                WordAnimationTransform(
+                    translationY = (1f - local) * move * 0.95f,
+                    scaleX = 0.94f + local * (0.06f + scaleBoost * 0.45f),
+                    scaleY = 0.94f + local * (0.06f + scaleBoost * 0.45f),
+                    alphaMultiplier = (0.38f + 0.62f * local).coerceIn(0.35f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.WAVE_REVEAL -> {
+                val p = (wordIndex * 0.58f) - focusPhase * 2.0f
+                val rise = if (isActive) (clampedProgress / 0.45f).coerceIn(0f, 1f) else 1f
+                WordAnimationTransform(
+                    translationY = sin(p) * move * 0.78f + (if (isActive) (1f - rise) * move * 0.65f else 0f),
+                    rotationZ = sin(p) * 3.6f * intensity,
+                    scaleX = 1f + envelope * scaleBoost * 0.52f,
+                    scaleY = 1f + envelope * scaleBoost * 0.52f,
+                    alphaMultiplier = (0.50f + 0.50f * rise).coerceIn(0.45f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.ROTATION_ENTRANCE -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.46f).coerceIn(0f, 1f)).pow(2.4f)) else 1f
+                val dir = if (wordIndex % 2 == 0) -1f else 1f
+                WordAnimationTransform(
+                    rotationZ = if (isActive) dir * (1f - t) * 18f * (0.4f + depth) else 0f,
+                    scaleX = if (isActive) 0.88f + 0.12f * t else 1f,
+                    scaleY = if (isActive) 0.88f + 0.12f * t else 1f,
+                    alphaMultiplier = if (isActive) (0.40f + 0.60f * t) else if (isDone) 0.94f else 0.72f,
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            LyricsAnimationStyle.FLIP_REVEAL -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.50f).coerceIn(0f, 1f)).pow(2.2f)) else 1f
+                WordAnimationTransform(
+                    rotationX = if (isActive) (1f - t) * 68f * (0.4f + depth * 0.6f) else 0f,
+                    scaleX = 0.92f + 0.08f * t + envelope * scaleBoost * 0.38f,
+                    scaleY = 0.92f + 0.08f * t + envelope * scaleBoost * 0.38f,
+                    alphaMultiplier = (0.35f + 0.65f * t).coerceIn(0.32f, 1f),
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            LyricsAnimationStyle.SPLIT_REVEAL -> {
+                val t = if (isActive) (1f - (1f - (clampedProgress / 0.46f).coerceIn(0f, 1f)).pow(2.3f)) else 1f
+                val side = if (normPos < 0f) -1f else if (normPos > 0f) 1f else 0f
+                WordAnimationTransform(
+                    translationX = side * (1f - t) * move * 1.35f,
+                    scaleX = 0.86f + 0.14f * t + envelope * scaleBoost * 0.45f,
+                    scaleY = 0.94f + 0.06f * t,
+                    alphaMultiplier = (0.40f + 0.60f * t).coerceIn(0.38f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.GLITCH_REVEAL -> {
+                val glitchPhase = if (isActive && clampedProgress < 0.42f) 1f - (clampedProgress / 0.42f) else 0f
+                val hash = ((wordIndex * 17 + (clampedProgress * 31f).toInt()) % 7) - 3
+                WordAnimationTransform(
+                    translationX = hash * glitchPhase * move * 0.34f,
+                    translationY = (if (hash % 2 == 0) -1f else 1f) * glitchPhase * 3.8f * intensity,
+                    rotationZ = hash * glitchPhase * 2.1f * intensity,
+                    scaleX = 1f + glitchPhase * 0.08f * intensity,
+                    scaleY = 1f - glitchPhase * 0.05f * intensity,
+                    alphaMultiplier = if (glitchPhase > 0.2f && hash == 0) 0.55f else 1f
+                )
+            }
+
+            LyricsAnimationStyle.CINEMATIC_FADE -> {
+                val enter = if (isActive) (clampedProgress / 0.62f).coerceIn(0f, 1f) else if (isDone) 0.9f else 0.38f
+                val sc = 0.96f + enter * (0.06f + scaleBoost * 0.35f)
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - enter) * 6.0f * intensity else 0f,
+                    scaleX = sc,
+                    scaleY = sc,
+                    alphaMultiplier = (0.30f + 0.70f * enter).coerceIn(0.28f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.PARTICLE_REVEAL -> {
+                val emerge = if (isActive) (1f - (1f - (clampedProgress / 0.50f).coerceIn(0f, 1f)).pow(2.0f)) else 1f
+                WordAnimationTransform(
+                    translationY = if (isActive) (1f - emerge) * 4.5f * intensity else 0f,
+                    scaleX = 0.92f + emerge * (0.08f + scaleBoost * 0.52f),
+                    scaleY = 0.92f + emerge * (0.08f + scaleBoost * 0.52f),
+                    alphaMultiplier = (0.42f + 0.58f * emerge).coerceIn(0.38f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.MAGNETIC_TEXT -> {
+                val pull = if (isActive) exp(-5.0f * clampedProgress) * cos(clampedProgress * 9f) else 0f
+                val dir = if (normPos < 0f) -1f else if (normPos > 0f) 1f else if (wordIndex % 2 == 0) -1f else 1f
+                WordAnimationTransform(
+                    translationX = dir * pull * move * 1.15f,
+                    translationY = -envelope * 3.8f * intensity,
+                    scaleX = 1f + abs(pull) * 0.08f * intensity + envelope * scaleBoost * 0.58f,
+                    scaleY = 1f + abs(pull) * 0.08f * intensity + envelope * scaleBoost * 0.58f,
+                    rotationY = dir * pull * 14f * depth,
+                    cameraDistanceFactor = camDist
+                )
+            }
+
+            LyricsAnimationStyle.RIPPLE_REVEAL -> {
+                val dist = abs(relOffset)
+                val ring = sin((clampedProgress * 2.2f - dist * 0.35f) * PI.toFloat()).coerceAtLeast(0f)
+                WordAnimationTransform(
+                    translationY = -ring * 3.2f * intensity,
+                    scaleX = 1f + ring * (0.05f + scaleBoost * 0.65f),
+                    scaleY = 1f + ring * (0.05f + scaleBoost * 0.65f),
+                    alphaMultiplier = (0.58f + 0.42f * ring + (if (isDone) 0.25f else 0f)).coerceIn(0.45f, 1f)
+                )
+            }
+
+            LyricsAnimationStyle.ELASTIC_WAVE -> {
+                val phase = wordIndex * 0.85f - focusPhase * 2.2f
+                val damp = if (isActive) exp(-2.2f * clampedProgress) else 0.35f
+                val wave = sin(phase) * (0.55f + 0.45f * damp)
+                WordAnimationTransform(
+                    translationY = wave * move * 0.98f,
+                    scaleX = 1f - abs(wave) * 0.04f * intensity + envelope * scaleBoost * 0.55f,
+                    scaleY = 1f + abs(wave) * 0.09f * intensity + envelope * scaleBoost * 0.55f,
+                    rotationZ = cos(phase) * 5.2f * intensity
+                )
+            }
+
+            // ─── Existing Built-in Styles (all 27 retained verbatim) ──────────
             LyricsAnimationStyle.TOWER -> {
                 val lift = -(focusBell * move * 1.35f) + (absRel * move * 0.14f)
                 val sc = 1f + focusBell * scaleBoost * 1.15f - absRel.coerceAtMost(4f) * 0.025f * intensity
@@ -615,6 +1033,70 @@ object LyricsAnimationMath {
             LyricsAnimationStyle.ORBIT -> {
                 if (!config.emojiEnabled) return emptyList()
                 buildEmojiDecorations(style, anchorNx, p, phase, config, lineText)
+            }
+
+            LyricsAnimationStyle.PARTICLE_REVEAL -> {
+                val count = (8 + (density * 14f).toInt()).coerceAtMost(22)
+                val converge = (1f - (p / 0.65f).coerceIn(0f, 1f))
+                List(count) { i ->
+                    val angle = (i.toFloat() / count) * TWO_PI + activeWordIndex * 0.5f
+                    val dist = (0.03f + converge * 0.26f) * (0.65f + intensity * 0.55f)
+                    LyricsParticleMarker(
+                        nx = (anchorNx + cos(angle) * dist).coerceIn(0.02f, 0.98f),
+                        ny = (0.5f + sin(angle) * dist * 1.4f).coerceIn(0.05f, 0.95f),
+                        radiusFraction = 0.045f + converge * 0.045f,
+                        alpha = (0.28f + 0.62f * converge) * intensity,
+                        kind = ParticleKind.DOT
+                    )
+                }
+            }
+
+            LyricsAnimationStyle.SHIMMER_REVEAL,
+            LyricsAnimationStyle.LIGHT_SWEEP -> {
+                val count = (4 + (density * 6f).toInt()).coerceAtMost(10)
+                val sweepX = (p * 1.15f - 0.08f).coerceIn(0.04f, 0.96f)
+                List(count) { i ->
+                    val offset = (i - count / 2f) * 0.035f
+                    val ny = (0.25f + ((i * 29) % 50) / 100f).coerceIn(0.12f, 0.88f)
+                    LyricsParticleMarker(
+                        nx = (sweepX + offset).coerceIn(0.03f, 0.97f),
+                        ny = ny,
+                        radiusFraction = 0.05f + (if (i % 2 == 0) 0.025f else 0f),
+                        alpha = (sin(p * PI.toFloat()).coerceIn(0f, 1f) * 0.65f * intensity),
+                        kind = ParticleKind.SHARD
+                    )
+                }
+            }
+
+            LyricsAnimationStyle.GLITCH_REVEAL -> {
+                if (p > 0.45f) return emptyList()
+                val count = (4 + (density * 8f).toInt()).coerceAtMost(12)
+                val strength = 1f - (p / 0.45f)
+                List(count) { i ->
+                    val hash = ((i * 37 + (p * 23f).toInt()) % 100) / 100f
+                    LyricsParticleMarker(
+                        nx = (0.08f + hash * 0.84f).coerceIn(0.04f, 0.96f),
+                        ny = (0.18f + ((i * 53) % 64) / 100f).coerceIn(0.10f, 0.90f),
+                        radiusFraction = 0.055f * strength,
+                        alpha = (0.35f + 0.50f * strength) * intensity,
+                        kind = ParticleKind.SHARD
+                    )
+                }
+            }
+
+            LyricsAnimationStyle.RIPPLE_REVEAL -> {
+                val count = (6 + (density * 10f).toInt()).coerceAtMost(16)
+                val radius = 0.05f + p * 0.36f
+                List(count) { i ->
+                    val angle = (i.toFloat() / count) * TWO_PI
+                    LyricsParticleMarker(
+                        nx = (0.5f + cos(angle) * radius).coerceIn(0.03f, 0.97f),
+                        ny = (0.5f + sin(angle) * radius * 0.9f).coerceIn(0.06f, 0.94f),
+                        radiusFraction = 0.042f + (1f - p) * 0.03f,
+                        alpha = ((1f - p) * 0.72f * intensity).coerceIn(0f, 0.85f),
+                        kind = ParticleKind.DOT
+                    )
+                }
             }
 
             else -> {

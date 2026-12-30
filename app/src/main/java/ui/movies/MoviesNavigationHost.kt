@@ -2,15 +2,23 @@ package ui.movies
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import domain.movies.TmdbMediaType
@@ -35,6 +43,10 @@ fun MoviesNavigationHost(
     modifier: Modifier = Modifier
 ) {
     val backStack = remember { mutableStateListOf<MoviesDestination>(MoviesDestination.Home) }
+    val homeListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    var lastNavDirection by remember { mutableIntStateOf(1) }
+    val reduceAnimations = ui.theme.LocalReduceAnimations.current
     val current = backStack.lastOrNull() ?: MoviesDestination.Home
     val isAtRoot = backStack.size <= 1
 
@@ -43,17 +55,24 @@ fun MoviesNavigationHost(
     }
 
     BackHandler(enabled = backStack.size > 1) {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        if (backStack.size > 1) {
+            lastNavDirection = -1
+            backStack.removeAt(backStack.lastIndex)
+        }
     }
 
     fun push(dest: MoviesDestination) {
         if (backStack.lastOrNull() != dest) {
+            lastNavDirection = 1
             backStack.add(dest)
         }
     }
 
     fun pop() {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        if (backStack.size > 1) {
+            lastNavDirection = -1
+            backStack.removeAt(backStack.lastIndex)
+        }
     }
 
     fun navigateToMedia(type: TmdbMediaType, id: Int) {
@@ -79,9 +98,27 @@ fun MoviesNavigationHost(
     val movieGenres = (homeState as? MoviesLoadState.Content)?.data?.movieGenres.orEmpty()
     val tvGenres = (homeState as? MoviesLoadState.Content)?.data?.tvGenres.orEmpty()
 
+    val emphasizedDecel = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
+    val emphasizedAccel = remember { CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f) }
+
     AnimatedContent(
         targetState = current,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        transitionSpec = {
+            if (reduceAnimations) {
+                fadeIn(snap()) togetherWith fadeOut(snap())
+            } else {
+                val forward = lastNavDirection >= 0
+                (slideInHorizontally(
+                    animationSpec = tween(durationMillis = 280, easing = emphasizedDecel),
+                    initialOffsetX = { fullWidth -> if (forward) fullWidth / 10 else -fullWidth / 12 }
+                ) + fadeIn(tween(durationMillis = 220, easing = emphasizedDecel))) togetherWith
+                    (slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = emphasizedAccel),
+                        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 12 else fullWidth / 10 }
+                    ) + fadeOut(tween(durationMillis = 160, easing = emphasizedAccel)))
+            }
+        },
+        contentKey = { it },
         label = "movies_nav_host",
         modifier = modifier.fillMaxSize()
     ) { destination ->
@@ -100,7 +137,8 @@ fun MoviesNavigationHost(
                 onSelectPerson = { push(MoviesDestination.PersonDetails(it)) },
                 onSelectCollection = { push(MoviesDestination.CollectionDetails(it)) },
                 onSelectSouthLanguage = { controller.selectSouthIndianLanguage(it) },
-                onClearRecentlyViewed = { controller.clearRecentlyViewed() }
+                onClearRecentlyViewed = { controller.clearRecentlyViewed() },
+                listState = homeListState
             )
             is MoviesDestination.Search -> MoviesSearchScreen(
                 state = searchState,
@@ -116,7 +154,8 @@ fun MoviesNavigationHost(
                 onSelectMedia = ::navigateToMedia,
                 onSelectPerson = { push(MoviesDestination.PersonDetails(it)) },
                 onRemoveRecentSearch = { controller.removeSearchQuery(it) },
-                onClearRecentSearches = { controller.clearSearchHistory() }
+                onClearRecentSearches = { controller.clearSearchHistory() },
+                listState = searchListState
             )
             is MoviesDestination.MovieDetails -> MovieDetailsScreen(
                 movieId = destination.movieId,

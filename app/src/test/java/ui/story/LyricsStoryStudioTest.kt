@@ -212,8 +212,8 @@ class LyricsStoryStudioTest {
         val target = Bitmap.createBitmap(480, 854, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(target)
 
-        assertEquals(27, LyricsAnimationStyle.entries.size)
-        assertEquals(32, LyricsFontPairId.entries.size)
+        assertEquals(66, LyricsAnimationStyle.entries.size)
+        assertEquals(2, LyricsFontPairId.entries.size)
 
         LyricsAnimationStyle.entries.forEach { style ->
             val project = StoryProject(
@@ -281,7 +281,7 @@ class LyricsStoryStudioTest {
             aspectRatio = StoryAspectRatio.VERTICAL_9_16,
             backgroundMode = StoryBackgroundMode.ALBUM_ART,
             animationStyle = LyricsAnimationStyle.WAVE,
-            fontPair = LyricsFontPairId.CINEMA_SERIF,
+            fontPair = LyricsFontPairId.STUDIO_CLEAN,
             activeWordColorArgb = 0xFFFFD54FL,
             completedWordColorArgb = 0xFFFFFFFFL,
             upcomingWordColorArgb = 0x80FFFFFFL,

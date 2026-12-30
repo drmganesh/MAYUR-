@@ -38,11 +38,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,8 +52,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import domain.movies.RecentlyViewedItem
 import domain.movies.TmdbCastMember
 import domain.movies.TmdbCollectionSummary
@@ -69,11 +73,15 @@ fun TmdbAsyncArtwork(
     contentDescription: String,
     fallbackIcon: ImageVector,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    decodeWidthPx: Int = 480,
+    decodeHeightPx: Int = 720,
+    crossfadeMs: Int = 200
 ) {
     val context = LocalContext.current
     val placeholderBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val placeholderPainter = remember(placeholderBg) { ColorPainter(placeholderBg) }
 
     if (imageUrl.isNullOrBlank()) {
         Box(
@@ -88,36 +96,27 @@ fun TmdbAsyncArtwork(
             )
         }
     } else {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
+        val request = remember(context, imageUrl, decodeWidthPx, decodeHeightPx, crossfadeMs) {
+            ImageRequest.Builder(context)
                 .data(imageUrl)
-                .crossfade(280)
-                .build(),
+                .size(decodeWidthPx.coerceAtLeast(64), decodeHeightPx.coerceAtLeast(64))
+                .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCacheKey("tmdb_${imageUrl}_${decodeWidthPx}x${decodeHeightPx}")
+                .diskCacheKey("tmdb_disk_$imageUrl")
+                .allowRgb565(true)
+                .crossfade(crossfadeMs)
+                .build()
+        }
+        AsyncImage(
+            model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,
-            modifier = modifier,
-            loading = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(placeholderBg)
-                )
-            },
-            error = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(placeholderBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.BrokenImage,
-                        contentDescription = contentDescription,
-                        tint = iconTint,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
+            placeholder = placeholderPainter,
+            error = placeholderPainter,
+            fallback = placeholderPainter,
+            modifier = modifier
         )
     }
 }
@@ -220,6 +219,8 @@ fun TmdbPosterCard(
                 imageUrl = TmdbImageUrls.poster(item.posterPath),
                 contentDescription = item.title,
                 fallbackIcon = fallbackIcon,
+                decodeWidthPx = 360,
+                decodeHeightPx = 540,
                 modifier = Modifier.fillMaxSize()
             )
             if (item.voteAverage > 0.0) {
@@ -300,6 +301,8 @@ fun TmdbPersonCard(
             imageUrl = TmdbImageUrls.profile(person.profilePath),
             contentDescription = person.name,
             fallbackIcon = Icons.Outlined.Person,
+            decodeWidthPx = 220,
+            decodeHeightPx = 220,
             modifier = Modifier
                 .size(84.dp)
                 .clip(CircleShape)
@@ -347,6 +350,8 @@ fun TmdbCollectionCard(
                 imageUrl = TmdbImageUrls.backdrop(collection.backdropPath ?: collection.posterPath, highRes = false),
                 contentDescription = collection.name,
                 fallbackIcon = Icons.Rounded.CollectionsBookmark,
+                decodeWidthPx = 640,
+                decodeHeightPx = 360,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -406,6 +411,8 @@ fun TmdbRecentlyViewedCard(
             },
             contentDescription = item.title,
             fallbackIcon = icon,
+            decodeWidthPx = 280,
+            decodeHeightPx = 420,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
@@ -442,7 +449,7 @@ fun CastAndCrewStrip(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(cast.take(24), key = { "cast_${it.id}" }) { member ->
+                items(cast.take(24), key = { "cast_${it.id}" }, contentType = { "tmdb_cast" }) { member ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -456,6 +463,8 @@ fun CastAndCrewStrip(
                             imageUrl = TmdbImageUrls.profile(member.profilePath),
                             contentDescription = member.name,
                             fallbackIcon = Icons.Outlined.Person,
+                            decodeWidthPx = 192,
+                            decodeHeightPx = 192,
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
@@ -486,7 +495,7 @@ fun CastAndCrewStrip(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(crew.take(20), key = { "crew_${it.id}_${it.job}" }) { member ->
+                items(crew.take(20), key = { "crew_${it.id}_${it.job}" }, contentType = { "tmdb_crew" }) { member ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -503,6 +512,8 @@ fun CastAndCrewStrip(
                                 imageUrl = TmdbImageUrls.profile(member.profilePath),
                                 contentDescription = member.name,
                                 fallbackIcon = Icons.Outlined.Person,
+                                decodeWidthPx = 128,
+                                decodeHeightPx = 128,
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
@@ -543,7 +554,7 @@ fun WatchProvidersSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(summary.providers, key = { "${it.providerId}_${it.category.name}" }) { provider ->
+            items(summary.providers, key = { "${it.providerId}_${it.category.name}" }, contentType = { "tmdb_provider" }) { provider ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer
@@ -557,6 +568,8 @@ fun WatchProvidersSection(
                             imageUrl = TmdbImageUrls.logo(provider.logoPath),
                             contentDescription = provider.providerName,
                             fallbackIcon = Icons.Outlined.Tv,
+                            decodeWidthPx = 96,
+                            decodeHeightPx = 96,
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(RoundedCornerShape(6.dp))

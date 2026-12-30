@@ -434,21 +434,23 @@ private fun ArtistSelectionTile(
                     .background(colors.surfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
+                ArtistMonogramPlaceholder(name = artist.name, colors = colors)
                 if (!artist.imageUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = artist.imageUrl,
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val request = androidx.compose.runtime.remember(context, artist.imageUrl) {
+                        coil.request.ImageRequest.Builder(context)
+                            .data(artist.imageUrl)
+                            .size(256, 256)
+                            .precision(coil.size.Precision.INEXACT)
+                            .crossfade(160)
+                            .build()
+                    }
+                    coil.compose.AsyncImage(
+                        model = request,
                         contentDescription = artist.name,
                         contentScale = ContentScale.Crop,
-                        loading = {
-                            ArtistMonogramPlaceholder(name = artist.name, colors = colors)
-                        },
-                        error = {
-                            ArtistMonogramPlaceholder(name = artist.name, colors = colors)
-                        },
                         modifier = Modifier.fillMaxSize()
                     )
-                } else {
-                    ArtistMonogramPlaceholder(name = artist.name, colors = colors)
                 }
             }
 

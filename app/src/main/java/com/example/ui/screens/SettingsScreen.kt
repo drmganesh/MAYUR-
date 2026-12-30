@@ -1602,6 +1602,8 @@ fun SettingsScreen(
                             title = "Lyrics",
                             subtitle = buildString {
                                 when {
+                                    lyricsAppearance.visualConfig.focusWordSingleLineEnabled ->
+                                        append("Display Style: Focus Word + Single-Line Animation")
                                     lyricsAppearance.visualConfig.singleLineAnimatedLyricsEnabled ->
                                         append("Display Style: Single-Line Animated Lyrics")
                                     lyricsAppearance.visualConfig.focusedWordAnimationEnabled ->

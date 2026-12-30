@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -65,6 +66,7 @@ import domain.lyrics.LyricsAnimationStyle
 import domain.lyrics.LyricsAppearanceConfig
 import domain.lyrics.LyricsBackgroundMode
 import domain.lyrics.LyricsFontPairId
+import domain.lyrics.LyricsRevealEffects
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.WordAnimationTransform
@@ -111,6 +113,7 @@ fun LyricsAnimationSection(
 
     val effectiveReduceMotion = config.reduceMotion
     var sampleTimeline by remember { mutableFloatStateOf(0.5f) }
+    var previewReplayNonce by remember { mutableStateOf(0) }
 
     // Decoupled live preview clock; stops immediately when sheet closes or motion is disabled
     LaunchedEffect(
@@ -118,12 +121,14 @@ fun LyricsAnimationSection(
         visual.animationEnabled,
         previewStyle,
         visual.animationSpeed,
-        effectiveReduceMotion
+        effectiveReduceMotion,
+        previewReplayNonce
     ) {
         if (!enableLivePreviewLoop || !visual.animationEnabled || effectiveReduceMotion) {
             sampleTimeline = 1.45f
             return@LaunchedEffect
         }
+        sampleTimeline = if (previewReplayNonce > 0) 0f else sampleTimeline
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
@@ -175,67 +180,11 @@ fun LyricsAnimationSection(
                 )
             }
             Text(
-                text = "27 Styles · Live Preview",
+                text = "${LyricsAnimationStyle.entries.size} Styles · Live Preview",
                 fontFamily = PlusJakartaFontFamily,
                 fontSize = 11.sp,
                 color = colors.textMuted
             )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Display Style: optional Single-Line Animated Lyrics & Focused Word Animation toggles (both default OFF)
-        val hasSingleModeActive = visual.singleLineAnimatedLyricsEnabled || visual.focusedWordAnimationEnabled
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.12f) else colors.surfaceElevated,
-            border = BorderStroke(1.dp, if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.5f) else colors.cardBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("lyrics_display_mode_card")
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text(
-                    text = "DISPLAY STYLE",
-                    fontFamily = OutfitFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.0.sp,
-                    color = colors.textMuted
-                )
-                LyricsCompactToggle(
-                    title = "Single-Line Animated Lyrics",
-                    subtitle = "Display only the currently active lyric line with smooth transitions.",
-                    checked = visual.singleLineAnimatedLyricsEnabled,
-                    accentColor = effectiveAccent,
-                    colors = colors,
-                    testTag = "lyrics_single_line_switch",
-                    onCheckedChange = { enabled ->
-                        onUpdateVisual {
-                            it.copy(
-                                singleLineAnimatedLyricsEnabled = enabled,
-                                focusedWordAnimationEnabled = if (enabled) false else it.focusedWordAnimationEnabled
-                            )
-                        }
-                    }
-                )
-                LyricsCompactToggle(
-                    title = "Focused Word Animation",
-                    subtitle = "Show only the currently sung word with animation instead of displaying the complete lyrics.",
-                    checked = visual.focusedWordAnimationEnabled,
-                    accentColor = effectiveAccent,
-                    colors = colors,
-                    testTag = "lyrics_focused_word_switch",
-                    onCheckedChange = { enabled ->
-                        onUpdateVisual {
-                            it.copy(
-                                focusedWordAnimationEnabled = enabled,
-                                singleLineAnimatedLyricsEnabled = if (enabled) false else it.singleLineAnimatedLyricsEnabled
-                            )
-                        }
-                    }
-                )
-            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -255,109 +204,224 @@ fun LyricsAnimationSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action row: Disable/Enable, Apply, Reset to Classic
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Display Style: optional combined Focus Word + Single-Line, Single-Line, & Focused Word toggles (all default OFF)
+        val hasSingleModeActive = visual.focusWordSingleLineEnabled ||
+            visual.singleLineAnimatedLyricsEnabled ||
+            visual.focusedWordAnimationEnabled
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.12f) else colors.surfaceElevated,
+            border = BorderStroke(1.dp, if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.5f) else colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lyrics_display_mode_card")
         ) {
-            OutlinedButton(
-                onClick = {
-                    onUpdateVisual { it.copy(animationEnabled = !it.animationEnabled) }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.cardBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("lyrics_anim_toggle_enabled")
-            ) {
-                Icon(
-                    imageVector = if (visual.animationEnabled) Icons.Rounded.VisibilityOff else Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = colors.textPrimary
-                )
-                Spacer(modifier = Modifier.width(4.dp))
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Text(
-                    text = if (visual.animationEnabled) "Disable" else "Enable",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = colors.textPrimary,
-                    maxLines = 1
-                )
-            }
-
-            Button(
-                onClick = {
-                    onUpdateVisual {
-                        it.copy(
-                            animationEnabled = true,
-                            animationStyle = previewStyle
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (hasPendingApply) effectiveAccent else colors.surfaceElevated,
-                    contentColor = if (hasPendingApply) Color(0xFF101014) else colors.textPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1.25f)
-                    .heightIn(min = 48.dp)
-                    .testTag("lyrics_anim_apply_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (previewStyle == visual.animationStyle && visual.animationEnabled) "Applied" else "Apply",
+                    text = "DISPLAY STYLE",
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1
+                    fontSize = 10.sp,
+                    letterSpacing = 1.0.sp,
+                    color = colors.textMuted
+                )
+                LyricsCompactToggle(
+                    title = "Focus Word + Single-Line Animation",
+                    subtitle = "Display and animate only the currently active word. Automatically fall back to single-line lyrics when word synchronization is unavailable.",
+                    checked = visual.focusWordSingleLineEnabled,
+                    accentColor = effectiveAccent,
+                    colors = colors,
+                    testTag = "lyrics_focus_word_single_line_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateVisual {
+                            it.copy(
+                                focusWordSingleLineEnabled = enabled,
+                                singleLineAnimatedLyricsEnabled = if (enabled) false else it.singleLineAnimatedLyricsEnabled,
+                                focusedWordAnimationEnabled = if (enabled) false else it.focusedWordAnimationEnabled
+                            )
+                        }
+                    }
+                )
+                LyricsCompactToggle(
+                    title = "Single-Line Animated Lyrics",
+                    subtitle = "Display only the currently active lyric line with smooth transitions.",
+                    checked = visual.singleLineAnimatedLyricsEnabled,
+                    accentColor = effectiveAccent,
+                    colors = colors,
+                    testTag = "lyrics_single_line_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateVisual {
+                            it.copy(
+                                singleLineAnimatedLyricsEnabled = enabled,
+                                focusedWordAnimationEnabled = if (enabled) false else it.focusedWordAnimationEnabled,
+                                focusWordSingleLineEnabled = if (enabled) false else it.focusWordSingleLineEnabled
+                            )
+                        }
+                    }
+                )
+                LyricsCompactToggle(
+                    title = "Focused Word Animation",
+                    subtitle = "Show only the currently sung word with animation instead of displaying the complete lyrics.",
+                    checked = visual.focusedWordAnimationEnabled,
+                    accentColor = effectiveAccent,
+                    colors = colors,
+                    testTag = "lyrics_focused_word_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateVisual {
+                            it.copy(
+                                focusedWordAnimationEnabled = enabled,
+                                singleLineAnimatedLyricsEnabled = if (enabled) false else it.singleLineAnimatedLyricsEnabled,
+                                focusWordSingleLineEnabled = if (enabled) false else it.focusWordSingleLineEnabled
+                            )
+                        }
+                    }
                 )
             }
+        }
 
-            OutlinedButton(
-                onClick = {
-                    previewStyle = LyricsAnimationStyle.CLASSIC
-                    onUpdateVisual {
-                        it.copy(
-                            animationEnabled = true,
-                            animationStyle = LyricsAnimationStyle.CLASSIC
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.cardBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("lyrics_anim_reset_classic")
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Balanced 2-row action bar so Preview, Apply, Disable, and Classic never crowd on narrow phones
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = colors.textPrimary
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Classic",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = colors.textPrimary,
-                    maxLines = 1
-                )
+                OutlinedButton(
+                    onClick = { previewReplayNonce++ },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, effectiveAccent.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("lyrics_anim_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = effectiveAccent
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Preview",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        color = effectiveAccent,
+                        maxLines = 1
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        onUpdateVisual {
+                            it.copy(
+                                animationEnabled = true,
+                                animationStyle = previewStyle
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasPendingApply) effectiveAccent else colors.surfaceElevated,
+                        contentColor = if (hasPendingApply) Color(0xFF101014) else colors.textPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .heightIn(min = 48.dp)
+                        .testTag("lyrics_anim_apply_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (previewStyle == visual.animationStyle && visual.animationEnabled) "Applied" else "Apply",
+                        fontFamily = OutfitFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onUpdateVisual { it.copy(animationEnabled = !it.animationEnabled) }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("lyrics_anim_toggle_enabled")
+                ) {
+                    Icon(
+                        imageVector = if (visual.animationEnabled) Icons.Rounded.VisibilityOff else Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (visual.animationEnabled) "Disable" else "Enable",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        previewStyle = LyricsAnimationStyle.CLASSIC
+                        onUpdateVisual {
+                            it.copy(
+                                animationEnabled = true,
+                                animationStyle = LyricsAnimationStyle.CLASSIC
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("lyrics_anim_reset_classic")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Classic",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -381,7 +445,7 @@ fun LyricsAnimationSection(
         ) {
             item {
                 FilterPillChip(
-                    label = "All (27)",
+                    label = "All (${LyricsAnimationStyle.entries.size})",
                     selected = selectedCategory == null,
                     accentColor = effectiveAccent,
                     colors = colors,
@@ -406,7 +470,7 @@ fun LyricsAnimationSection(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Complete gallery of all 27 animations (3-column Row grid — zero FlowRow multi-pass overhead)
+        // Complete gallery of all animations (3-column Row grid — zero FlowRow multi-pass overhead)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -722,9 +786,42 @@ fun AnimatedLyricsSamplePreview(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (visual.focusedWordAnimationEnabled) {
+                val lineProgress = ((activeWordIndex + wordProgress) / SamplePreviewWords.size.toFloat()).coerceIn(0f, 1f)
+                val previewVisual = remember(visual, style) { visual.copy(animationStyle = style) }
+                val previewGlow = LyricsRevealEffects.computeEffectiveGlowIntensity(
+                    style = style,
+                    progress = lineProgress,
+                    intensity = visual.animationIntensity,
+                    baseGlow = visual.glowIntensity,
+                    reduceMotion = reduceMotion
+                )
+                val previewBlurDp = if (visual.animationEnabled && !reduceMotion) {
+                    LyricsRevealEffects.computeBlurRadiusDp(
+                        style = style,
+                        progress = wordProgress,
+                        intensity = visual.animationIntensity,
+                        reduceMotion = reduceMotion
+                    )
+                } else 0f
+                val previewActiveShadow = buildWordShadow(
+                    visual = previewVisual,
+                    isActive = true,
+                    effectiveGlowIntensity = previewGlow,
+                    fallbackGlowColor = activeBase
+                )
+
+                if (visual.focusedWordAnimationEnabled || visual.focusWordSingleLineEnabled) {
                     val focusedIdx = activeWordIndex.coerceIn(0, SamplePreviewWords.lastIndex)
-                    val focusedWordText = SamplePreviewWords[focusedIdx]
+                    val rawFocusedWord = SamplePreviewWords[focusedIdx]
+                    val focusedWordText = if (visual.animationEnabled && !reduceMotion && LyricsRevealEffects.isTypingStyle(style)) {
+                        LyricsRevealEffects.computeRevealedText(
+                            text = rawFocusedWord,
+                            style = style,
+                            progress = wordProgress,
+                            speed = visual.animationSpeed,
+                            reduceMotion = reduceMotion
+                        )
+                    } else rawFocusedWord
                     val transform = if (visual.animationEnabled && !reduceMotion && style != LyricsAnimationStyle.CLASSIC) {
                         LyricsAnimationMath.computeWordTransform(
                             style = style,
@@ -732,7 +829,7 @@ fun AnimatedLyricsSamplePreview(
                             wordCount = SamplePreviewWords.size,
                             activeWordIndex = focusedIdx,
                             wordProgress = wordProgress,
-                            config = visual,
+                            config = previewVisual,
                             reduceMotion = reduceMotion
                         )
                     } else WordAnimationTransform.IDENTITY
@@ -756,8 +853,8 @@ fun AnimatedLyricsSamplePreview(
                                 fontWeight = visual.activeWordWeight.toComposeFontWeight(),
                                 fontStyle = if (visual.italicActiveWord || resolvedPair?.italicActiveDefault == true) FontStyle.Italic else FontStyle.Normal,
                                 letterSpacing = (visual.letterSpacingSp * 0.5f).sp,
-                                shadow = activeShadow,
-                                brush = buildWordBrush(visual, wordProgress, activeBase, upcomingColor)
+                                shadow = previewActiveShadow,
+                                brush = buildWordBrush(previewVisual, wordProgress, activeBase, upcomingColor)
                             ),
                             modifier = Modifier
                                 .graphicsLayer {
@@ -772,7 +869,75 @@ fun AnimatedLyricsSamplePreview(
                                     cameraDistance = transform.cameraDistanceFactor * density
                                     transformOrigin = TransformOrigin(0.5f, 0.55f)
                                 }
+                                .lyricsBlurIfSupported(previewBlurDp)
                                 .testTag("lyrics_preview_focused_word")
+                        )
+                    }
+                } else if (visual.animationEnabled && !reduceMotion &&
+                    (LyricsRevealEffects.isTypingStyle(style) || LyricsRevealEffects.isStaggerStyle(style))
+                ) {
+                    val sampleLine = if (LyricsRevealEffects.isTypingStyle(style)) {
+                        LyricsRevealEffects.computeRevealedText(
+                            text = SamplePreviewLineText,
+                            style = style,
+                            progress = lineProgress,
+                            speed = visual.animationSpeed,
+                            reduceMotion = reduceMotion
+                        )
+                    } else SamplePreviewLineText
+                    val lineTransform = LyricsAnimationMath.computeWordTransform(
+                        style = style,
+                        wordIndex = 0,
+                        wordCount = 1,
+                        activeWordIndex = 0,
+                        wordProgress = lineProgress,
+                        config = previewVisual,
+                        reduceMotion = reduceMotion
+                    )
+                    val lineStyle = if (LyricsRevealEffects.isLightBrushStyle(style)) {
+                        TextStyle(
+                            fontFamily = resolvedPair?.activeFamily ?: OutfitFontFamily,
+                            fontSize = 19.sp,
+                            fontWeight = visual.activeWordWeight.toComposeFontWeight(),
+                            fontStyle = if (visual.italicActiveWord || resolvedPair?.italicActiveDefault == true) FontStyle.Italic else FontStyle.Normal,
+                            letterSpacing = (visual.letterSpacingSp * 0.5f).sp,
+                            shadow = previewActiveShadow,
+                            brush = buildWordBrush(previewVisual, lineProgress, activeBase, upcomingColor)
+                        )
+                    } else {
+                        TextStyle(
+                            fontFamily = resolvedPair?.activeFamily ?: OutfitFontFamily,
+                            fontSize = 19.sp,
+                            fontWeight = visual.activeWordWeight.toComposeFontWeight(),
+                            fontStyle = if (visual.italicActiveWord || resolvedPair?.italicActiveDefault == true) FontStyle.Italic else FontStyle.Normal,
+                            letterSpacing = (visual.letterSpacingSp * 0.5f).sp,
+                            shadow = previewActiveShadow,
+                            color = activeBase
+                        )
+                    }
+                    if (LyricsRevealEffects.isStaggerStyle(style)) {
+                        Text(
+                            text = buildStaggeredAnnotatedText(sampleLine, style, lineProgress, visual.animationSpeed, activeBase),
+                            style = lineStyle.copy(brush = null),
+                            modifier = Modifier.graphicsLayer {
+                                translationX = lineTransform.translationX * 0.55f
+                                translationY = lineTransform.translationY * 0.55f
+                                scaleX = lineTransform.scaleX
+                                scaleY = lineTransform.scaleY
+                                alpha = lineTransform.alphaMultiplier
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = sampleLine,
+                            style = lineStyle,
+                            modifier = Modifier.graphicsLayer {
+                                translationX = lineTransform.translationX * 0.55f
+                                translationY = lineTransform.translationY * 0.55f
+                                scaleX = lineTransform.scaleX
+                                scaleY = lineTransform.scaleY
+                                alpha = lineTransform.alphaMultiplier
+                            }
                         )
                     }
                 } else {
@@ -794,7 +959,7 @@ fun AnimatedLyricsSamplePreview(
                                 wordCount = SamplePreviewWords.size,
                                 activeWordIndex = activeWordIndex,
                                 wordProgress = wordProgress,
-                                config = visual,
+                                config = previewVisual,
                                 reduceMotion = reduceMotion
                             )
                         } else WordAnimationTransform.IDENTITY
@@ -811,8 +976,8 @@ fun AnimatedLyricsSamplePreview(
                                 fontWeight = visual.activeWordWeight.toComposeFontWeight(),
                                 fontStyle = if (visual.italicActiveWord || resolvedPair?.italicActiveDefault == true) FontStyle.Italic else FontStyle.Normal,
                                 letterSpacing = (visual.letterSpacingSp * 0.5f).sp,
-                                shadow = activeShadow,
-                                brush = buildWordBrush(visual, wordProgress, activeBase, upcomingColor)
+                                shadow = previewActiveShadow,
+                                brush = buildWordBrush(previewVisual, wordProgress, activeBase, upcomingColor)
                             )
                         } else {
                             TextStyle(
@@ -828,18 +993,20 @@ fun AnimatedLyricsSamplePreview(
                         Text(
                             text = word,
                             style = wordStyle,
-                            modifier = Modifier.graphicsLayer {
-                                translationX = transform.translationX * 0.55f
-                                translationY = transform.translationY * 0.55f
-                                scaleX = transform.scaleX
-                                scaleY = transform.scaleY
-                                rotationX = transform.rotationX
-                                rotationY = transform.rotationY
-                                rotationZ = transform.rotationZ
-                                alpha = transform.alphaMultiplier
-                                cameraDistance = transform.cameraDistanceFactor * density
-                                transformOrigin = TransformOrigin(0.5f, 0.65f)
-                            }
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    translationX = transform.translationX * 0.55f
+                                    translationY = transform.translationY * 0.55f
+                                    scaleX = transform.scaleX
+                                    scaleY = transform.scaleY
+                                    rotationX = transform.rotationX
+                                    rotationY = transform.rotationY
+                                    rotationZ = transform.rotationZ
+                                    alpha = transform.alphaMultiplier
+                                    cameraDistance = transform.cameraDistanceFactor * density
+                                    transformOrigin = TransformOrigin(0.5f, 0.65f)
+                                }
+                                .then(if (isActive) Modifier.lyricsBlurIfSupported(previewBlurDp) else Modifier)
                         )
                     }
                 }

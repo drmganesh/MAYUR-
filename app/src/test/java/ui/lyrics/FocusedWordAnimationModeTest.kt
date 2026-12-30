@@ -308,7 +308,7 @@ class FocusedWordAnimationModeTest {
             animationSpeed = 1.2f
         )
 
-        assertEquals(27, LyricsAnimationStyle.entries.size)
+        assertEquals(66, LyricsAnimationStyle.entries.size)
         LyricsAnimationStyle.entries.forEach { style ->
             val activeTransform = LyricsAnimationMath.computeWordTransform(
                 style = style,
