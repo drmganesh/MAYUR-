@@ -184,23 +184,40 @@ fun LyricsAnimationSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Lyrics Display Mode: optional Focused Word Animation toggle (default OFF)
+        // Display Style: optional Single-Line Animated Lyrics & Focused Word Animation toggles (both default OFF)
+        val hasSingleModeActive = visual.singleLineAnimatedLyricsEnabled || visual.focusedWordAnimationEnabled
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = if (visual.focusedWordAnimationEnabled) effectiveAccent.copy(alpha = 0.12f) else colors.surfaceElevated,
-            border = BorderStroke(1.dp, if (visual.focusedWordAnimationEnabled) effectiveAccent.copy(alpha = 0.5f) else colors.cardBorder),
+            color = if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.12f) else colors.surfaceElevated,
+            border = BorderStroke(1.dp, if (hasSingleModeActive) effectiveAccent.copy(alpha = 0.5f) else colors.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("lyrics_display_mode_card")
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Text(
-                    text = "LYRICS DISPLAY MODE",
+                    text = "DISPLAY STYLE",
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     letterSpacing = 1.0.sp,
                     color = colors.textMuted
+                )
+                LyricsCompactToggle(
+                    title = "Single-Line Animated Lyrics",
+                    subtitle = "Display only the currently active lyric line with smooth transitions.",
+                    checked = visual.singleLineAnimatedLyricsEnabled,
+                    accentColor = effectiveAccent,
+                    colors = colors,
+                    testTag = "lyrics_single_line_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateVisual {
+                            it.copy(
+                                singleLineAnimatedLyricsEnabled = enabled,
+                                focusedWordAnimationEnabled = if (enabled) false else it.focusedWordAnimationEnabled
+                            )
+                        }
+                    }
                 )
                 LyricsCompactToggle(
                     title = "Focused Word Animation",
@@ -210,7 +227,12 @@ fun LyricsAnimationSection(
                     colors = colors,
                     testTag = "lyrics_focused_word_switch",
                     onCheckedChange = { enabled ->
-                        onUpdateVisual { it.copy(focusedWordAnimationEnabled = enabled) }
+                        onUpdateVisual {
+                            it.copy(
+                                focusedWordAnimationEnabled = enabled,
+                                singleLineAnimatedLyricsEnabled = if (enabled) false else it.singleLineAnimatedLyricsEnabled
+                            )
+                        }
                     }
                 )
             }

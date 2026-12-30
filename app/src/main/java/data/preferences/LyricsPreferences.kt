@@ -24,8 +24,10 @@ import domain.lyrics.LyricsPreset
 import domain.lyrics.LyricsScrollSpeed
 import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsTimingState
+import domain.lyrics.LyricsTransliterationLanguage
 import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.LyricsWordCapitalization
+import domain.lyrics.TransliterationDisplayMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -68,6 +70,17 @@ class LyricsPreferences(private val context: Context) {
 
         // Display Mode
         val FOCUSED_WORD_ANIM = booleanPreferencesKey("lyrics_focused_word_anim")
+        val SINGLE_LINE_ANIMATED_LYRICS = booleanPreferencesKey("lyrics_single_line_animated_lyrics")
+
+        // English Transliteration
+        val TRANSLITERATION_ENABLED = booleanPreferencesKey("lyrics_transliteration_enabled")
+        val TRANSLITERATION_DISPLAY_MODE = stringPreferencesKey("lyrics_transliteration_display_mode")
+        val TRANSLITERATION_LANGUAGE = stringPreferencesKey("lyrics_transliteration_language")
+        val TRANSLITERATION_FONT_SIZE_MULT = floatPreferencesKey("lyrics_transliteration_font_size_mult")
+        val TRANSLITERATION_FONT_FAMILY = stringPreferencesKey("lyrics_transliteration_font_family")
+        val TRANSLITERATION_LINE_SPACING_DP = floatPreferencesKey("lyrics_transliteration_line_spacing_dp")
+        val TRANSLITERATION_TEXT_ALIGN = stringPreferencesKey("lyrics_transliteration_text_align")
+        val TRANSLITERATION_SEPARATE_ALIGN = booleanPreferencesKey("lyrics_transliteration_separate_align")
 
         // Extended visual & animation keys
         val ANIM_ENABLED = booleanPreferencesKey("lyrics_anim_enabled")
@@ -151,6 +164,26 @@ class LyricsPreferences(private val context: Context) {
             val vDef = LyricsVisualConfig.DEFAULT
             val visual = LyricsVisualConfig(
                 focusedWordAnimationEnabled = prefs[Keys.FOCUSED_WORD_ANIM] ?: false,
+                singleLineAnimatedLyricsEnabled = prefs[Keys.SINGLE_LINE_ANIMATED_LYRICS] ?: false,
+                transliterationEnabled = prefs[Keys.TRANSLITERATION_ENABLED] ?: false,
+                transliterationDisplayMode = prefs[Keys.TRANSLITERATION_DISPLAY_MODE]
+                    ?.let { runCatching { TransliterationDisplayMode.valueOf(it) }.getOrNull() }
+                    ?: vDef.transliterationDisplayMode,
+                transliterationLanguage = prefs[Keys.TRANSLITERATION_LANGUAGE]
+                    ?.let { runCatching { LyricsTransliterationLanguage.valueOf(it) }.getOrNull() }
+                    ?: vDef.transliterationLanguage,
+                transliterationFontSizeMultiplier = prefs[Keys.TRANSLITERATION_FONT_SIZE_MULT]
+                    ?: vDef.transliterationFontSizeMultiplier,
+                transliterationFontFamily = prefs[Keys.TRANSLITERATION_FONT_FAMILY]
+                    ?.let { runCatching { LyricsFontFamilyOption.valueOf(it) }.getOrNull() }
+                    ?: vDef.transliterationFontFamily,
+                transliterationLineSpacingDp = prefs[Keys.TRANSLITERATION_LINE_SPACING_DP]
+                    ?: vDef.transliterationLineSpacingDp,
+                transliterationTextAlignment = prefs[Keys.TRANSLITERATION_TEXT_ALIGN]
+                    ?.let { runCatching { LyricsTextAlignMode.valueOf(it) }.getOrNull() }
+                    ?: vDef.transliterationTextAlignment,
+                useSeparateTransliterationAlignment = prefs[Keys.TRANSLITERATION_SEPARATE_ALIGN]
+                    ?: vDef.useSeparateTransliterationAlignment,
                 animationEnabled = prefs[Keys.ANIM_ENABLED] ?: vDef.animationEnabled,
                 animationStyle = prefs[Keys.ANIM_STYLE]
                     ?.let { runCatching { LyricsAnimationStyle.valueOf(it) }.getOrNull() }
@@ -333,6 +366,17 @@ class LyricsPreferences(private val context: Context) {
 
             // Display Mode
             prefs[Keys.FOCUSED_WORD_ANIM] = v.focusedWordAnimationEnabled
+            prefs[Keys.SINGLE_LINE_ANIMATED_LYRICS] = v.singleLineAnimatedLyricsEnabled
+
+            // English Transliteration
+            prefs[Keys.TRANSLITERATION_ENABLED] = v.transliterationEnabled
+            prefs[Keys.TRANSLITERATION_DISPLAY_MODE] = v.transliterationDisplayMode.name
+            prefs[Keys.TRANSLITERATION_LANGUAGE] = v.transliterationLanguage.name
+            prefs[Keys.TRANSLITERATION_FONT_SIZE_MULT] = v.transliterationFontSizeMultiplier
+            prefs[Keys.TRANSLITERATION_FONT_FAMILY] = v.transliterationFontFamily.name
+            prefs[Keys.TRANSLITERATION_LINE_SPACING_DP] = v.transliterationLineSpacingDp
+            prefs[Keys.TRANSLITERATION_TEXT_ALIGN] = v.transliterationTextAlignment.name
+            prefs[Keys.TRANSLITERATION_SEPARATE_ALIGN] = v.useSeparateTransliterationAlignment
 
             // Extended visual fields
             prefs[Keys.ANIM_ENABLED] = v.animationEnabled

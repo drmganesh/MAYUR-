@@ -273,43 +273,89 @@ fun FocusedWordStage(
                             )
                         }
 
-                        Text(
-                            text = applyWordCapitalization(wordState.text, visual.wordCapitalization),
-                            textAlign = textAlign,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                fontFamily = wordFontFamily,
-                                fontSize = wordFontSizeSp.sp,
-                                lineHeight = (wordFontSizeSp * 1.12f).sp,
-                                fontWeight = visual.activeWordWeight.toComposeFontWeight(),
-                                fontStyle = if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
-                                    FontStyle.Italic
-                                } else FontStyle.Normal,
-                                letterSpacing = (visual.letterSpacingSp + (resolvedPair?.activeLetterSpacingSp ?: 0f)).sp,
-                                shadow = activeShadow,
-                                brush = buildWordBrush(
-                                    visual = visual,
-                                    wordProgress = wordState.progress,
-                                    completedColor = activeBaseColor,
-                                    upcomingColor = sweepTrailColor
-                                )
-                            ),
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    translationX = transform.translationX * 1.35f
-                                    translationY = transform.translationY * 1.35f
-                                    scaleX = transform.scaleX
-                                    scaleY = transform.scaleY
-                                    rotationX = transform.rotationX
-                                    rotationY = transform.rotationY
-                                    rotationZ = transform.rotationZ
-                                    alpha = transform.alphaMultiplier
-                                    cameraDistance = transform.cameraDistanceFactor * density
-                                    transformOrigin = TransformOrigin(transformOriginX, 0.55f)
-                                }
-                                .testTag("focused_word_active_text")
+                        val wordHasIndic = remember(wordState.text) {
+                            domain.lyrics.IndicTransliterator.containsIndicScript(wordState.text)
+                        }
+                        val effectiveMode = if (visual.transliterationEnabled && wordHasIndic) {
+                            visual.transliterationDisplayMode
+                        } else {
+                            domain.lyrics.TransliterationDisplayMode.ORIGINAL
+                        }
+                        val transliteratedWord = remember(
+                            effectiveMode,
+                            wordState.text,
+                            visual.transliterationLanguage,
+                            visual.wordCapitalization
+                        ) {
+                            if (effectiveMode == domain.lyrics.TransliterationDisplayMode.ORIGINAL) null
+                            else domain.lyrics.IndicTransliterator.transliterateWord(
+                                word = wordState.text,
+                                language = visual.transliterationLanguage,
+                                capitalizeFirstLetter = visual.wordCapitalization == domain.lyrics.LyricsWordCapitalization.ORIGINAL
+                            )
+                        }
+                        val heroWordText = applyWordCapitalization(
+                            transliteratedWord ?: wordState.text,
+                            visual.wordCapitalization
                         )
+
+                        Column(
+                            horizontalAlignment = when (visual.textAlignment) {
+                                LyricsTextAlignMode.START -> Alignment.Start
+                                LyricsTextAlignMode.CENTER -> Alignment.CenterHorizontally
+                                LyricsTextAlignMode.END -> Alignment.End
+                            },
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = heroWordText,
+                                textAlign = textAlign,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFamily = wordFontFamily,
+                                    fontSize = wordFontSizeSp.sp,
+                                    lineHeight = (wordFontSizeSp * 1.12f).sp,
+                                    fontWeight = visual.activeWordWeight.toComposeFontWeight(),
+                                    fontStyle = if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
+                                        FontStyle.Italic
+                                    } else FontStyle.Normal,
+                                    letterSpacing = (visual.letterSpacingSp + (resolvedPair?.activeLetterSpacingSp ?: 0f)).sp,
+                                    shadow = activeShadow,
+                                    brush = buildWordBrush(
+                                        visual = visual,
+                                        wordProgress = wordState.progress,
+                                        completedColor = activeBaseColor,
+                                        upcomingColor = sweepTrailColor
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        translationX = transform.translationX * 1.35f
+                                        translationY = transform.translationY * 1.35f
+                                        scaleX = transform.scaleX
+                                        scaleY = transform.scaleY
+                                        rotationX = transform.rotationX
+                                        rotationY = transform.rotationY
+                                        rotationZ = transform.rotationZ
+                                        alpha = transform.alphaMultiplier
+                                        cameraDistance = transform.cameraDistanceFactor * density
+                                        transformOrigin = TransformOrigin(transformOriginX, 0.55f)
+                                    }
+                                    .testTag("focused_word_active_text")
+                            )
+
+                            if (effectiveMode == domain.lyrics.TransliterationDisplayMode.BOTH) {
+                                Text(
+                                    text = wordState.text,
+                                    textAlign = textAlign,
+                                    fontFamily = fontFamily,
+                                    fontSize = (wordFontSizeSp * 0.42f).coerceIn(14f, 26f).sp,
+                                    color = secondaryTextColor.copy(alpha = 0.78f),
+                                    modifier = Modifier.testTag("focused_word_original_caption")
+                                )
+                            }
+                        }
                     }
                 }
             }

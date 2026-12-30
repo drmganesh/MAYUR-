@@ -398,6 +398,17 @@ data class LyricsCustomPreset(
 data class LyricsVisualConfig(
     // Display Mode
     val focusedWordAnimationEnabled: Boolean = false,
+    val singleLineAnimatedLyricsEnabled: Boolean = false,
+
+    // English Transliteration (optional, default OFF, never translates or modifies original lyrics)
+    val transliterationEnabled: Boolean = false,
+    val transliterationDisplayMode: TransliterationDisplayMode = TransliterationDisplayMode.ENGLISH_TRANSLITERATION,
+    val transliterationLanguage: LyricsTransliterationLanguage = LyricsTransliterationLanguage.AUTO,
+    val transliterationFontSizeMultiplier: Float = 0.84f,
+    val transliterationFontFamily: LyricsFontFamilyOption = LyricsFontFamilyOption.PLUS_JAKARTA,
+    val transliterationLineSpacingDp: Float = 4f,
+    val transliterationTextAlignment: LyricsTextAlignMode = LyricsTextAlignMode.START,
+    val useSeparateTransliterationAlignment: Boolean = false,
 
     // Animation
     val animationEnabled: Boolean = true,
@@ -481,6 +492,8 @@ data class LyricsVisualConfig(
     val activeCustomPresetId: String? = null
 ) {
     fun clamped(): LyricsVisualConfig = copy(
+        transliterationFontSizeMultiplier = transliterationFontSizeMultiplier.coerceIn(0.60f, 1.40f),
+        transliterationLineSpacingDp = transliterationLineSpacingDp.coerceIn(0f, 20f),
         animationSpeed = animationSpeed.coerceIn(MIN_ANIM_SPEED, MAX_ANIM_SPEED),
         animationIntensity = animationIntensity.coerceIn(0f, 1f),
         movementDistance = movementDistance.coerceIn(0f, 1f),

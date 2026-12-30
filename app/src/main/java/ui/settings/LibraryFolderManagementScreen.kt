@@ -713,12 +713,12 @@ private fun FolderEntryRow(
             if (onRemove != null) {
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = "Remove ${folder.name}",
-                        tint = Color(0xFFD9534F),
+                        tint = androidx.compose.material3.MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp)
                     )
                 }

@@ -252,9 +252,9 @@ fun BlacklistManagerScreen(
                                 }
                                 IconButton(
                                     onClick = { viewModel.removeBlacklistedFolder(folder.path) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Restore ${folder.name}", tint = Color(0xFFD9534F))
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Restore ${folder.name}", tint = androidx.compose.material3.MaterialTheme.colorScheme.error)
                                 }
                             }
                         }

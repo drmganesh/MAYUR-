@@ -909,7 +909,7 @@ fun PlayerScreen(
                                         IconButton(
                                             onClick = { viewModel.requestDownloadSong(qSong) },
                                             modifier = Modifier
-                                                .size(44.dp)
+                                                .size(48.dp)
                                                 .testTag("queue_sheet_download_${qSong.id}")
                                         ) {
                                             Icon(

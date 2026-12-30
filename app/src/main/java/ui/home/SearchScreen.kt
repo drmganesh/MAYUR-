@@ -31,10 +31,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,7 +90,7 @@ import ui.video.shareVideoLink
  * - [HomeMusicMode.ONLINE]: Searches NewPipe Extractor inline across YT Music, SoundCloud, Bandcamp, Jamendo & Piped.
  * - Users may also explicitly select Combined ("All") scope when they want both in one view.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     viewModel: SonoraViewModel,
@@ -372,78 +375,77 @@ fun SearchScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Unified Search Field
-            OutlinedTextField(
-                value = query,
-                onValueChange = { updated ->
-                    query = updated
-                    when (searchScope) {
-                        SearchSourceScope.VIDEO -> videoController.updateSearchQuery(updated)
-                        SearchSourceScope.ONLINE, SearchSourceScope.COMBINED -> viewModel.updateOnlineSearchQuery(updated)
-                        SearchSourceScope.LOCAL -> Unit
-                    }
-                },
-                placeholder = {
-                    val hint = when (searchScope) {
-                        SearchSourceScope.LOCAL -> "Local songs, artists, albums, or folders..."
-                        SearchSourceScope.ONLINE -> "Search songs, artists, albums online..."
-                        SearchSourceScope.VIDEO -> "Search videos, channels, playlists..."
-                        SearchSourceScope.COMBINED -> "Search offline & online music..."
-                    }
-                    Text(
-                        text = hint,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 14.sp,
-                        color = colors.textMuted
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = colors.accentStrong
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                query = ""
-                                when (searchScope) {
-                                    SearchSourceScope.VIDEO -> videoController.updateSearchQuery("")
-                                    SearchSourceScope.ONLINE, SearchSourceScope.COMBINED -> viewModel.updateOnlineSearchQuery("")
-                                    SearchSourceScope.LOCAL -> Unit
-                                }
-                            },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear search",
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(28.dp),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { executeSearchForCurrentScope(query, false) }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.surface,
-                    unfocusedContainerColor = colors.surface,
-                    focusedBorderColor = colors.accentStrong,
-                    unfocusedBorderColor = colors.cardBorder,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                ),
+            // Unified Official Material 3 Search Field
+            val searchPlaceholderText = when (searchScope) {
+                SearchSourceScope.LOCAL -> "Local songs, artists, albums, or folders..."
+                SearchSourceScope.ONLINE -> "Search songs, artists, albums online..."
+                SearchSourceScope.VIDEO -> "Search videos, channels, playlists..."
+                SearchSourceScope.COMBINED -> "Search offline & online music..."
+            }
+            val onQueryChanged: (String) -> Unit = { updated ->
+                query = updated
+                when (searchScope) {
+                    SearchSourceScope.VIDEO -> videoController.updateSearchQuery(updated)
+                    SearchSourceScope.ONLINE, SearchSourceScope.COMBINED -> viewModel.updateOnlineSearchQuery(updated)
+                    SearchSourceScope.LOCAL -> Unit
+                }
+            }
+            Surface(
+                shape = SearchBarDefaults.inputFieldShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
+                tonalElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .testTag("editorial_search_input")
-            )
+            ) {
+                SearchBarDefaults.InputField(
+                    query = query,
+                    onQueryChange = onQueryChanged,
+                    onSearch = { executeSearchForCurrentScope(query, false) },
+                    expanded = false,
+                    onExpandedChange = {},
+                    placeholder = {
+                        Text(
+                            text = searchPlaceholderText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onQueryChanged("") },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.textSecondary
+                                )
+                            }
+                        }
+                    },
+                    colors = SearchBarDefaults.inputFieldColors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedPlaceholderColor = colors.textMuted,
+                        unfocusedPlaceholderColor = colors.textMuted,
+                        cursorColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editorial_search_input")
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -457,29 +459,30 @@ fun SearchScreen(
                     ) {
                         items(localFilters.indices.toList(), key = { "loc_flt_$it" }) { idx ->
                             val selected = selectedLocalFilter == idx
-                            Surface(
+                            FilterChip(
+                                selected = selected,
                                 onClick = { selectedLocalFilter = idx },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (selected) colors.accentPill else colors.surface,
-                                border = BorderStroke(
-                                    width = 0.75.dp,
-                                    color = if (selected) colors.accentStrong else colors.cardBorder
-                                ),
-                                modifier = Modifier.height(38.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                label = {
                                     Text(
                                         text = localFilters[idx],
-                                        fontFamily = PlusJakartaFontFamily,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        color = if (selected) colors.onAccentPill else colors.textSecondary
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
                                     )
-                                }
-                            }
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = colors.surface,
+                                    labelColor = colors.textSecondary,
+                                    selectedContainerColor = colors.accentPill,
+                                    selectedLabelColor = colors.onAccentPill
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = colors.cardBorder,
+                                    selectedBorderColor = colors.accentStrong
+                                )
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))

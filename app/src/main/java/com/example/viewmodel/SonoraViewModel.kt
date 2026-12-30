@@ -1069,6 +1069,30 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     val ambientMoviesCredentialSnapshot: StateFlow<data.movies.AmbientMoviesRepository.CredentialUiSnapshot> =
         ambientMoviesRepository.credentialSnapshot
 
+    // --- TMDB Movies & TV Entertainment Section (Conditional Visibility, Reuses Existing Keystore Vault) ---
+    val moviesEntertainmentPreferences = data.preferences.MoviesEntertainmentPreferences(application)
+    val moviesEntertainmentCache = data.movies.MoviesEntertainmentCache(application)
+    val moviesEntertainmentRepository = data.movies.MoviesEntertainmentRepository(
+        credentialVault = tmdbCredentialVault,
+        ambientMoviesPreferences = ambientMoviesPreferences,
+        entertainmentPreferences = moviesEntertainmentPreferences,
+        cache = moviesEntertainmentCache,
+        isNetworkAvailable = { isNetworkOnline.value }
+    )
+    val moviesUiController = ui.movies.MoviesUiController(
+        repository = moviesEntertainmentRepository,
+        scope = viewModelScope
+    )
+
+    val isMoviesTabEnabled: StateFlow<Boolean> =
+        combine(ambientMoviesCredentialSnapshot, ambientMoviesSettings) { snapshot, settings ->
+            snapshot.hasCredential && settings.connectionStatus == domain.movies.TmdbConnectionStatus.CONNECTED
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = false
+        )
+
     private val _ambientMoviesStatusNotice = MutableStateFlow<String?>(null)
     val ambientMoviesStatusNotice: StateFlow<String?> = _ambientMoviesStatusNotice.asStateFlow()
 
@@ -1159,7 +1183,8 @@ class SonoraViewModel(application: Application) : AndroidViewModel(application) 
     fun clearTmdbApiCredential() {
         viewModelScope.launch(Dispatchers.IO) {
             ambientMoviesRepository.clearApiCredential()
-            _ambientMoviesStatusNotice.value = "TMDB credential removed and Ambient Movies disabled."
+            moviesUiController.clearCachedTmdbData()
+            _ambientMoviesStatusNotice.value = "TMDB credential removed, Ambient Movies disabled, and cached Movies & TV data cleared."
         }
     }
 

@@ -1653,16 +1653,16 @@ private fun BackdropPresetRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onDuplicate, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onDuplicate, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate preset", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                 }
                 if (onRename != null) {
-                    IconButton(onClick = onRename, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onRename, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Rename preset", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
                 if (onDelete != null) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     }
                 }

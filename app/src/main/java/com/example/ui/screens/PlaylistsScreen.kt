@@ -859,7 +859,7 @@ private fun PlaylistDetailView(
                                 IconButton(
                                     onClick = { onMoveUp(idx) },
                                     enabled = idx > 0,
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowUpward,
@@ -871,7 +871,7 @@ private fun PlaylistDetailView(
                                 IconButton(
                                     onClick = { onMoveDown(idx) },
                                     enabled = idx < songs.lastIndex,
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowDownward,
@@ -882,7 +882,7 @@ private fun PlaylistDetailView(
                                 }
                                 IconButton(
                                     onClick = { onRemoveSong(song) },
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.RemoveCircleOutline,

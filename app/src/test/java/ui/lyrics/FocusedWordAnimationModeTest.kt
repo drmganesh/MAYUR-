@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.PlaybackInfo
 import com.example.model.Song
@@ -565,14 +566,14 @@ class FocusedWordAnimationModeTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_focused_word_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_focused_word_switch").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Show only the currently sung word with animation instead of displaying the complete lyrics.")
-            .assertIsDisplayed()
+            .performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("lyrics_preview_focused_word").assertDoesNotExist()
 
-        composeTestRule.onNodeWithTag("settings_focused_word_switch").performClick()
+        composeTestRule.onNodeWithTag("settings_focused_word_switch").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(appearance.visualConfig.focusedWordAnimationEnabled)
-        composeTestRule.onNodeWithTag("lyrics_preview_focused_word").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("lyrics_preview_focused_word").performScrollTo().assertIsDisplayed()
     }
 }

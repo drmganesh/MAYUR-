@@ -271,7 +271,7 @@ class JioSaavnCatalogRepository(
     }
 
     companion object {
-        private const val USER_AGENT = "MAYUR-Android/1.5.9 (OptionalSecondaryProvider)"
+        private const val USER_AGENT = "MAYUR-Android/1.6.0 (OptionalSecondaryProvider)"
         private const val MAX_CACHE_ENTRIES = 64
         private const val METADATA_TTL_MS = 15L * 60_000L
         private const val LYRICS_TTL_MS = 60L * 60_000L

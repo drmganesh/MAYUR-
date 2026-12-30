@@ -65,7 +65,7 @@ class JioSaavnStreamResolver(
                 isAudioOnly = true,
                 isLossless = false,
                 headers = mapOf(
-                    "User-Agent" to "MAYUR-Android/1.5.9 (Media3)",
+                    "User-Agent" to "MAYUR-Android/1.6.0 (Media3)",
                     "Accept" to "*/*"
                 ),
                 extractedAtMs = now,
@@ -163,7 +163,7 @@ class JioSaavnStreamResolver(
             val headReq = Request.Builder()
                 .url(safeUrl)
                 .head()
-                .header("User-Agent", "MAYUR-Android/1.5.9 (Media3)")
+                .header("User-Agent", "MAYUR-Android/1.6.0 (Media3)")
                 .build()
 
             okHttpClient.newCall(headReq).execute().use { resp ->
@@ -172,7 +172,7 @@ class JioSaavnStreamResolver(
                         .url(safeUrl)
                         .get()
                         .header("Range", "bytes=0-0")
-                        .header("User-Agent", "MAYUR-Android/1.5.9 (Media3)")
+                        .header("User-Agent", "MAYUR-Android/1.6.0 (Media3)")
                         .build()
                     okHttpClient.newCall(rangeReq).execute().use { rangeResp ->
                         val ok = rangeResp.isSuccessful || rangeResp.code == 206

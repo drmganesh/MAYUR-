@@ -1101,7 +1101,7 @@ private fun SavedIndiaWeatherLocationCardItem(
                 IconButton(
                     onClick = onRemoveLocation,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("weather_location_remove_${location.id}")
                 ) {
                     Icon(

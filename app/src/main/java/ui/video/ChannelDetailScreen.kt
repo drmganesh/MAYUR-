@@ -1716,7 +1716,7 @@ private fun ChannelAboutTabContent(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onCopyChannelUrl, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onCopyChannelUrl, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = "Copy channel URL",

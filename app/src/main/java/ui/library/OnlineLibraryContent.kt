@@ -1454,7 +1454,7 @@ private fun OnlineLibraryTrackRow(
             if (onToggleFavorite != null) {
                 IconButton(
                     onClick = onToggleFavorite,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

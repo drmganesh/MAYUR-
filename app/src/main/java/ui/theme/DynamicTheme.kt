@@ -13,6 +13,21 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import com.example.model.ThemeMode
+import com.example.ui.theme.MayurM3Contrast
+import com.example.ui.theme.SonoraErrorContainerDark
+import com.example.ui.theme.SonoraErrorContainerLight
+import com.example.ui.theme.SonoraErrorDark
+import com.example.ui.theme.SonoraErrorLight
+import com.example.ui.theme.SonoraInverseOnSurfaceDark
+import com.example.ui.theme.SonoraInverseSurfaceDark
+import com.example.ui.theme.SonoraLightInverseOnSurface
+import com.example.ui.theme.SonoraLightInverseSurface
+import com.example.ui.theme.SonoraOnErrorContainerDark
+import com.example.ui.theme.SonoraOnErrorContainerLight
+import com.example.ui.theme.SonoraOnErrorDark
+import com.example.ui.theme.SonoraOnErrorLight
+import com.example.ui.theme.SonoraScrim
+import com.example.ui.theme.SonoraShapes
 import com.example.ui.theme.Typography
 
 /**
@@ -112,42 +127,87 @@ fun DynamicTheme(
 
     val useLight = !palette.isDarkPalette || themeMode == ThemeMode.LIGHT
     val m3ColorScheme: ColorScheme = if (useLight) {
+        val secondaryContainer = MayurM3Contrast.blendTonal(animatedPalette.surface, animatedPalette.secondary, 0.18f)
+        val tertiaryContainer = MayurM3Contrast.blendTonal(animatedPalette.surface, animatedPalette.tertiary, 0.20f)
+        val highestContainer = MayurM3Contrast.blendTonal(animatedPalette.elevatedSurface, animatedPalette.textPrimary, 0.08f)
         lightColorScheme(
             primary = animatedPalette.primary,
-            onPrimary = animatedPalette.onPrimary,
+            onPrimary = MayurM3Contrast.onColorFor(animatedPalette.primary),
             primaryContainer = animatedPalette.secondarySurface,
-            onPrimaryContainer = animatedPalette.textPrimary,
+            onPrimaryContainer = MayurM3Contrast.onColorFor(animatedPalette.secondarySurface),
             secondary = animatedPalette.secondary,
-            onSecondary = animatedPalette.onSecondary,
+            onSecondary = MayurM3Contrast.onColorFor(animatedPalette.secondary),
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = MayurM3Contrast.onColorFor(secondaryContainer),
             tertiary = animatedPalette.tertiary,
-            onTertiary = animatedPalette.onTertiary,
+            onTertiary = MayurM3Contrast.onColorFor(animatedPalette.tertiary),
+            tertiaryContainer = tertiaryContainer,
+            onTertiaryContainer = MayurM3Contrast.onColorFor(tertiaryContainer),
+            error = SonoraErrorLight,
+            onError = SonoraOnErrorLight,
+            errorContainer = SonoraErrorContainerLight,
+            onErrorContainer = SonoraOnErrorContainerLight,
             background = animatedPalette.background,
             onBackground = animatedPalette.onBackground,
             surface = animatedPalette.surface,
             onSurface = animatedPalette.onSurface,
             surfaceVariant = animatedPalette.surfaceVariant,
             onSurfaceVariant = animatedPalette.textSecondary,
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = animatedPalette.surface,
             surfaceContainer = animatedPalette.elevatedSurface,
-            outline = animatedPalette.outline
+            surfaceContainerHigh = animatedPalette.secondarySurface,
+            surfaceContainerHighest = highestContainer,
+            surfaceBright = Color.White,
+            surfaceDim = MayurM3Contrast.blendTonal(animatedPalette.background, animatedPalette.textPrimary, 0.06f),
+            inverseSurface = SonoraLightInverseSurface,
+            inverseOnSurface = SonoraLightInverseOnSurface,
+            inversePrimary = MayurM3Contrast.blendTonal(animatedPalette.primary, Color.White, 0.45f),
+            outline = animatedPalette.outline,
+            outlineVariant = animatedPalette.outline.copy(alpha = 0.65f),
+            scrim = SonoraScrim
         )
     } else {
+        val secondaryContainer = MayurM3Contrast.blendTonal(animatedPalette.elevatedSurface, animatedPalette.secondary, 0.25f)
+        val tertiaryContainer = MayurM3Contrast.blendTonal(animatedPalette.elevatedSurface, animatedPalette.tertiary, 0.25f)
+        val highestContainer = MayurM3Contrast.blendTonal(animatedPalette.elevatedSurface, animatedPalette.primary, 0.12f)
+        val lowestContainer = MayurM3Contrast.blendTonal(animatedPalette.background, Color.Black, 0.35f)
         darkColorScheme(
             primary = animatedPalette.primary,
-            onPrimary = animatedPalette.onPrimary,
+            onPrimary = MayurM3Contrast.onColorFor(animatedPalette.primary),
             primaryContainer = animatedPalette.cardBackground,
-            onPrimaryContainer = animatedPalette.secondary,
+            onPrimaryContainer = MayurM3Contrast.onColorFor(animatedPalette.cardBackground),
             secondary = animatedPalette.secondary,
-            onSecondary = animatedPalette.onSecondary,
+            onSecondary = MayurM3Contrast.onColorFor(animatedPalette.secondary),
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = MayurM3Contrast.onColorFor(secondaryContainer),
             tertiary = animatedPalette.tertiary,
-            onTertiary = animatedPalette.onTertiary,
+            onTertiary = MayurM3Contrast.onColorFor(animatedPalette.tertiary),
+            tertiaryContainer = tertiaryContainer,
+            onTertiaryContainer = MayurM3Contrast.onColorFor(tertiaryContainer),
+            error = SonoraErrorDark,
+            onError = SonoraOnErrorDark,
+            errorContainer = SonoraErrorContainerDark,
+            onErrorContainer = SonoraOnErrorContainerDark,
             background = animatedPalette.background,
             onBackground = animatedPalette.onBackground,
             surface = animatedPalette.surface,
             onSurface = animatedPalette.onSurface,
             surfaceVariant = animatedPalette.surfaceVariant,
             onSurfaceVariant = animatedPalette.textSecondary,
+            surfaceContainerLowest = lowestContainer,
+            surfaceContainerLow = animatedPalette.surface,
             surfaceContainer = animatedPalette.elevatedSurface,
-            outline = animatedPalette.outline
+            surfaceContainerHigh = animatedPalette.secondarySurface,
+            surfaceContainerHighest = highestContainer,
+            surfaceBright = MayurM3Contrast.blendTonal(animatedPalette.elevatedSurface, Color.White, 0.08f),
+            surfaceDim = lowestContainer,
+            inverseSurface = SonoraInverseSurfaceDark,
+            inverseOnSurface = SonoraInverseOnSurfaceDark,
+            inversePrimary = MayurM3Contrast.blendTonal(animatedPalette.primary, Color.Black, 0.35f),
+            outline = animatedPalette.outline,
+            outlineVariant = animatedPalette.outline.copy(alpha = 0.55f),
+            scrim = SonoraScrim
         )
     }
 
@@ -155,6 +215,7 @@ fun DynamicTheme(
         MaterialTheme(
             colorScheme = m3ColorScheme,
             typography = Typography,
+            shapes = SonoraShapes,
             content = content
         )
     }

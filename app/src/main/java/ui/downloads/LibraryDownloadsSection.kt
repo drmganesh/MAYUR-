@@ -362,7 +362,7 @@ fun LibraryDownloadsSection(
                                     IconButton(
                                         onClick = { onDeleteDownloadedVideo(vid) },
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(48.dp)
                                             .testTag("delete_downloaded_video_${vid.id}")
                                     ) {
                                         Icon(
@@ -653,7 +653,7 @@ fun LibraryDownloadsSection(
                         if (!isMultiSelectMode) {
                             IconButton(
                                 onClick = { onToggleFavorite(song) },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -665,7 +665,7 @@ fun LibraryDownloadsSection(
                             IconButton(
                                 onClick = { onRequestDelete(item) },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("delete_download_btn_${track.id}")
                             ) {
                                 Icon(
@@ -678,7 +678,7 @@ fun LibraryDownloadsSection(
                             IconButton(
                                 onClick = { onOpenMore(song) },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("more_download_btn_${track.id}")
                             ) {
                                 Icon(

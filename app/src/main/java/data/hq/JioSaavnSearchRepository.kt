@@ -293,7 +293,7 @@ class JioSaavnSearchRepository(
             "https://saavn.sumit.co",
             "https://saavn.dev"
         )
-        private const val USER_AGENT = "MAYUR-Android/1.5.9 (OptionalSecondaryProvider)"
+        private const val USER_AGENT = "MAYUR-Android/1.6.0 (OptionalSecondaryProvider)"
         private const val DEFAULT_SEARCH_LIMIT = 10
         private const val MAX_CACHE_ENTRIES = 64
         private const val SEARCH_CACHE_TTL_MS = 10L * 60_000L

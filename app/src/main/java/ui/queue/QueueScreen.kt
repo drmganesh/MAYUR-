@@ -888,7 +888,7 @@ fun QueueScreen(
                                         IconButton(
                                             onClick = { viewModel.requestDownloadSong(song) },
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(48.dp)
                                                 .testTag("queue_download_btn_${song.id}")
                                         ) {
                                             Icon(
@@ -903,7 +903,7 @@ fun QueueScreen(
                                     if (offsetIdx > 0) {
                                         IconButton(
                                             onClick = { viewModel.reorderQueue(actualQueueIndex, actualQueueIndex - 1) },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.ArrowUpward,
@@ -916,7 +916,7 @@ fun QueueScreen(
                                     if (offsetIdx < upNext.lastIndex) {
                                         IconButton(
                                             onClick = { viewModel.reorderQueue(actualQueueIndex, actualQueueIndex + 1) },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.ArrowDownward,
@@ -1034,7 +1034,7 @@ fun QueueScreen(
                                     }
                                     IconButton(
                                         onClick = { viewModel.addToQueue(song) },
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.AddToQueue,

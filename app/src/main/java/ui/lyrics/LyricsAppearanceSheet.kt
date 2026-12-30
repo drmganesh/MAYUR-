@@ -40,6 +40,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -207,10 +208,15 @@ internal fun LyricsAppearanceSheetContent(
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f))
 
+            val tabScrollState = rememberScrollState()
+            LaunchedEffect(activeTab) {
+                tabScrollState.scrollTo(0)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(tabScrollState)
                     .padding(top = 14.dp)
             ) {
             when (activeTab) {

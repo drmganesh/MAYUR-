@@ -1512,7 +1512,7 @@ private fun StudioPresetCardItem(
                 IconButton(
                     onClick = onDuplicate,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("studio_preset_duplicate_${preset.id}")
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate ${preset.name}", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
@@ -1521,7 +1521,7 @@ private fun StudioPresetCardItem(
                     IconButton(
                         onClick = onRename,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("studio_preset_rename_${preset.id}")
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Rename ${preset.name}", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
@@ -1531,7 +1531,7 @@ private fun StudioPresetCardItem(
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("studio_preset_delete_${preset.id}")
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${preset.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))

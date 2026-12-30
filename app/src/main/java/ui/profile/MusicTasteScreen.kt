@@ -345,7 +345,7 @@ fun MusicTasteScreen(
                                             )
                                             IconButton(
                                                 onClick = { onRemoveGenre(genre) },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
@@ -757,7 +757,7 @@ private fun DiscoveryTrackReviewRow(
 
         IconButton(
             onClick = onRemove,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,

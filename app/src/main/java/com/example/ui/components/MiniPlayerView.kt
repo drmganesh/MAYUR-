@@ -381,7 +381,7 @@ fun MiniPlayerView(
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .background(
                             Brush.linearGradient(listOf(palette.playbackButton, palette.accent)),
                             CircleShape

@@ -619,7 +619,7 @@ fun PlayerAppearanceHubScreen(
                                                 }
                                                 IconButton(
                                                     onClick = { viewModel.toggleFavoriteMiniPlayerStyle(variant) },
-                                                    modifier = Modifier.size(36.dp).testTag("favorite_mini_style_${variant.id}")
+                                                    modifier = Modifier.size(48.dp).testTag("favorite_mini_style_${variant.id}")
                                                 ) {
                                                     Icon(
                                                         imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -1269,7 +1269,7 @@ private fun NowPlayingStyleGalleryCard(
 
                 IconButton(
                     onClick = onToggleFavorite,
-                    modifier = Modifier.size(36.dp).testTag("favorite_style_${style.id}")
+                    modifier = Modifier.size(48.dp).testTag("favorite_style_${style.id}")
                 ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

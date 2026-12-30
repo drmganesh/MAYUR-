@@ -2580,7 +2580,7 @@ private fun SongsCollectionContent(
                             if (!isMultiSelectMode) {
                                 IconButton(
                                     onClick = { onToggleFavorite(song) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -2591,7 +2591,7 @@ private fun SongsCollectionContent(
                                 }
                                 IconButton(
                                     onClick = { onOpenMore(song) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,

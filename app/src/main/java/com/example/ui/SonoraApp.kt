@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -91,8 +93,10 @@ import ui.components.MiniPlayerRestorePill
 import ui.downloads.ChooseDownloadLocationDialog
 import ui.downloads.DownloadManagerScreen
 import ui.downloads.DownloadQualitySelectorSheet
+import com.example.ui.theme.MayurShapeTokens
 import ui.home.FloatingBottomNavigation
 import ui.home.HomeScreen
+import ui.home.MayurNavigationRail
 import ui.home.SearchScreen
 import ui.lyrics.FullScreenLyricsScreen
 import ui.motion.FloatingPipLayoutMath
@@ -166,7 +170,15 @@ fun SonoraApp(
         viewModel.updateSystemDarkTheme(systemDark)
     }
 
-    var currentTab by remember { mutableIntStateOf(0) } // 0 = Home, 1 = Search, 2 = Library, 3 = Online
+    val showMoviesTab by viewModel.isMoviesTabEnabled.collectAsStateWithLifecycle()
+    var currentTab by remember { mutableIntStateOf(0) } // 0 = Home, 1 = Search, 2 = Library, 3 = Online, 4 = Movies (conditional)
+    var isMoviesAtRoot by remember { mutableStateOf(true) }
+    LaunchedEffect(showMoviesTab) {
+        if (!showMoviesTab && currentTab == 4) {
+            currentTab = 0
+            isMoviesAtRoot = true
+        }
+    }
     var launchOnlineSearch by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
@@ -563,7 +575,7 @@ fun SonoraApp(
             BackHandler(enabled = showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 showSettingsScreen = false
             }
-            BackHandler(enabled = currentTab != 0 && !showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
+            BackHandler(enabled = currentTab != 0 && !(currentTab == 4 && !isMoviesAtRoot) && !showSettingsScreen && !showPlaylistsScreen && !showPlaylistImportScreen && !isNowPlayingExpanded && !showFolderManagementScreen && !showQueueScreen && !showDynamicThemeScreen && !showMusicPlayerHubScreen && !showDownloadManagerScreen && !showLyricsScreen && !showMusicAnalyticsScreen && !isMusicTasteOverlayOpen && !isRewardsOverlayOpen && !isVideoPlayerExpanded) {
                 currentTab = 0
             }
 
@@ -642,6 +654,8 @@ fun SonoraApp(
                 }
             }
 
+            val useNavigationRail = responsiveMetrics.widthClass == domain.layout.WindowWidthClass.EXPANDED
+
             Box(modifier = Modifier.fillMaxSize()) {
                 // 1. Primary Destinations (Home <-> Search <-> Library <-> Online)
                 AnimatedContent(
@@ -657,6 +671,7 @@ fun SonoraApp(
                     label = "main_tab_transition",
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(start = if (showBottomChrome && useNavigationRail) 80.dp else 0.dp)
                         .onSizeChanged { tabContainerSize = it }
                         .applyGestureTransitionTransform(
                             axis = domain.motion.GestureTransitionAxis.HORIZONTAL,
@@ -692,7 +707,8 @@ fun SonoraApp(
                             enabled = showBottomChrome && currentTab != 0,
                             motion = motionState,
                             onSwipeLeft = {
-                                if (currentTab < 3) navDebounce.tryNavigate { currentTab += 1 }
+                                val maxTab = if (showMoviesTab) 4 else 3
+                                if (currentTab < maxTab) navDebounce.tryNavigate { currentTab += 1 }
                             },
                             onSwipeRight = {
                                 if (currentTab > 0) navDebounce.tryNavigate { currentTab -= 1 }
@@ -704,7 +720,8 @@ fun SonoraApp(
                             onDragProgress = { progress ->
                                 tabSettleJob?.cancel()
                                 tabSettleJob = null
-                                val canMove = (progress > 0f && currentTab < 3) || (progress < 0f && currentTab > 0)
+                                val maxTab = if (showMoviesTab) 4 else 3
+                                val canMove = (progress > 0f && currentTab < maxTab) || (progress < 0f && currentTab > 0)
                                 tabDragProgress = if (canMove) {
                                     (progress * 0.65f).coerceIn(-0.65f, 0.65f)
                                 } else {
@@ -803,8 +820,30 @@ fun SonoraApp(
                                 onOpenSettings = { navDebounce.tryNavigate { showSettingsScreen = true } },
                                 onOpenNowPlaying = { navDebounce.tryNavigate { isNowPlayingExpanded = true } }
                             )
+                            4 -> if (showMoviesTab) {
+                                ui.movies.MoviesNavigationHost(
+                                    controller = viewModel.moviesUiController,
+                                    onAtRootChanged = { isMoviesAtRoot = it }
+                                )
+                            }
                         }
                     }
+                }
+
+                val activeNavColors = ui.theme.LocalEditorialColors.current
+                // 1b. Adaptive Material 3 NavigationRail for Expanded windows (tablets / large landscape)
+                if (showBottomChrome && useNavigationRail) {
+                    MayurNavigationRail(
+                        selectedIndex = currentTab,
+                        colors = activeNavColors,
+                        showMoviesTab = showMoviesTab,
+                        onSelectTab = { targetTab ->
+                            if (targetTab != currentTab) {
+                                navDebounce.tryNavigate { currentTab = targetTab }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
                 }
 
                 // 2. Persistent Floating Audio Mini-Player + Floating Pill Bottom Navigation
@@ -816,8 +855,9 @@ fun SonoraApp(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .padding(
-                                start = responsiveMetrics.cutoutStartDp.dp,
-                                end = responsiveMetrics.cutoutEndDp.dp
+                                start = responsiveMetrics.cutoutStartDp.dp + if (useNavigationRail) 80.dp else 0.dp,
+                                end = responsiveMetrics.cutoutEndDp.dp,
+                                bottom = if (useNavigationRail) 12.dp else 0.dp
                             )
                             .navigationBarsPadding(),
                         verticalArrangement = Arrangement.spacedBy(if (responsiveMetrics.isUltraShortScreen) 2.dp else 4.dp)
@@ -915,15 +955,18 @@ fun SonoraApp(
                             }
                         }
 
-                        FloatingBottomNavigation(
-                            selectedIndex = currentTab,
-                            colors = editorialColors,
-                            onSelectTab = { targetTab ->
-                                if (targetTab != currentTab) {
-                                    navDebounce.tryNavigate { currentTab = targetTab }
+                        if (!useNavigationRail) {
+                            FloatingBottomNavigation(
+                                selectedIndex = currentTab,
+                                colors = ui.theme.LocalEditorialColors.current,
+                                showMoviesTab = showMoviesTab,
+                                onSelectTab = { targetTab ->
+                                    if (targetTab != currentTab) {
+                                        navDebounce.tryNavigate { currentTab = targetTab }
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -1521,7 +1564,7 @@ fun SonoraApp(
                     )
                 }
 
-                // 13. Floating Download Feedback Toast Banner
+                // 13. Floating Download Feedback Material 3 Snackbar
                 AnimatedVisibility(
                     visible = downloadFeedbackMessage != null,
                     enter = SonoraTransitions.toastEnter(motionState),
@@ -1530,50 +1573,24 @@ fun SonoraApp(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(
-                            start = 18.dp,
+                            start = 18.dp + if (showBottomChrome && useNavigationRail) 80.dp else 0.dp,
                             end = 18.dp,
                             bottom = domain.player.MusicMiniPlayerVisibilityPolicy.floatingBannerBottomPadding(
-                                showBottomChrome = showBottomChrome,
+                                showBottomChrome = showBottomChrome && !useNavigationRail,
                                 isMusicMiniPlayerVisible = showMusicMiniPlayer,
                                 isVideoMiniPlayerVisible = showVideoMiniPlayer
                             )
                         )
                 ) {
                     val messageText = downloadFeedbackMessage ?: ""
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = editorialColors.surfaceElevated,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, editorialColors.accentStrong.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .widthIn(max = 540.dp)
-                            .fillMaxWidth()
-                            .testTag("download_feedback_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Downloading,
-                                contentDescription = null,
-                                tint = editorialColors.accentStrong,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = messageText,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = editorialColors.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (!showDownloadManagerScreen) {
+                    Snackbar(
+                        shape = MayurShapeTokens.Snackbar,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        actionContentColor = MaterialTheme.colorScheme.primary,
+                        dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        action = if (!showDownloadManagerScreen) {
+                            {
                                 TextButton(
                                     onClick = {
                                         viewModel.clearDownloadFeedback()
@@ -1582,28 +1599,50 @@ fun SonoraApp(
                                 ) {
                                     Text(
                                         text = "Queue",
-                                        fontFamily = OutfitFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = editorialColors.accentStrong
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
+                        } else null,
+                        dismissAction = {
                             IconButton(
                                 onClick = { viewModel.clearDownloadFeedback() },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Dismiss",
-                                    tint = editorialColors.textMuted,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 540.dp)
+                            .fillMaxWidth()
+                            .testTag("download_feedback_banner")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Downloading,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = messageText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
 
-                // 14. Floating Library Feedback Toast Banner (Save/Follow/Playlist/Delete confirmation)
+                // 14. Floating Library Feedback Material 3 Snackbar (Save/Follow/Playlist/Delete confirmation)
                 AnimatedVisibility(
                     visible = libraryFeedbackMessage != null && downloadFeedbackMessage == null,
                     enter = SonoraTransitions.toastEnter(motionState),
@@ -1612,61 +1651,59 @@ fun SonoraApp(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(
-                            start = 18.dp,
+                            start = 18.dp + if (showBottomChrome && useNavigationRail) 80.dp else 0.dp,
                             end = 18.dp,
-                            bottom = if (showBottomChrome) (if (currentSong != null) 144.dp else 84.dp) else 20.dp
+                            bottom = domain.player.MusicMiniPlayerVisibilityPolicy.floatingBannerBottomPadding(
+                                showBottomChrome = showBottomChrome && !useNavigationRail,
+                                isMusicMiniPlayerVisible = showMusicMiniPlayer,
+                                isVideoMiniPlayerVisible = showVideoMiniPlayer
+                            )
                         )
                 ) {
                     val libMessage = libraryFeedbackMessage ?: ""
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = editorialColors.surfaceElevated,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, editorialColors.accentStrong.copy(alpha = 0.45f)),
+                    Snackbar(
+                        shape = MayurShapeTokens.Snackbar,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        dismissAction = {
+                            IconButton(
+                                onClick = { viewModel.clearLibraryFeedback() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .widthIn(max = 540.dp)
                             .fillMaxWidth()
                             .testTag("library_feedback_banner")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.BookmarkAdded,
                                 contentDescription = null,
-                                tint = editorialColors.accentStrong,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = libMessage,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = editorialColors.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            IconButton(
-                                onClick = { viewModel.clearLibraryFeedback() },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = editorialColors.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }
 
-                // 15. Floating Online Video Feedback Toast Banner
+                // 15. Floating Online Video Feedback Material 3 Snackbar
                 AnimatedVisibility(
                     visible = videoFeedbackMessage != null && downloadFeedbackMessage == null && libraryFeedbackMessage == null,
                     enter = SonoraTransitions.toastEnter(motionState),
@@ -1675,61 +1712,59 @@ fun SonoraApp(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(
-                            start = 18.dp,
+                            start = 18.dp + if (showBottomChrome && useNavigationRail) 80.dp else 0.dp,
                             end = 18.dp,
-                            bottom = if (showBottomChrome) (if (currentSong != null || videoChromeState.hasActiveVideo) 144.dp else 84.dp) else 20.dp
+                            bottom = domain.player.MusicMiniPlayerVisibilityPolicy.floatingBannerBottomPadding(
+                                showBottomChrome = showBottomChrome && !useNavigationRail,
+                                isMusicMiniPlayerVisible = showMusicMiniPlayer,
+                                isVideoMiniPlayerVisible = showVideoMiniPlayer
+                            )
                         )
                 ) {
                     val vidMsg = videoFeedbackMessage ?: ""
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = editorialColors.surfaceElevated,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, editorialColors.accentStrong.copy(alpha = 0.45f)),
+                    Snackbar(
+                        shape = MayurShapeTokens.Snackbar,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        dismissAction = {
+                            IconButton(
+                                onClick = { viewModel.videoController.clearFeedback() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .widthIn(max = 540.dp)
                             .fillMaxWidth()
                             .testTag("video_feedback_banner")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayCircle,
                                 contentDescription = null,
-                                tint = editorialColors.accentStrong,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = vidMsg,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = editorialColors.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            IconButton(
-                                onClick = { viewModel.videoController.clearFeedback() },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = editorialColors.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }
 
-                // 16. Graceful Session Restore Notice Banner (e.g., unavailable restored track while queue is preserved)
+                // 16. Graceful Session Restore Notice Material 3 Snackbar
                 AnimatedVisibility(
                     visible = sessionRestoreNotice != null && videoFeedbackMessage == null && downloadFeedbackMessage == null && libraryFeedbackMessage == null,
                     enter = SonoraTransitions.toastEnter(motionState),
@@ -1738,54 +1773,46 @@ fun SonoraApp(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(
-                            start = 18.dp,
+                            start = 18.dp + if (showBottomChrome && useNavigationRail) 80.dp else 0.dp,
                             end = 18.dp,
                             bottom = domain.player.MusicMiniPlayerVisibilityPolicy.floatingBannerBottomPadding(
-                                showBottomChrome = showBottomChrome,
+                                showBottomChrome = showBottomChrome && !useNavigationRail,
                                 isMusicMiniPlayerVisible = showMusicMiniPlayer,
                                 isVideoMiniPlayerVisible = showVideoMiniPlayer
                             )
                         )
                 ) {
                     val noticeMsg = sessionRestoreNotice ?: ""
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = editorialColors.surfaceElevated,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, editorialColors.accentStrong.copy(alpha = 0.45f)),
+                    Snackbar(
+                        shape = MayurShapeTokens.Snackbar,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        dismissAction = {
+                            IconButton(
+                                onClick = { viewModel.dismissSessionRestoreNotice() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .widthIn(max = 540.dp)
                             .fillMaxWidth()
                             .testTag("session_restore_notice_banner")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = noticeMsg,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = editorialColors.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { viewModel.dismissSessionRestoreNotice() },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = editorialColors.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = noticeMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

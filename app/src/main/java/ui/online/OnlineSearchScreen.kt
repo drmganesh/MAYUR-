@@ -34,11 +34,12 @@ import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +74,7 @@ import ui.components.EditorialPlaylistPickerDialog
 import ui.library.OnlinePlaylistPickerDialog
 import ui.theme.EditorialColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnlineSearchScreen(
     viewModel: SonoraViewModel,
@@ -225,27 +227,41 @@ fun OnlineSearchScreen(
                 }
             }
 
-            // Search input box
-            OutlinedTextField(
-                value = query,
-                onValueChange = { viewModel.updateOnlineSearchQuery(it) },
-                placeholder = {
-                    Text(
-                        text = "Search tracks, artists, albums online...",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 14.sp,
-                        color = colors.textMuted
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = colors.accentStrong
-                    )
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            // Official Material 3 Search Input Field
+            Surface(
+                shape = SearchBarDefaults.inputFieldShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, colors.cardBorder.copy(alpha = 0.7f)),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            ) {
+                SearchBarDefaults.InputField(
+                    query = query,
+                    onQueryChange = { viewModel.updateOnlineSearchQuery(it) },
+                    onSearch = {
+                        keyboardController?.hide()
+                        viewModel.executeOnlineSearch(query)
+                    },
+                    expanded = false,
+                    onExpandedChange = {},
+                    placeholder = {
+                        Text(
+                            text = "Search tracks, artists, albums online...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(
                                 onClick = { viewModel.updateOnlineSearchQuery("") },
@@ -258,30 +274,19 @@ fun OnlineSearchScreen(
                                 )
                             }
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(26.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        keyboardController?.hide()
-                        viewModel.executeOnlineSearch(query)
-                    }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.surface,
-                    unfocusedContainerColor = colors.surface,
-                    focusedBorderColor = colors.accentStrong,
-                    unfocusedBorderColor = colors.cardBorder,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .testTag("online_search_input")
-            )
+                    },
+                    colors = SearchBarDefaults.inputFieldColors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedPlaceholderColor = colors.textMuted,
+                        unfocusedPlaceholderColor = colors.textMuted,
+                        cursorColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("online_search_input")
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 

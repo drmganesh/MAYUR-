@@ -291,7 +291,7 @@ fun HorizontalVideoCarouselCard(
                 }
                 IconButton(
                     onClick = onMoreClick,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,

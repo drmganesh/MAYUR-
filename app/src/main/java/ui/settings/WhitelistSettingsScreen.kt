@@ -239,9 +239,9 @@ fun WhitelistSettingsScreen(
                             if (canRemove) {
                                 IconButton(
                                     onClick = { viewModel.removeWhitelistedFolder(folder.path) },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove ${folder.name}", tint = Color(0xFFD9534F))
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove ${folder.name}", tint = androidx.compose.material3.MaterialTheme.colorScheme.error)
                                 }
                             }
                         }

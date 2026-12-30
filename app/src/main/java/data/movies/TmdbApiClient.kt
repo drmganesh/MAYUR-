@@ -353,7 +353,7 @@ class TmdbApiClient(
             .build()
     }
 
-    private fun executeRequest(request: Request, credential: String): TmdbApiOutcome<String> {
+    internal fun executeRequest(request: Request, credential: String): TmdbApiOutcome<String> {
         return try {
             httpClient.newCall(request).execute().use { response ->
                 val body = util.SecureUrlValidator.readBoundedString(

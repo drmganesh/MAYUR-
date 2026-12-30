@@ -157,44 +157,13 @@ internal fun LyricsSettingsContent(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item(key = "lyrics_display_mode_card") {
-                    ExperienceCard(
-                        title = "LYRICS DISPLAY MODE",
-                        colors = colors
-                    ) {
-                        ExperienceSwitchRow(
-                            title = "Focused Word Animation",
-                            subtitle = "Show only the currently sung word with animation instead of displaying the complete lyrics.",
-                            checked = visual.focusedWordAnimationEnabled,
-                            onCheckedChange = { enabled ->
-                                onUpdateAppearance { current ->
-                                    current.copy(
-                                        visualConfig = current.visualConfig.copy(
-                                            focusedWordAnimationEnabled = enabled
-                                        )
-                                    )
-                                }
-                            },
-                            colors = colors,
-                            tag = "settings_focused_word_switch"
-                        )
-                        HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
-                        Text(
-                            text = if (visual.focusedWordAnimationEnabled) {
-                                "Active on songs with genuine word-level timestamps. Tracks without word timestamps automatically fall back to standard lyrics."
-                            } else {
-                                "Default full-lyrics view is active with synchronized line and word highlighting."
-                            },
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 11.5.sp,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-
                 item(key = "lyrics_live_preview_card") {
                     ExperienceCard(
-                        title = if (visual.focusedWordAnimationEnabled) "FOCUSED WORD PREVIEW" else "FULL LYRICS PREVIEW",
+                        title = when {
+                            visual.singleLineAnimatedLyricsEnabled -> "SINGLE-LINE PREVIEW"
+                            visual.focusedWordAnimationEnabled -> "FOCUSED WORD PREVIEW"
+                            else -> "FULL LYRICS PREVIEW"
+                        },
                         colors = colors
                     ) {
                         AnimatedLyricsSamplePreview(
@@ -209,6 +178,72 @@ internal fun LyricsSettingsContent(
                             colors = colors
                         )
                     }
+                }
+
+                item(key = "lyrics_display_mode_card") {
+                    ExperienceCard(
+                        title = "DISPLAY STYLE",
+                        colors = colors
+                    ) {
+                        ExperienceSwitchRow(
+                            title = "Single-Line Animated Lyrics",
+                            subtitle = "Display only the currently active lyric line with smooth transitions.",
+                            checked = visual.singleLineAnimatedLyricsEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAppearance { current ->
+                                    current.copy(
+                                        visualConfig = current.visualConfig.copy(
+                                            singleLineAnimatedLyricsEnabled = enabled,
+                                            focusedWordAnimationEnabled = if (enabled) false else current.visualConfig.focusedWordAnimationEnabled
+                                        )
+                                    )
+                                }
+                            },
+                            colors = colors,
+                            tag = "settings_single_line_lyrics_switch"
+                        )
+                        HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                        ExperienceSwitchRow(
+                            title = "Focused Word Animation",
+                            subtitle = "Show only the currently sung word with animation instead of displaying the complete lyrics.",
+                            checked = visual.focusedWordAnimationEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAppearance { current ->
+                                    current.copy(
+                                        visualConfig = current.visualConfig.copy(
+                                            focusedWordAnimationEnabled = enabled,
+                                            singleLineAnimatedLyricsEnabled = if (enabled) false else current.visualConfig.singleLineAnimatedLyricsEnabled
+                                        )
+                                    )
+                                }
+                            },
+                            colors = colors,
+                            tag = "settings_focused_word_switch"
+                        )
+                        HorizontalDivider(color = colors.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                        Text(
+                            text = when {
+                                visual.singleLineAnimatedLyricsEnabled ->
+                                    "Active on synchronized tracks. Only the current lyric line renders with smooth transitions while keeping your fonts, colors, capitalization, and word highlighting."
+                                visual.focusedWordAnimationEnabled ->
+                                    "Active on songs with genuine word-level timestamps. Tracks without word timestamps automatically fall back to standard lyrics."
+                                else ->
+                                    "Default full-lyrics view is active with synchronized line and word highlighting."
+                            },
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 11.5.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+
+                item(key = "lyrics_language_display_card") {
+                    LyricsLanguageDisplayCard(
+                        appearance = appearance,
+                        accentColor = effectiveAccent,
+                        colors = colors,
+                        onUpdateAppearance = onUpdateAppearance
+                    )
                 }
 
                 item(key = "lyrics_animation_style_card") {

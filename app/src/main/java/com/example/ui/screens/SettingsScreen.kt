@@ -1600,10 +1600,19 @@ fun SettingsScreen(
                         SettingsLinkRow(
                             icon = Icons.Rounded.Lyrics,
                             title = "Lyrics",
-                            subtitle = if (lyricsAppearance.visualConfig.focusedWordAnimationEnabled) {
-                                "Lyrics Display Mode: Focused Word Animation • ${lyricsAppearance.visualConfig.animationStyle.displayName}"
-                            } else {
-                                "Lyrics Display Mode: Full Synchronized Lyrics • ${lyricsAppearance.visualConfig.animationStyle.displayName}"
+                            subtitle = buildString {
+                                when {
+                                    lyricsAppearance.visualConfig.singleLineAnimatedLyricsEnabled ->
+                                        append("Display Style: Single-Line Animated Lyrics")
+                                    lyricsAppearance.visualConfig.focusedWordAnimationEnabled ->
+                                        append("Display Style: Focused Word Animation")
+                                    else ->
+                                        append("Display Style: Full Synchronized Lyrics")
+                                }
+                                if (lyricsAppearance.visualConfig.transliterationEnabled) {
+                                    append(" • ${lyricsAppearance.visualConfig.transliterationDisplayMode.displayName}")
+                                }
+                                append(" • ${lyricsAppearance.visualConfig.animationStyle.displayName}")
                             },
                             colors = colors,
                             modifier = Modifier.testTag("settings_lyrics_row"),

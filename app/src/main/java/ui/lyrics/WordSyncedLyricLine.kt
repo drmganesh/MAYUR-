@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,10 +51,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.PlusJakartaFontFamily
+import domain.lyrics.IndicTransliterator
 import domain.lyrics.LyricWord
 import domain.lyrics.LyricsAnimationMath
 import domain.lyrics.LyricsAnimationStyle
 import domain.lyrics.LyricsAppearanceConfig
+import domain.lyrics.LyricsFontFamilyOption
 import domain.lyrics.LyricsFontWeightOption
 import domain.lyrics.LyricsGradientDirection
 import domain.lyrics.LyricsGradientMode
@@ -64,6 +69,7 @@ import domain.lyrics.LyricsTextAlignMode
 import domain.lyrics.LyricsVisualConfig
 import domain.lyrics.ParticleKind
 import domain.lyrics.SyncedLyricLine
+import domain.lyrics.TransliterationDisplayMode
 import kotlin.math.roundToInt
 
 internal fun LyricsFontWeightOption.toComposeFontWeight(): FontWeight = when (this) {
@@ -174,6 +180,14 @@ internal fun buildWordShadow(
  * - Inactive, past, line-only, and plain text lines render as a single lightweight [Text] node.
  * - Single timing authority: `LyricsSyncEngine.findWordHighlightState` driven by Media3/ExoPlayer.
  */
+internal fun LyricsFontFamilyOption.resolveFontFamily(): FontFamily = when (this) {
+    LyricsFontFamilyOption.OUTFIT -> OutfitFontFamily
+    LyricsFontFamilyOption.PLUS_JAKARTA -> PlusJakartaFontFamily
+    LyricsFontFamilyOption.SERIF -> FontFamily.Serif
+    LyricsFontFamilyOption.SANS_SERIF -> FontFamily.SansSerif
+    LyricsFontFamilyOption.MONOSPACE -> FontFamily.Monospace
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SyncedLyricLineRow(
@@ -349,6 +363,74 @@ internal fun SyncedLyricLineRow(
             )
         }
 
+        val hasIndicContent = remember(line.text) {
+            IndicTransliterator.containsIndicScript(line.text)
+        }
+        val effectiveTranslitMode = if (visual.transliterationEnabled && hasIndicContent) {
+            visual.transliterationDisplayMode
+        } else {
+            TransliterationDisplayMode.ORIGINAL
+        }
+        val shouldCapitalizeTranslitNaturally = visual.wordCapitalization == domain.lyrics.LyricsWordCapitalization.ORIGINAL
+        val transliteratedLineText = remember(
+            effectiveTranslitMode,
+            line.text,
+            visual.transliterationLanguage,
+            shouldCapitalizeTranslitNaturally
+        ) {
+            if (effectiveTranslitMode == TransliterationDisplayMode.ORIGINAL) null
+            else IndicTransliterator.transliterate(
+                text = line.text,
+                language = visual.transliterationLanguage,
+                capitalizeEachWord = shouldCapitalizeTranslitNaturally
+            )
+        }
+        val transliteratedWordTexts = remember(
+            effectiveTranslitMode,
+            line.words,
+            line.text,
+            visual.transliterationLanguage,
+            shouldCapitalizeTranslitNaturally
+        ) {
+            if (effectiveTranslitMode == TransliterationDisplayMode.ORIGINAL || !line.hasWordTiming) null
+            else IndicTransliterator.transliterateWordsAligned(
+                words = line.words,
+                lineText = line.text,
+                language = visual.transliterationLanguage,
+                capitalizeEachWord = shouldCapitalizeTranslitNaturally
+            )
+        }
+
+        val activeFontStyle = if (line.isBackgroundVocal) {
+            if (visual.italicSupporting) FontStyle.Italic else FontStyle.Normal
+        } else if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
+            FontStyle.Italic
+        } else {
+            FontStyle.Normal
+        }
+        val supportingStyle = if (line.isBackgroundVocal && visual.italicSupporting) FontStyle.Italic else FontStyle.Normal
+        val animEnabledForLine = visual.animationEnabled && !effectiveReduceMotion &&
+            visual.animationStyle != LyricsAnimationStyle.CLASSIC
+
+        val activeShadow = remember(visual.shadowEnabled, visual.shadowColorArgb, visual.shadowBlurPx, visual.shadowOffsetX, visual.shadowOffsetY, visual.shadowOpacity, visual.glowEnabled, visual.glowActiveWordOnly, visual.glowColorArgb, visual.glowRadiusPx, visual.glowIntensity) {
+            buildWordShadow(visual, isActive = true, effectiveGlowIntensity = visual.glowIntensity)
+        }
+        val inactiveShadow = remember(visual.shadowEnabled, visual.shadowColorArgb, visual.shadowBlurPx, visual.shadowOffsetX, visual.shadowOffsetY, visual.shadowOpacity, visual.glowEnabled, visual.glowActiveWordOnly, visual.glowColorArgb, visual.glowRadiusPx, visual.glowIntensity) {
+            buildWordShadow(visual, isActive = false, effectiveGlowIntensity = visual.glowIntensity)
+        }
+
+        // Primary displayed text/words: either Original Script or English Transliteration
+        val primaryLineText = if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION && transliteratedLineText != null) {
+            transliteratedLineText
+        } else {
+            line.text
+        }
+        val primaryWordTexts = if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION && transliteratedWordTexts != null) {
+            transliteratedWordTexts
+        } else {
+            null
+        }
+
         if (useWordKaraoke) {
             val wordState = LyricsSyncEngine.findWordHighlightState(
                 line = line,
@@ -356,26 +438,8 @@ internal fun SyncedLyricLineRow(
                 userOffsetMs = userOffsetMs,
                 embeddedOffsetMs = embeddedOffsetMs
             )
-            val activeFontStyle = if (line.isBackgroundVocal) {
-                if (visual.italicSupporting) FontStyle.Italic else FontStyle.Normal
-            } else if (visual.italicActiveWord || (resolvedPair?.italicActiveDefault == true)) {
-                FontStyle.Italic
-            } else {
-                FontStyle.Normal
-            }
-            val supportingStyle = if (line.isBackgroundVocal && visual.italicSupporting) FontStyle.Italic else FontStyle.Normal
-            val animEnabledForLine = visual.animationEnabled && !effectiveReduceMotion &&
-                visual.animationStyle != LyricsAnimationStyle.CLASSIC
-
-            val activeShadow = remember(visual.shadowEnabled, visual.shadowColorArgb, visual.shadowBlurPx, visual.shadowOffsetX, visual.shadowOffsetY, visual.shadowOpacity, visual.glowEnabled, visual.glowActiveWordOnly, visual.glowColorArgb, visual.glowRadiusPx, visual.glowIntensity) {
-                buildWordShadow(visual, isActive = true, effectiveGlowIntensity = visual.glowIntensity)
-            }
-            val inactiveShadow = remember(visual.shadowEnabled, visual.shadowColorArgb, visual.shadowBlurPx, visual.shadowOffsetX, visual.shadowOffsetY, visual.shadowOpacity, visual.glowEnabled, visual.glowActiveWordOnly, visual.glowColorArgb, visual.glowRadiusPx, visual.glowIntensity) {
-                buildWordShadow(visual, isActive = false, effectiveGlowIntensity = visual.glowIntensity)
-            }
 
             if (effectiveReduceMotion || (!visual.animationEnabled && visual.gradientMode == LyricsGradientMode.SOLID)) {
-                // Crisp static word highlight without spatial transforms or particles
                 val staticAnnotated = buildAnnotatedString {
                     var nextWordStartsNew = true
                     line.words.forEachIndexed { idx, word ->
@@ -395,10 +459,11 @@ internal fun SyncedLyricLineRow(
                             isDone -> visual.completedWordSizeMultiplier
                             else -> visual.upcomingWordSizeMultiplier
                         }
+                        val rawDisplay = primaryWordTexts?.getOrNull(idx) ?: word.displayText
                         val start = length
                         append(
                             applyWordCapitalization(
-                                text = word.displayText,
+                                text = rawDisplay,
                                 mode = visual.wordCapitalization,
                                 capitalizeFirstLetter = nextWordStartsNew
                             )
@@ -427,11 +492,16 @@ internal fun SyncedLyricLineRow(
                     text = staticAnnotated,
                     lineHeight = lineHeightSp.sp,
                     textAlign = effectiveTextAlign,
-                    modifier = Modifier.testTag("lyrics_word_synced_line_${line.index}")
+                    modifier = Modifier.testTag(
+                        if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION) {
+                            "lyrics_translit_line_${line.index}"
+                        } else {
+                            "lyrics_word_synced_line_${line.index}"
+                        }
+                    )
                 )
             } else {
                 // Group adjacent syllables belonging to the same word (no trailing whitespace)
-                // so multi-syllable words sweep per-syllable without wrapping mid-word.
                 val wordGroups = remember(line.words) {
                     val groups = mutableListOf<List<Pair<Int, LyricWord>>>()
                     var current = mutableListOf<Pair<Int, LyricWord>>()
@@ -452,7 +522,7 @@ internal fun SyncedLyricLineRow(
                         wordCount = line.words.size,
                         wordProgress = wordState.activeWordProgress,
                         config = visual,
-                        lineText = line.text,
+                        lineText = primaryLineText,
                         reduceMotion = effectiveReduceMotion
                     )
                 } else emptyList()
@@ -470,7 +540,13 @@ internal fun SyncedLyricLineRow(
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("lyrics_word_synced_line_${line.index}"),
+                            .testTag(
+                                if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION) {
+                                    "lyrics_translit_line_${line.index}"
+                                } else {
+                                    "lyrics_word_synced_line_${line.index}"
+                                }
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(
                             space = visual.activeWordSpacingDp.dp,
                             alignment = when (effectiveHorizontalAlign) {
@@ -549,6 +625,7 @@ internal fun SyncedLyricLineRow(
                                         )
                                     }
 
+                                    val rawDisplay = primaryWordTexts?.getOrNull(wordIdx) ?: word.displayText
                                     Box(
                                         modifier = Modifier
                                             .graphicsLayer {
@@ -572,7 +649,7 @@ internal fun SyncedLyricLineRow(
                                     ) {
                                         Text(
                                             text = applyWordCapitalization(
-                                                text = word.displayText,
+                                                text = rawDisplay,
                                                 mode = visual.wordCapitalization,
                                                 capitalizeFirstLetter = syllableIdx == 0
                                             ),
@@ -587,7 +664,7 @@ internal fun SyncedLyricLineRow(
             }
         } else {
             Text(
-                text = applyWordCapitalization(line.text, visual.wordCapitalization),
+                text = applyWordCapitalization(primaryLineText, visual.wordCapitalization),
                 fontFamily = if (line.isBackgroundVocal) supportingFontFamily else baseFontFamily,
                 fontSize = baseFontSizeSp.sp,
                 lineHeight = lineHeightSp.sp,
@@ -596,8 +673,110 @@ internal fun SyncedLyricLineRow(
                 letterSpacing = (visual.letterSpacingSp + (resolvedPair?.inactiveLetterSpacingSp ?: 0f)).sp,
                 style = TextStyle(shadow = lineShadow),
                 color = animatedLineColor,
-                textAlign = effectiveTextAlign
+                textAlign = effectiveTextAlign,
+                modifier = if (effectiveTranslitMode == TransliterationDisplayMode.ENGLISH_TRANSLITERATION) {
+                    Modifier.testTag("lyrics_translit_line_${line.index}")
+                } else {
+                    Modifier
+                }
             )
+        }
+
+        // Secondary English Transliteration line in BOTH mode with independent font, size, spacing, and alignment
+        if (effectiveTranslitMode == TransliterationDisplayMode.BOTH && transliteratedLineText != null) {
+            val translitFontFamily = remember(visual.transliterationFontFamily) {
+                visual.transliterationFontFamily.resolveFontFamily()
+            }
+            val translitFontSizeSp = (baseFontSizeSp * visual.transliterationFontSizeMultiplier.coerceIn(0.60f, 1.40f))
+                .coerceIn(11f, 34f)
+            val translitLineHeightSp = translitFontSizeSp * appearance.lineSpacingMultiplier
+            val translitAlignMode = if (visual.useSeparateTransliterationAlignment) {
+                visual.transliterationTextAlignment
+            } else {
+                visual.textAlignment
+            }
+            val translitTextAlign = when {
+                isSecondaryAgent && !line.isBackgroundVocal && !visual.useSeparateTransliterationAlignment -> TextAlign.End
+                translitAlignMode == LyricsTextAlignMode.CENTER -> TextAlign.Center
+                translitAlignMode == LyricsTextAlignMode.END -> TextAlign.End
+                else -> TextAlign.Start
+            }
+            val translitHorizontalAlign = when (translitTextAlign) {
+                TextAlign.Center -> Alignment.CenterHorizontally
+                TextAlign.End -> Alignment.End
+                else -> Alignment.Start
+            }
+
+            Spacer(modifier = Modifier.height(visual.transliterationLineSpacingDp.coerceIn(0f, 20f).dp))
+
+            if (useWordKaraoke && transliteratedWordTexts != null && transliteratedWordTexts.size == line.words.size) {
+                val wordState = LyricsSyncEngine.findWordHighlightState(
+                    line = line,
+                    playbackPositionMs = currentPositionMs,
+                    userOffsetMs = userOffsetMs,
+                    embeddedOffsetMs = embeddedOffsetMs
+                )
+                val translitAnnotated = buildAnnotatedString {
+                    var nextWordStartsNew = true
+                    transliteratedWordTexts.forEachIndexed { idx, wText ->
+                        val isDone = idx < wordState.activeWordIndex
+                        val isActiveWord = idx == wordState.activeWordIndex
+                        val color = when {
+                            isDone -> resolvedCompletedColor.copy(alpha = (resolvedCompletedColor.alpha * 0.88f).coerceIn(0.3f, 1f))
+                            isActiveWord -> lerp(
+                                resolvedUpcomingColor,
+                                resolvedActiveBaseColor,
+                                wordState.activeWordProgress.coerceIn(0.45f, 1f)
+                            )
+                            else -> resolvedUpcomingColor.copy(alpha = (resolvedUpcomingColor.alpha * 0.9f).coerceIn(0.25f, 0.82f))
+                        }
+                        val start = length
+                        append(
+                            applyWordCapitalization(
+                                text = wText,
+                                mode = visual.wordCapitalization,
+                                capitalizeFirstLetter = nextWordStartsNew
+                            )
+                        )
+                        nextWordStartsNew = line.words[idx].trailingWhitespace.isNotEmpty()
+                        addStyle(
+                            SpanStyle(
+                                color = color,
+                                fontSize = translitFontSizeSp.sp,
+                                fontFamily = translitFontFamily,
+                                fontWeight = if (isActiveWord || isDone) FontWeight.SemiBold else FontWeight.Normal,
+                                letterSpacing = 0.2.sp
+                            ),
+                            start,
+                            length
+                        )
+                    }
+                }
+                Text(
+                    text = translitAnnotated,
+                    lineHeight = translitLineHeightSp.sp,
+                    textAlign = translitTextAlign,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(translitHorizontalAlign)
+                        .testTag("lyrics_translit_line_${line.index}")
+                )
+            } else {
+                Text(
+                    text = applyWordCapitalization(transliteratedLineText, visual.wordCapitalization),
+                    fontFamily = translitFontFamily,
+                    fontSize = translitFontSizeSp.sp,
+                    lineHeight = translitLineHeightSp.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    color = animatedLineColor.copy(alpha = if (isCurrent) 0.88f else 0.76f),
+                    textAlign = translitTextAlign,
+                    letterSpacing = 0.2.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(translitHorizontalAlign)
+                        .testTag("lyrics_translit_line_${line.index}")
+                )
+            }
         }
     }
 }

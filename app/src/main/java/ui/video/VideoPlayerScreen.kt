@@ -1010,7 +1010,7 @@ fun VideoPlayerScreen(
                         IconButton(
                             onClick = { (activity as? MainActivity)?.enterVideoPictureInPicture() },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("video_pip_button")
                         ) {
                             Icon(
@@ -1025,7 +1025,7 @@ fun VideoPlayerScreen(
                         IconButton(
                             onClick = { showSettingsSheet = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("video_settings_button")
                         ) {
                             Icon(
@@ -1918,7 +1918,7 @@ private fun VideoControlsTimeline(
                 IconButton(
                     onClick = onToggleFullScreen,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("video_fullscreen_toggle")
                 ) {
                     Icon(
